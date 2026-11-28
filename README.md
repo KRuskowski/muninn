@@ -130,7 +130,7 @@ Keyword search (BM25 top 10) on 1M MS MARCO passages, queries per second (one th
 | default | 1,990 / 19,695, p99 2.3 ms | 1,089 / 12,023, p99 5.5 ms |
 | English (stop words, stemming) | 2,444 / 24,019, p99 1.9 ms | 1,576 / 17,349, p99 4.2 ms |
 
-Through the whole database (durable inserts, flush, compaction, then search), vector search runs 2-7% and keyword search about 2% slower than the bare indexes above. Index build with 16 threads: SIFT1M 21.9 s (faiss 28.0 s, hnswlib 27.5 s); on GloVe and NYTimes muninn is currently slower to build than faiss and hnswlib (42.2 s vs 35.1 s and 38.7 s; 16.5 s vs 12.8 s and 11.9 s).
+Through the whole database (durable inserts, flush, compaction, then search), vector search runs 2-7% and keyword search about 2% slower than the bare indexes above. Index build with 16 threads (measured separately on the same machine type at a later commit, `crates/muninn-bench/results/2026-11-28-build-scaling/`): muninn builds fastest of the three on every dataset, SIFT1M 17.6 s (hnswlib 27.5 s, faiss 28.0 s), GloVe-100 29.8 s (37.8 s, 35.0 s), NYTimes-256 9.8 s (12.0 s, 12.7 s); with 4 threads too.
 
 ## Building from source
 
