@@ -1,0 +1,130 @@
+# Running muninn in Docker
+
+Every release publishes the muninn server as a Docker image for Linux on x86-64 and ARM64:
+
+```sh
+docker pull ghcr.io/kruskowski/muninn:1.0.0
+```
+
+| tag | meaning |
+|---|---|
+| `X.Y.Z` | exactly this release, e.g. `1.0.0` |
+| `X.Y` | the newest patch release of `X.Y` |
+| `latest` | the newest release |
+| `X.Y.Z-rc.N` | a release candidate, for testing; never `latest` |
+
+## Quick start
+
+```sh
+export MUNINN_API_KEY=$(openssl rand -hex 32)   # keep it somewhere safe
+docker run -d --name muninn \
+  -p 127.0.0.1:7700:7700 \
+  -v muninn-data:/data \
+  -e MUNINN_API_KEY \
+  ghcr.io/kruskowski/muninn:1.0.0
+
+curl http://localhost:7700/v1/health
+curl -H "Authorization: Bearer $MUNINN_API_KEY" http://localhost:7700/v1/collections
+```
+
+`-e MUNINN_API_KEY` without a value passes the variable on from your shell, so the key does not appear on the command line.
+
+The server keeps its data in the volume `muninn-data`, so it survives removing and upgrading the container. Everything about the HTTP API is in [API.md](API.md).
+
+## What is in the image
+
+- The `muninn` command and nothing else: the base is [distroless](https://github.com/GoogleContainerTools/distroless) (Debian 13 C runtime and CA certificates, no shell or package manager), about 13 MB compressed.
+- It runs as the unprivileged user 65532 (`nonroot`), never as root.
+- `/data` is a volume, owned by that user, where the database lives.
+- The server listens on port 7700 on all interfaces of the container.
+- The default command is `muninn serve --data /data --addr 0.0.0.0:7700`.
+
+## Settings
+
+| environment variable | effect |
+|---|---|
+| `MUNINN_API_KEY` | requires `Authorization: Bearer <key>` on every request except `GET /v1/health`. Set it whenever anything besides you can reach the port. |
+| `MUNINN_ALLOWED_HOSTS` | comma-separated host names clients may use to reach the server, in addition to `localhost`, `127.0.0.1` and `::1` (see below). `*` accepts any name; only use it together with an API key. |
+| `MUNINN_ISA` | limits which processor features vector comparisons use (`scalar`, `avx2`, `avx512`, `neon`), for troubleshooting. |
+
+Any other option of `muninn serve` (see `muninn serve --help` or [API.md](API.md)) is set by giving the whole command after the image name:
+
+```sh
+docker run -d -p 127.0.0.1:7700:7700 -v muninn-data:/data \
+  ghcr.io/kruskowski/muninn:1.0.0 \
+  serve --data /data --addr 0.0.0.0:7700 --durability batch --body-limit 64MiB
+```
+
+## Host names: why a request can get 403
+
+To protect against malicious web pages, the server only answers requests addressed to a host name it knows (the `Host` header); others get `403 forbidden`. `localhost`, `127.0.0.1` and `::1` always work, so with the port published as above, `curl http://localhost:7700` from the same machine needs no setting. Add every other name clients use with `MUNINN_ALLOWED_HOSTS`:
+
+- **Other containers** reach the server under its container or service name: with Docker Compose, a service called `muninn` needs `MUNINN_ALLOWED_HOSTS=muninn`.
+- **Other machines** use the machine's name or IP address, e.g. `MUNINN_ALLOWED_HOSTS=search.example.com,10.0.0.5`. Also set an API key, and preferably put a reverse proxy with TLS in front (muninn does not encrypt traffic itself).
+- **A reverse proxy** passes on the name the client used (or its own upstream name, depending on its configuration); allow that name.
+- **Kubernetes** health checks address the pod IP. Send a known name instead:
+
+  ```yaml
+  livenessProbe:
+    httpGet:
+      path: /v1/health
+      port: 7700
+      httpHeaders:
+        - name: Host
+          value: localhost
+  ```
+
+  and add the Service name (e.g. `muninn`, `muninn.default.svc`) to `MUNINN_ALLOWED_HOSTS`.
+
+## Docker Compose
+
+```yaml
+services:
+  muninn:
+    image: ghcr.io/kruskowski/muninn:1.0
+    ports:
+      - "127.0.0.1:7700:7700"
+    volumes:
+      - muninn-data:/data
+    environment:
+      MUNINN_API_KEY: ${MUNINN_API_KEY:?set MUNINN_API_KEY}
+      MUNINN_ALLOWED_HOSTS: muninn
+    stop_grace_period: 60s
+volumes:
+  muninn-data:
+```
+
+## Stopping and upgrading
+
+`docker stop` sends SIGTERM: muninn stops accepting connections, lets open requests finish (up to 30 seconds), writes recent documents to their data files and closes the database. Acknowledged writes are already in the write-ahead log (on disk, with the default `--durability each`), but a clean shutdown makes the next start faster. Docker only waits 10 seconds by default before killing the server, so give it more time: `docker stop -t 60`, `stop_grace_period: 60s` in Compose, or `terminationGracePeriodSeconds: 60` in Kubernetes.
+
+To upgrade, stop and remove the container and start the new image with the same volume.
+
+## Using a directory of the host
+
+A bind mount (`-v /srv/muninn:/data`) must be writable by user 65532, or run the container as the directory's owner:
+
+```sh
+docker run -d --user "$(id -u):$(id -g)" -v /srv/muninn:/data -p 127.0.0.1:7700:7700 \
+  ghcr.io/kruskowski/muninn:1.0.0
+```
+
+## Command-line tools
+
+The image runs every `muninn` command. The direct commands need the data directory to themselves, so stop the server first:
+
+```sh
+docker stop muninn
+docker run --rm -v muninn-data:/data ghcr.io/kruskowski/muninn:1.0.0 stats --data /data
+docker start muninn
+```
+
+## Building the image yourself
+
+From a checkout of the repository:
+
+```sh
+docker build -t muninn .
+```
+
+This compiles muninn inside the build. The release images are instead assembled from the release binaries (`--build-arg BINARY=prebuilt`, see the `Dockerfile`).

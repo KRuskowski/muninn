@@ -1,0 +1,430 @@
+name: release
+
+# Builds a release from a version tag and publishes it. See
+# docs/RELEASING.md.
+#
+#   vX.Y.Z      release: GitHub release with binaries, Docker image tagged
+#               X.Y.Z, X.Y and latest, crates.io, PyPI.
+#   vX.Y.Z-PRE  pre-release (e.g. v1.0.0-rc.1): GitHub pre-release and
+#               Docker image tagged X.Y.Z-PRE only. Nothing goes to
+#               crates.io or PyPI.
+#   manual run  (workflow_dispatch, on any branch): a dry run that builds
+#               and checks everything and publishes nothing.
+#
+# Every artifact is built and checked before anything is published, and
+# the irreversible steps (crates.io, PyPI) run last. Every job can be
+# re-run: existing release assets are replaced, crates and wheels that
+# are already published are skipped.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  meta:
+    name: version and release notes
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      crate: ${{ steps.meta.outputs.crate }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      publish: ${{ steps.meta.outputs.publish }}
+      python: ${{ steps.meta.outputs.python }}
+      image: ${{ steps.meta.outputs.image }}
+      docker_tags: ${{ steps.meta.outputs.docker_tags }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        env:
+          TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+        run: |
+          scripts/release-meta.sh "$TAG" release-notes.md | tee -a "$GITHUB_OUTPUT"
+          cat release-notes.md >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: release-notes.md
+
+  binaries:
+    name: binary ${{ matrix.target }}
+    needs: meta
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+          # Built natively, so the binary is tested on real ARM64.
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+          - target: x86_64-pc-windows-msvc
+            os: windows-2025
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+      ARCHIVE: muninn-${{ needs.meta.outputs.version }}-${{ matrix.target }}
+      CRATE_VERSION: ${{ needs.meta.outputs.crate }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # The components listed in rust-toolchain.toml are installed up
+      # front: rustup installing them on demand races when several cargo
+      # or rustc processes start at once.
+      - uses: dtolnay/rust-toolchain@1.91.0
+        with:
+          targets: ${{ matrix.target }}
+          components: rustfmt, clippy
+      - uses: actions/setup-python@v5
+        if: runner.os == 'Linux'
+        with:
+          python-version: "3.12"
+      # Linux binaries link against glibc 2.28 (Debian 10, RHEL 8, Ubuntu
+      # 20.04 and newer) instead of the runner's own glibc; zig provides
+      # the old glibc's symbol versions.
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          pip install cargo-zigbuild==0.24.1 ziglang==0.17.1
+          cargo zigbuild --release --locked -p muninn-server --bin muninn \
+            --target "$TARGET.2.28"
+          echo "BIN=target/$TARGET/release/muninn" >>"$GITHUB_ENV"
+      # The C runtime is linked statically, so the binary does not need
+      # the Visual C++ redistributable.
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          cargo build --release --locked -p muninn-server --bin muninn \
+            --target "$TARGET"
+          echo "BIN=target/$TARGET/release/muninn.exe" >>"$GITHUB_ENV"
+      - name: Check the binary
+        run: |
+          got=$("$BIN" --version)
+          echo "$got"
+          [ "$got" = "muninn $CRATE_VERSION" ] ||
+            { echo "::error::expected muninn $CRATE_VERSION"; exit 1; }
+          if [ "$RUNNER_OS" = Linux ]; then
+            glibc=$(objdump -T "$BIN" | grep -o 'GLIBC_[0-9.]*' |
+              sed 's/GLIBC_//' | sort -uV | tail -1)
+            echo "newest glibc symbol: $glibc"
+            [ "$(printf '%s\n2.28\n' "$glibc" | sort -V | tail -1)" = 2.28 ] ||
+              { echo "::error::needs glibc $glibc, more than 2.28"; exit 1; }
+          else
+            dumpbin=$(find "/c/Program Files/Microsoft Visual Studio" \
+              -iname dumpbin.exe -path '*Hostx64/x64*' -print -quit)
+            [ -n "$dumpbin" ] || { echo "::error::no dumpbin.exe"; exit 1; }
+            "$dumpbin" -nologo -dependents "$BIN"
+            if "$dumpbin" -nologo -dependents "$BIN" |
+              grep -i 'vcruntime\|msvcp\|api-ms-win-crt'
+            then
+              echo "::error::the binary needs the Visual C++ runtime"
+              exit 1
+            fi
+          fi
+          # Serve and answer a request; on Linux, also shut down cleanly
+          # on SIGTERM (on Windows, kill terminates the process).
+          data=$(mktemp -d)
+          "$BIN" serve --data "$data" --addr 127.0.0.1:17700 &
+          pid=$!
+          ok=
+          for _ in $(seq 60); do
+            if curl -fsS http://127.0.0.1:17700/v1/health; then
+              ok=1
+              break
+            fi
+            sleep 0.5
+          done
+          kill "$pid" 2>/dev/null || true
+          rc=0
+          wait "$pid" || rc=$?
+          [ -n "$ok" ] || { echo "::error::the server did not answer"; exit 1; }
+          if [ "$RUNNER_OS" = Linux ] && [ "$rc" != 0 ]; then
+            echo "::error::exit code $rc after SIGTERM"
+            exit 1
+          fi
+      - name: Package
+        run: |
+          mkdir -p "dist/$ARCHIVE"
+          cp "$BIN" LICENSE README.md CHANGELOG.md "dist/$ARCHIVE/"
+          cd dist
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a -tzip "$ARCHIVE.zip" "$ARCHIVE" >/dev/null
+            file=$ARCHIVE.zip
+          else
+            tar --owner=0 --group=0 --numeric-owner -czf "$ARCHIVE.tar.gz" \
+              "$ARCHIVE"
+            file=$ARCHIVE.tar.gz
+          fi
+          sha256sum "$file"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.target }}
+          path: dist/${{ env.ARCHIVE }}.*
+          if-no-files-found: error
+
+  # Packages and verifies every crate exactly as `cargo publish` will,
+  # before anything is released.
+  crates-check:
+    name: crates (dry run)
+    needs: meta
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.91.0
+        with:
+          components: rustfmt, clippy
+      - run: scripts/publish-crates.sh --dry-run
+
+  # Python wheels from python/pyproject.toml (maturin); skipped while the
+  # Python package does not exist. One abi3 wheel per platform covers
+  # every supported Python version.
+  wheels:
+    name: wheel ${{ matrix.name }}
+    needs: meta
+    if: needs.meta.outputs.python == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: manylinux x86_64
+            os: ubuntu-24.04
+            target: x86_64
+          - name: manylinux aarch64
+            os: ubuntu-24.04-arm
+            target: aarch64
+          - name: windows x64
+            os: windows-2025
+            target: x64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: PyO3/maturin-action@v1
+        with:
+          maturin-version: "1.16.0"
+          working-directory: python
+          target: ${{ matrix.target }}
+          manylinux: "2_28"
+          rust-toolchain: "1.91.0"
+          args: --release --locked --out dist
+      # The test suite runs against the installed wheel (from the
+      # repository root, so the source directory is not imported).
+      - name: Test the wheel
+        run: |
+          ls -l python/dist
+          case $(ls python/dist/*.whl) in
+            *-cp39-abi3-*) ;;
+            *) echo "::error::not a cp39-abi3 wheel"; exit 1 ;;
+          esac
+          python -m venv "$RUNNER_TEMP/venv"
+          venv=$RUNNER_TEMP/venv/bin
+          [ -d "$venv" ] || venv=$RUNNER_TEMP/venv/Scripts
+          "$venv/python" -m pip install python/dist/*.whl pytest
+          "$venv/python" -m pytest python/tests -q
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-wheel-${{ matrix.os }}-${{ matrix.target }}
+          path: python/dist/*.whl
+          if-no-files-found: error
+
+  sdist:
+    name: python sdist
+    needs: meta
+    if: needs.meta.outputs.python == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@1.91.0
+        with:
+          components: rustfmt, clippy
+      - uses: PyO3/maturin-action@v1
+        with:
+          maturin-version: "1.16.0"
+          working-directory: python
+          command: sdist
+          args: --out dist
+      # Builds the sdist from source, as pip does on a platform without
+      # a wheel, and runs the tests: catches files missing from it.
+      - name: Test the sdist
+        env:
+          # Link-time optimisation only matters for published wheels.
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+        run: |
+          ls -l python/dist
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install python/dist/*.tar.gz \
+            pytest
+          "$RUNNER_TEMP/venv/bin/python" -m pytest python/tests -q
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-sdist
+          path: python/dist/*.tar.gz
+          if-no-files-found: error
+
+  # Multi-platform image from the Linux binaries above (no emulation
+  # needed to build it); both platforms are smoke-tested before the push.
+  docker:
+    name: docker image
+    needs: [meta, binaries]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      CRATE_VERSION: ${{ needs.meta.outputs.crate }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: binary-*-linux-gnu
+          path: artifacts
+          merge-multiple: true
+      - name: Stage the binaries
+        run: |
+          for pair in amd64:x86_64 arm64:aarch64; do
+            arch=${pair%%:*}
+            dir=muninn-$VERSION-${pair#*:}-unknown-linux-gnu
+            mkdir -p "dist/docker/$arch"
+            tar -xzf "artifacts/$dir.tar.gz" -C "dist/docker/$arch" \
+              --strip-components=1 "$dir/muninn"
+          done
+          file dist/docker/*/muninn
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build for the smoke test
+        run: |
+          for arch in amd64 arm64; do
+            docker buildx build --build-arg BINARY=prebuilt \
+              --platform "linux/$arch" --load -t "muninn:test-$arch" .
+          done
+      - name: Smoke test (amd64)
+        run: scripts/docker-smoke.sh muninn:test-amd64 "$CRATE_VERSION"
+      - name: Smoke test (arm64, emulated)
+        run: |
+          scripts/docker-smoke.sh muninn:test-arm64 "$CRATE_VERSION" \
+            linux/arm64
+      - uses: docker/login-action@v3
+        if: needs.meta.outputs.publish == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          build-args: BINARY=prebuilt
+          platforms: linux/amd64,linux/arm64
+          push: ${{ needs.meta.outputs.publish == 'true' }}
+          tags: ${{ needs.meta.outputs.docker_tags }}
+          labels: |
+            org.opencontainers.image.title=muninn
+            org.opencontainers.image.description=Embedded vector database and full-text search engine (HTTP server)
+            org.opencontainers.image.version=${{ needs.meta.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.documentation=${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/docs/DOCKER.md
+            org.opencontainers.image.licenses=MIT
+
+  release:
+    name: GitHub release
+    needs: [meta, binaries, crates-check, wheels, sdist, docker]
+    # Runs when nothing failed; the wheel jobs may have been skipped.
+    if: >-
+      !cancelled() && !failure() && needs.meta.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.meta.outputs.version }}
+      PRERELEASE: ${{ needs.meta.outputs.prerelease }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: binary-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum muninn-* >SHA256SUMS
+          cat SHA256SUMS
+      - name: Create or update the release
+        run: |
+          flags=(--latest)
+          [ "$PRERELEASE" = true ] && flags=(--prerelease --latest=false)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "muninn $VERSION" \
+              --notes-file release-notes.md "${flags[@]}"
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" --verify-tag --title "muninn $VERSION" \
+              --notes-file release-notes.md "${flags[@]}" dist/*
+          fi
+
+  crates:
+    name: publish to crates.io
+    needs: [meta, release]
+    if: >-
+      needs.meta.outputs.publish == 'true' &&
+      needs.meta.outputs.prerelease == 'false'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.91.0
+        with:
+          components: rustfmt, clippy
+      - run: scripts/publish-crates.sh
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+  pypi:
+    name: publish to PyPI
+    needs: [meta, release, wheels, sdist]
+    if: >-
+      needs.meta.outputs.publish == 'true' &&
+      needs.meta.outputs.prerelease == 'false' &&
+      needs.meta.outputs.python == 'true'
+    runs-on: ubuntu-24.04
+    environment: pypi
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: python-*
+          path: dist
+          merge-multiple: true
+      - run: ls -l dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          packages-dir: dist
+          skip-existing: true
