@@ -54,6 +54,7 @@ const MARKER_TEXT: &str = "This directory is an unfinished muninn backup or \
 
 /// How to make a backup.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct BackupOptions {
   /// Copy segment files even when they could be hard-linked. By default
   /// a backup on the same file system as the database hard-links them:
@@ -65,8 +66,23 @@ pub struct BackupOptions {
   pub collections: Option<Vec<String>>,
 }
 
+impl BackupOptions {
+  /// Sets [`BackupOptions::copy`].
+  pub fn copy(mut self, copy: bool) -> Self {
+    self.copy = copy;
+    self
+  }
+
+  /// Sets [`BackupOptions::collections`].
+  pub fn collections(mut self, names: Option<Vec<String>>) -> Self {
+    self.collections = names;
+    self
+  }
+}
+
 /// One collection in a backup.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CollectionBackup {
   /// The collection's name.
   pub name: String,
@@ -88,6 +104,7 @@ pub struct CollectionBackup {
 
 /// What a backup wrote.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct BackupReport {
   /// The backup directory.
   pub path: PathBuf,
@@ -102,6 +119,7 @@ pub struct BackupReport {
 
 /// What [`restore`] wrote.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct RestoreReport {
   /// The new data directory.
   pub path: PathBuf,
@@ -553,6 +571,11 @@ fn offline_collection(
     Ok(s) => s,
     Err(e) => return Ok(Err(format!("invalid schema: {e}"))),
   };
+  for e in &m.segments {
+    if let Err(err) = crate::segment::check_roles(e, &schema) {
+      return Ok(Err(err.to_string()));
+    }
+  }
   let cp = m.wal_checkpoint_lsn;
   let mut undecodable = None;
   let ins =
@@ -568,6 +591,8 @@ fn offline_collection(
       Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
         muninn_store::wal::Inspection::default()
       }
+      // Opening would refuse a log from a newer muninn.
+      Err(Error::Unsupported(m)) => return Ok(Err(m)),
       Err(e) => return Err(e),
     };
   if let Some(why) = undecodable {

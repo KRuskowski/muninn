@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "unauthenticated",
+    "message": "missing or wrong API key; send \"Authorization: Bearer <key>\""
+  }
+}

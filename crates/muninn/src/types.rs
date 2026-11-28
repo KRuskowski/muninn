@@ -15,7 +15,12 @@ pub type Id = muninn_store::ExternalId;
 /// When the collection's schema has a vector field every document must
 /// carry a vector of that dimension; otherwise none may. Text fields must
 /// be declared in the schema; a document may leave any of them out.
+///
+/// Build documents with [`Document::new`] and the builder methods. More
+/// parts may be added in minor versions, so the struct cannot be built
+/// with a struct literal outside this crate.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Document {
   /// The document's id. Upserting an existing id replaces the document.
   pub id: Id,
@@ -62,8 +67,11 @@ impl Document {
   }
 }
 
-/// One search result.
+/// One search result. More fields may be added in minor versions; build
+/// one (for example in tests of code that consumes results) with
+/// [`SearchHit::new`] and the builder methods.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SearchHit {
   /// The document's id.
   pub id: Id,
@@ -81,8 +89,41 @@ pub struct SearchHit {
   pub payload: Option<serde_json::Value>,
 }
 
-/// Sizes and counters of one collection, for monitoring.
+impl SearchHit {
+  /// A hit on `id` with final `score` and nothing else.
+  pub fn new(id: impl Into<Id>, score: f32) -> Self {
+    Self {
+      id: id.into(),
+      score,
+      vector_score: None,
+      text_score: None,
+      payload: None,
+    }
+  }
+
+  /// Sets [`SearchHit::vector_score`].
+  pub fn vector_score(mut self, score: f32) -> Self {
+    self.vector_score = Some(score);
+    self
+  }
+
+  /// Sets [`SearchHit::text_score`].
+  pub fn text_score(mut self, score: f32) -> Self {
+    self.text_score = Some(score);
+    self
+  }
+
+  /// Sets [`SearchHit::payload`].
+  pub fn payload(mut self, payload: serde_json::Value) -> Self {
+    self.payload = Some(payload);
+    self
+  }
+}
+
+/// Sizes and counters of one collection, for monitoring. More counters
+/// may be added in minor versions.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct CollectionStats {
   /// Documents that can be found (not deleted or replaced).
   pub live_docs: u64,
@@ -103,8 +144,10 @@ pub struct CollectionStats {
 }
 
 /// Counters of a collection's background work and disk use since it was
-/// opened, for monitoring (see [`crate::Collection::metrics`]).
+/// opened, for monitoring (see [`crate::Collection::metrics`]). More
+/// counters may be added in minor versions.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct CollectionMetrics {
   /// Memtables written to segments.
   pub flushes: u64,
@@ -131,8 +174,10 @@ pub struct CollectionMetrics {
   pub refusing_writes: bool,
 }
 
-/// One segment, as reported by [`CollectionStats`].
+/// One segment, as reported by [`CollectionStats`]. More counters may be
+/// added in minor versions.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SegmentStats {
   /// Segment id (unique within the collection, never reused).
   pub id: u64,
@@ -142,4 +187,16 @@ pub struct SegmentStats {
   pub deleted: u64,
   /// `"hnsw"`, `"flat"` or `"none"` (no vector field).
   pub vector_index: &'static str,
+}
+
+impl Default for SegmentStats {
+  /// An empty segment without a vector index (`vector_index` `"none"`).
+  fn default() -> Self {
+    Self {
+      id: 0,
+      docs: 0,
+      deleted: 0,
+      vector_index: "none",
+    }
+  }
 }

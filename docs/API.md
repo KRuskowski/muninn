@@ -1,6 +1,6 @@
 # muninn HTTP API
 
-`muninn serve --data <dir>` exposes one database over HTTP/1.1 with JSON bodies. Every endpoint is under `/v1`, except the Prometheus metrics at [`/metrics`](#metrics-get-metrics). Responses are `application/json`. Backups, restores, integrity checks and monitoring are covered in [OPERATIONS.md](OPERATIONS.md).
+`muninn serve --data <dir>` exposes one database over HTTP/1.1 with JSON bodies. Every endpoint is under `/v1`, except the Prometheus metrics at [`/metrics`](#metrics-get-metrics). Responses are `application/json`. Backups, restores, integrity checks and monitoring are covered in the user guide: [Backups and restore](https://kruskowski.github.io/muninn/operations/backups.html) and [Monitoring](https://kruskowski.github.io/muninn/operations/monitoring.html).
 
 Every request needs:
 
@@ -222,7 +222,7 @@ Fields must be declared `filterable` in the schema. A field holding a list match
 
 ## Backup: `POST /v1/backup`
 
-Writes a consistent backup of the database (or of some collections) into a new directory on the server's machine, while searches and writes continue. The backup is a data directory: restore it with `muninn restore` or by starting a server on it (see [OPERATIONS.md](OPERATIONS.md#backups)).
+Writes a consistent backup of the database (or of some collections) into a new directory on the server's machine, while searches and writes continue. The backup is a data directory: restore it with `muninn restore` or by starting a server on it (see [Backups and restore](https://kruskowski.github.io/muninn/operations/backups.html)).
 
 Backups over HTTP are off unless the server runs with `--backup-dir DIR`; then every backup goes into a new directory inside `DIR`. Like every other endpoint, this one needs the API key when one is set.
 
@@ -234,7 +234,7 @@ Backups over HTTP are off unless the server runs with `--backup-dir DIR`; then e
 |---|---|---|
 | `path` | the new directory: relative to `--backup-dir`, or an absolute path inside it (judged by its text before the file system is consulted). It must not exist or be an empty directory (an existing file: 409); `..`, NUL characters and drive or root parts below `--backup-dir` are refused (400), and so are symbolic links that lead out of `--backup-dir` (403) | required |
 | `collections` | back up only these collections; naming one that does not exist (404) or could not be opened (500) fails the request | all |
-| `copy` | copy segment files even where they could be hard-linked (hard links are instant and take no space, but share the disk, and the files themselves, with the database; see [OPERATIONS.md](OPERATIONS.md#backups)) | `false` |
+| `copy` | copy segment files even where they could be hard-linked (hard links are instant and take no space, but share the disk, and the files themselves, with the database; see [Backups and restore](https://kruskowski.github.io/muninn/operations/backups.html#hard-links-read-this-before-you-touch-a-backup)) | `false` |
 | `data_dir` | the data directory the caller means; if given and the server serves another one, the request fails with 400 and nothing is written (`muninn backup --data` sends it) | none |
 
 The response comes when the backup is complete and on disk:
@@ -258,7 +258,7 @@ If the backup fails, or the server dies during it, the database is not affected 
 
 ## Metrics: `GET /metrics`
 
-Prometheus metrics in the text exposition format (`text/plain; version=0.0.4`): requests by route, method and status code, a latency histogram per route, requests in flight, per-collection documents, segments, bytes on disk, log size, flush and compaction counts and durations, failures, and backups. The list of metrics and suggested alerts are in [OPERATIONS.md](OPERATIONS.md#monitoring-with-prometheus).
+Prometheus metrics in the text exposition format (`text/plain; version=0.0.4`): requests by route, method and status code, a latency histogram per route, requests in flight, per-collection documents, segments, bytes on disk, log size, flush and compaction counts and durations, failures, and backups. The list of metrics and suggested alerts are in [Monitoring](https://kruskowski.github.io/muninn/operations/monitoring.html).
 
 The endpoint is guarded like every other: it needs `Authorization: Bearer <key>` when the server has an API key, and an allowed `Host`.
 

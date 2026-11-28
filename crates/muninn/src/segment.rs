@@ -126,9 +126,9 @@ fn build_vectors(
       if graph && n >= opts.hnsw_min_docs =>
     {
       let p = HnswParams::default()
-        .with_m(m)
-        .with_ef_construction(ef_construction)
-        .with_quantization(f.quantization);
+        .m(m)
+        .ef_construction(ef_construction)
+        .quantization(f.quantization);
       VecIndex::Hnsw(HnswIndex::build(f.dim, f.metric, p, vectors)?)
     }
     _ => {
@@ -144,6 +144,31 @@ fn build_vectors(
 
 fn text_role(field: &str) -> String {
   format!("text:{field}")
+}
+
+/// Checks that `entry` names only file roles this version knows for
+/// `schema`. The manifest's checksum is intact, so any other role was
+/// written by a newer muninn: [`Error::Unsupported`]. Ignoring it would
+/// let the next merge and garbage collection delete that file.
+pub(crate) fn check_roles(entry: &SegmentEntry, schema: &Schema) -> Result<()> {
+  for role in entry.files.keys() {
+    let known = match role.as_str() {
+      "vectors" => schema.vector.is_some(),
+      "docs" | "ids" => true,
+      "pindex" => !schema.filterable.is_empty(),
+      r => r
+        .strip_prefix("text:")
+        .is_some_and(|f| schema.text_field(f).is_some()),
+    };
+    if !known {
+      return Err(Error::Unsupported(format!(
+        "segment {} has a {role:?} file ({}), which this version of muninn \
+         does not know; it was written by a newer muninn",
+        entry.id, entry.files[role]
+      )));
+    }
+  }
+  Ok(())
 }
 
 /// Writes the files of segment `id` (in `dir`) from builders, returning
@@ -171,15 +196,12 @@ impl<'a> FileSet<'a> {
   }
 
   fn finish(self, doc_count: u32, vectors: Option<&VecIndex>) -> SegmentEntry {
-    SegmentEntry {
-      id: self.id,
-      doc_count: u64::from(doc_count),
-      files: self.files,
-      tombstones: None,
-      meta: json!({
-        "vector_index": vectors.map_or("none", VecIndex::kind_name),
-      }),
-    }
+    let mut e = SegmentEntry::new(self.id, u64::from(doc_count));
+    e.files = self.files;
+    e.meta = json!({
+      "vector_index": vectors.map_or("none", VecIndex::kind_name),
+    });
+    e
   }
 }
 

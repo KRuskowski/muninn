@@ -1,2 +1,4 @@
 # Parallel workstreams each add lines under "Unreleased"; keep both sides.
 CHANGELOG.md merge=union
+# Golden files are byte-exact test data: never convert line endings.
+tests/data/** binary

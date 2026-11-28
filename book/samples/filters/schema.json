@@ -1,0 +1,10 @@
+{
+  "vector": {"dim": 2, "index": "flat"},
+  "filterable": {
+    "category": "keyword",
+    "price": "float",
+    "stock": "integer",
+    "tags": "keyword",
+    "meta.public": "bool"
+  }
+}

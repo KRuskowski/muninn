@@ -5,7 +5,26 @@ use std::time::Duration;
 pub use muninn_store::Durability;
 
 /// Settings for a [`crate::Database`] and every collection in it.
+///
+/// Start from [`Options::default`] and change what you need with the
+/// builder methods (one per setting) or by assigning fields:
+///
+/// ```
+/// use std::time::Duration;
+/// use muninn::Options;
+///
+/// let opts = Options::default()
+///   .sync_every(Duration::from_millis(10))
+///   .memtable_max_docs(100_000);
+/// let mut same = Options::default();
+/// same.durability = opts.durability;
+/// same.memtable_max_docs = 100_000;
+/// ```
+///
+/// New settings may be added in minor versions, so the struct cannot be
+/// built with a struct literal outside this crate.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Options {
   /// When a write is acknowledged; see [`Durability`]. Default:
   /// [`Durability::SyncEachWrite`] (on stable storage before `upsert`
@@ -93,9 +112,67 @@ impl Options {
     self
   }
 
+  /// Sets the approximate memtable size limit in bytes.
+  pub fn memtable_max_bytes(mut self, n: usize) -> Self {
+    self.memtable_max_bytes = n;
+    self
+  }
+
+  /// Sets how many full memtables may wait to be written before writers
+  /// wait.
+  pub fn max_pending_flushes(mut self, n: usize) -> Self {
+    self.max_pending_flushes = n;
+    self
+  }
+
+  /// Sets the segment size below which an exact index is built instead
+  /// of HNSW.
+  pub fn hnsw_min_docs(mut self, n: usize) -> Self {
+    self.hnsw_min_docs = n;
+    self
+  }
+
+  /// Sets how long writes must pause before graphless segments are
+  /// merged regardless of size.
+  pub fn merge_idle_delay(mut self, d: Duration) -> Self {
+    self.merge_idle_delay = d;
+    self
+  }
+
   /// Turns background merging on or off.
   pub fn auto_compact(mut self, on: bool) -> Self {
     self.auto_compact = on;
+    self
+  }
+
+  /// Sets how many neighbouring segments a background merge combines.
+  pub fn merge_factor(mut self, n: usize) -> Self {
+    self.merge_factor = n;
+    self
+  }
+
+  /// Sets the deleted fraction at which a segment is rewritten.
+  pub fn compact_deleted_ratio(mut self, ratio: f64) -> Self {
+    self.compact_deleted_ratio = ratio;
+    self
+  }
+
+  /// Sets the largest segment, in documents, a background merge builds.
+  pub fn max_merge_docs(mut self, n: usize) -> Self {
+    self.max_merge_docs = n;
+    self
+  }
+
+  /// Sets the size of one write-ahead-log file in bytes.
+  pub fn wal_segment_size(mut self, bytes: u64) -> Self {
+    self.wal_segment_size = bytes;
+    self
+  }
+
+  /// Fault injection for crash tests. Not part of the stable API.
+  #[doc(hidden)]
+  pub fn failpoint(mut self, f: Option<Failpoint>) -> Self {
+    self.failpoint = f;
     self
   }
 

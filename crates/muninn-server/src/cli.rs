@@ -225,10 +225,10 @@ impl ServeArgs {
     };
     let host = crate::guard::host_of(&self.addr);
     if !matches!(host.as_str(), "" | "0.0.0.0" | "::") {
-      cfg.allow_host(&host);
+      cfg = cfg.allow_host(&host);
     }
     for h in &self.allowed_host {
-      cfg.allow_host(h);
+      cfg = cfg.allow_host(h);
     }
     cfg
   }
@@ -820,10 +820,9 @@ fn mib(bytes: u64) -> String {
 
 /// `muninn backup`: directly, or through the server running on --data.
 pub fn backup(a: BackupArgs) -> CliResult {
-  let opts = BackupOptions {
-    copy: a.copy,
-    collections: (!a.collection.is_empty()).then(|| a.collection.clone()),
-  };
+  let opts = BackupOptions::default()
+    .copy(a.copy)
+    .collections((!a.collection.is_empty()).then(|| a.collection.clone()));
   if let Some(data) = &a.data {
     // Reads the directory only; see muninn::backup_offline.
     match muninn::backup_offline(data, &a.to, &opts) {

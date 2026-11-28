@@ -33,6 +33,7 @@ use crate::model::{self, DocOut, SearchRequest, SearchResponse};
 
 /// Server settings. The defaults suit a server on 127.0.0.1.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct ServerConfig {
   /// Largest accepted request body in bytes. Default 16 MiB.
   pub body_limit: usize,
@@ -99,9 +100,94 @@ impl Default for ServerConfig {
 }
 
 impl ServerConfig {
+  /// Sets [`ServerConfig::body_limit`].
+  pub fn body_limit(mut self, bytes: usize) -> Self {
+    self.body_limit = bytes;
+    self
+  }
+
+  /// Sets [`ServerConfig::bulk_line_limit`].
+  pub fn bulk_line_limit(mut self, bytes: usize) -> Self {
+    self.bulk_line_limit = bytes;
+    self
+  }
+
+  /// Sets [`ServerConfig::bulk_batch`].
+  pub fn bulk_batch(mut self, docs: usize) -> Self {
+    self.bulk_batch = docs;
+    self
+  }
+
+  /// Sets [`ServerConfig::max_body_bytes_in_flight`].
+  pub fn max_body_bytes_in_flight(mut self, bytes: usize) -> Self {
+    self.max_body_bytes_in_flight = bytes;
+    self
+  }
+
+  /// Sets [`ServerConfig::max_connections`].
+  pub fn max_connections(mut self, n: usize) -> Self {
+    self.max_connections = n;
+    self
+  }
+
+  /// Sets [`ServerConfig::max_requests`].
+  pub fn max_requests(mut self, n: usize) -> Self {
+    self.max_requests = n;
+    self
+  }
+
+  /// Sets [`ServerConfig::max_bulk`].
+  pub fn max_bulk(mut self, n: usize) -> Self {
+    self.max_bulk = n;
+    self
+  }
+
+  /// Sets [`ServerConfig::header_timeout`].
+  pub fn header_timeout(mut self, d: Duration) -> Self {
+    self.header_timeout = d;
+    self
+  }
+
+  /// Sets [`ServerConfig::body_timeout`].
+  pub fn body_timeout(mut self, d: Duration) -> Self {
+    self.body_timeout = d;
+    self
+  }
+
+  /// Sets [`ServerConfig::bulk_idle_timeout`].
+  pub fn bulk_idle_timeout(mut self, d: Duration) -> Self {
+    self.bulk_idle_timeout = d;
+    self
+  }
+
+  /// Sets [`ServerConfig::shutdown_timeout`].
+  pub fn shutdown_timeout(mut self, d: Duration) -> Self {
+    self.shutdown_timeout = d;
+    self
+  }
+
+  /// Replaces [`ServerConfig::allowed_hosts`]; see also
+  /// [`ServerConfig::allow_host`].
+  pub fn allowed_hosts(mut self, hosts: Vec<String>) -> Self {
+    self.allowed_hosts = hosts;
+    self
+  }
+
+  /// Sets [`ServerConfig::api_key`].
+  pub fn api_key(mut self, key: Option<String>) -> Self {
+    self.api_key = key;
+    self
+  }
+
+  /// Sets [`ServerConfig::backup_dir`].
+  pub fn backup_dir(mut self, dir: Option<PathBuf>) -> Self {
+    self.backup_dir = dir;
+    self
+  }
+
   /// Also accepts `host` (a name or address, optionally with a port) in
-  /// `Host` and `Origin` headers.
-  pub fn allow_host(&mut self, host: &str) {
+  /// `Host` and `Origin` headers; `"*"` accepts any.
+  pub fn allow_host(mut self, host: &str) -> Self {
     let h = if host.trim() == "*" {
       "*".to_string()
     } else {
@@ -110,6 +196,7 @@ impl ServerConfig {
     if !h.is_empty() && !self.allowed_hosts.contains(&h) {
       self.allowed_hosts.push(h);
     }
+    self
   }
 }
 
@@ -762,10 +849,9 @@ async fn backup(
       }
     }
     let target = resolve_backup_path(base, &req.path)?;
-    let opts = BackupOptions {
-      copy: req.copy,
-      collections: req.collections,
-    };
+    let opts = BackupOptions::default()
+      .copy(req.copy)
+      .collections(req.collections);
     let start = Instant::now();
     let r = st.db.backup_with(&target, &opts);
     let millis = u64::try_from(start.elapsed().as_millis()).unwrap_or(0);

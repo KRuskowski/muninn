@@ -1,5 +1,9 @@
 //! Distance kernels.
 //!
+//! A component of [muninn](https://crates.io/crates/muninn-db), an embedded
+//! vector database and full-text search engine. Applications normally
+//! depend on `muninn-db`, which re-exports this crate as `muninn::simd`.
+//!
 //! This is the public API every index calls on its hottest path. Each
 //! function picks the fastest implementation the running CPU supports
 //! (AVX-512, AVX2+FMA, NEON, scalar) once, then calls it through a cached
@@ -29,6 +33,10 @@
 //!
 //! Half-precision vectors are passed as IEEE 754 binary16 bit patterns in
 //! `u16`; see [`dot_f16`], [`f32_to_f16_slice`] and friends.
+
+// Every public item is documented. A warning locally; CI and
+// scripts/check.sh run clippy with `-D warnings`, which makes it an error.
+#![warn(missing_docs)]
 
 use muninn_core::Metric;
 

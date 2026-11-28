@@ -80,7 +80,7 @@ fn check_recall(metric: Metric) {
   let f = fixture(metric);
   let mut line = format!("{metric:?} recall@{K}:");
   for ef in [16, 32, 64, 128, 256] {
-    let r = mean_recall(f, &f.hnsw, SearchParams::new(K).with_ef(ef), None);
+    let r = mean_recall(f, &f.hnsw, SearchParams::new(K).ef(ef), None);
     line += &format!(" ef={ef}:{r:.4}");
     if ef == EF {
       assert!(r >= MIN_RECALL, "{metric:?} recall {r} at ef {ef}");
@@ -117,7 +117,7 @@ fn check_filtered(metric: Metric, with_hint: bool, strategy: FilterStrategy) {
   let f = fixture(metric);
   let mut idx = f.hnsw.clone();
   idx.set_filter_strategy(strategy);
-  let p = SearchParams::new(K).with_ef(EF);
+  let p = SearchParams::new(K).ef(EF);
   for (fraction, seed) in [(0.5, 10), (0.1, 11), (0.01, 12), (0.001, 13)] {
     let set = random_set(N, fraction, seed);
     let passing = set.count();
@@ -246,7 +246,7 @@ fn incremental_insert_after_load() {
 /// prints the counts and, for each miss, whether a larger ef finds it.
 fn check_reachable(idx: &HnswIndex, label: &str) {
   let st = idx.stats();
-  let p = SearchParams::new(1).with_ef(EF);
+  let p = SearchParams::new(1).ef(EF);
   let mut misses = 0;
   for id in 0..idx.len() as DocId {
     let hits = idx.search(idx.vector(id), &p, None).unwrap();
@@ -255,7 +255,7 @@ fn check_reachable(idx: &HnswIndex, label: &str) {
       let f: Vec<bool> = [256, 1024]
         .iter()
         .map(|&ef| {
-          let p = SearchParams::new(1).with_ef(ef);
+          let p = SearchParams::new(1).ef(ef);
           idx.search(idx.vector(id), &p, None).unwrap()[0].id == id
         })
         .collect();
@@ -310,7 +310,7 @@ fn every_node_is_reachable_after_parallel_builds() {
 fn every_node_is_reachable_in_a_sparse_graph() {
   let c = clusters();
   let data = c.sample(N, 2);
-  let p = HnswParams::default().with_m(4).with_ef_construction(32);
+  let p = HnswParams::default().m(4).ef_construction(32);
   for threads in [1, 4, 8] {
     let pool = rayon::ThreadPoolBuilder::new()
       .num_threads(threads)
@@ -329,7 +329,7 @@ fn serial_build_is_deterministic() {
   init_pool();
   let c = clusters();
   let data = c.sample(2000, 5);
-  let params = HnswParams::default().with_ef_construction(64);
+  let params = HnswParams::default().ef_construction(64);
   let mut a = HnswIndex::new(DIM, Metric::L2, params).unwrap();
   let mut b = HnswIndex::new(DIM, Metric::L2, params).unwrap();
   for row in data.chunks_exact(DIM) {
@@ -396,8 +396,8 @@ fn bad_input_is_an_error() {
     })
   ));
   assert!(HnswIndex::new(0, Metric::L2, p).is_err());
-  assert!(HnswIndex::new(4, Metric::L2, p.with_m(1)).is_err());
-  assert!(HnswIndex::new(4, Metric::L2, p.with_ef_construction(0)).is_err());
+  assert!(HnswIndex::new(4, Metric::L2, p.m(1)).is_err());
+  assert!(HnswIndex::new(4, Metric::L2, p.ef_construction(0)).is_err());
 }
 
 #[test]

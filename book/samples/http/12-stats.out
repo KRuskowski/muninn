@@ -1,0 +1,15 @@
+{
+  "collections": {
+    "docs": {
+      "checkpoint_lsn": 0,
+      "deleted_docs": 1,
+      "durable_lsn": 3,
+      "last_lsn": 3,
+      "live_docs": 5,
+      "memtable_docs": 6,
+      "pending_flushes": 0,
+      "segments": []
+    }
+  },
+  "unavailable": {}
+}

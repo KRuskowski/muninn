@@ -32,6 +32,7 @@ use crate::segment::Segment;
 
 /// The result of [`check`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CheckReport {
   /// The directory checked.
   pub path: PathBuf,
@@ -71,6 +72,7 @@ impl CheckReport {
 
 /// What [`check`] found in one collection.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CollectionCheck {
   /// The collection's name.
   pub name: String,
@@ -263,6 +265,15 @@ fn check_collection_files(dir: &Path, c: &mut CollectionCheck) -> Result<()> {
     }
     match map_file(&dir.join(n)).and_then(Manifest::decode) {
       Ok(m) if m.generation == *g => retained.push(m),
+      // As opening: a manifest from a newer muninn is refused, never
+      // skipped for an older one (that would lose the newer changes).
+      Err(Error::Unsupported(m)) => {
+        c.problems.push(format!(
+          "{n}: {m}; this version refuses to open the collection (nothing \
+           is damaged: open it with the newer muninn)"
+        ));
+        return Ok(());
+      }
       Ok(m) => c.problems.push(format!(
         "{n} holds generation {} instead of {g}",
         m.generation
@@ -289,6 +300,18 @@ fn check_collection_files(dir: &Path, c: &mut CollectionCheck) -> Result<()> {
       return Ok(());
     }
   };
+  // As opening: files of roles this version does not know.
+  for man in &retained {
+    for e in &man.segments {
+      if let Err(err) = crate::segment::check_roles(e, &schema) {
+        c.problems.push(format!(
+          "{err}; this version refuses to open the collection (nothing is \
+           damaged: open it with the newer muninn)"
+        ));
+        return Ok(());
+      }
+    }
+  }
 
   // Every file of every retained manifest, and every segment.
   let mut seen = HashSet::new();
@@ -399,6 +422,13 @@ fn check_log(
       c.problems.push(format!(
         "the write-ahead log directory {WAL_DIR} is missing: writes after \
          the last flush (LSN {cp}) cannot be recovered"
+      ));
+      return;
+    }
+    Err(Error::Unsupported(m)) => {
+      c.problems.push(format!(
+        "{m}; this version refuses to open the collection (nothing is \
+         damaged: open it with the newer muninn)"
       ));
       return;
     }

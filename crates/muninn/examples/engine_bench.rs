@@ -137,17 +137,11 @@ fn doc(d: &Data, i: usize) -> Document {
 }
 
 fn schema(dim: usize) -> Schema {
-  Schema::vector(VectorField {
-    dim,
-    metric: Metric::L2,
-    index: IndexKind::Hnsw {
-      m: 16,
-      ef_construction: 100,
-    },
-    quantization: muninn::Quantization::None,
-  })
-  .with_text_fields(["body"])
-  .with_filterable(FieldSpec::integer("group"))
+  Schema::vector(
+    VectorField::hnsw(dim, Metric::L2).index(IndexKind::hnsw(16, 100)),
+  )
+  .text_fields(["body"])
+  .filterable(FieldSpec::integer("group"))
 }
 
 fn fresh(dir: &Path, name: &str) -> PathBuf {
@@ -286,13 +280,11 @@ fn main() {
 
   // Full load with background flushes and merges.
   let p = fresh(&dir, "main");
-  let opts = Options {
-    durability: Durability::SyncBatch {
+  let opts = Options::default()
+    .durability(Durability::SyncBatch {
       max_delay: Duration::from_millis(10),
-    },
-    memtable_max_docs: 100_000,
-    ..Options::default()
-  };
+    })
+    .memtable_max_docs(100_000);
   let db = Database::open(&p, opts).unwrap();
   let c = db.create_collection("c", schema(dim)).unwrap();
   let rate = ingest(&c, &data, n, 1000, 1);

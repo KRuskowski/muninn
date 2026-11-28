@@ -5,6 +5,7 @@ use std::fmt;
 
 /// A scalar on the right-hand side of `eq`, `in` and `range`.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Value {
   /// A string. Compared with keyword fields, byte for byte.
   Str(String),

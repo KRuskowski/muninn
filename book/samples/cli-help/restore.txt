@@ -1,0 +1,8 @@
+Restore a backup into a new data directory (the server must not be running on that directory)
+
+Usage: muninn restore --from <DIR> --data <DIR>
+
+Options:
+      --from <DIR>  The backup to restore (verified first)
+      --data <DIR>  New data directory (must not exist or be empty)
+  -h, --help        Print help

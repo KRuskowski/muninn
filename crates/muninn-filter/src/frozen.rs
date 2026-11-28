@@ -12,8 +12,8 @@ use crate::bits::Bits;
 use crate::plan::{self, Pred, Source};
 use crate::value::f64_key;
 use crate::write::{
-  KIND, Posting, RECORD, TermVisitor, VERSION, WriteSource, field_tag,
-  write_index,
+  PINDEX_KIND, PINDEX_VERSION, Posting, RECORD, TermVisitor, WriteSource,
+  field_tag, write_index,
 };
 use crate::{FieldType, Filter, Schema};
 
@@ -82,7 +82,7 @@ impl FrozenIndex {
   /// later reads cannot go out of bounds; call
   /// [`FrozenIndex::verify_checksum`] to also detect flipped bits.
   pub fn open(region: Region) -> Result<Self> {
-    let container = Container::open_kind(region, KIND, VERSION)?;
+    let container = Container::open_kind(region, PINDEX_KIND, PINDEX_VERSION)?;
     let meta = container.section(tag("meta"))?;
     let meta = meta.cast::<u64>()?;
     if meta.len() < 2 {

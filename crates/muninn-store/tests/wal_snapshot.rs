@@ -13,11 +13,9 @@ use muninn_store::wal::{DISCARDED_SUFFIX, inspect};
 use muninn_store::{Durability, Lsn, Wal, WalOptions, WalSnapshot};
 
 fn small(size: u64) -> WalOptions {
-  WalOptions {
-    durability: Durability::NoSync,
-    segment_size: size,
-    min_next_lsn: 1,
-  }
+  WalOptions::default()
+    .durability(Durability::NoSync)
+    .segment_size(size)
 }
 
 /// Copies the files of `snap` into `to` the way an online backup does:
@@ -202,6 +200,21 @@ fn inspect_predicts_recovery_without_changing_anything() {
       b[20] ^= 1;
       std::fs::write(&s[2], b).unwrap();
     }),
+    // A damaged header on a file no longer than a header (a creation a
+    // crash tore) is emptied; nothing is set aside.
+    ("short-file-bad-header", 1, |s| {
+      let p = s.last().unwrap();
+      let mut b = std::fs::read(p).unwrap();
+      b.truncate(32);
+      b[3] ^= 1;
+      std::fs::write(p, b).unwrap();
+    }),
+    ("incomplete-header", 1, |s| {
+      let p = s.last().unwrap();
+      let mut b = std::fs::read(p).unwrap();
+      b.truncate(20);
+      std::fs::write(p, b).unwrap();
+    }),
     ("missing-middle-segment", 1, |s| {
       std::fs::remove_file(&s[2]).unwrap();
     }),
@@ -275,4 +288,43 @@ fn inspect_of_a_missing_directory_is_not_found() {
       if io.kind() == std::io::ErrorKind::NotFound),
     "{e}"
   );
+}
+
+/// Rewrites the header of segment `p` to format `version`, with a valid
+/// checksum (bytes 12..16 hold the CRC-32C of bytes 0..12 and 16..32).
+fn set_version(p: &Path, version: u32) {
+  let mut b = std::fs::read(p).unwrap();
+  b[8..12].copy_from_slice(&version.to_le_bytes());
+  let mut c = muninn_core::crc32c::Crc32c::new();
+  c.update(&b[0..12]);
+  c.update(&b[16..32]);
+  b[12..16].copy_from_slice(&c.finish().to_le_bytes());
+  std::fs::write(p, b).unwrap();
+}
+
+/// A segment written by a newer muninn (intact header, higher version):
+/// recovery refuses it and leaves every file as it is, and inspection
+/// says the same without changing anything. A damaged header on a long
+/// file is a set-aside file for both (checked in the differential test
+/// above as "bad-header-last" and "bad-header-middle").
+#[test]
+fn inspect_refuses_newer_segments_like_recovery() {
+  let d = TestDir::new("wal-inspect-newer");
+  let a = d.path().join("a");
+  {
+    let wal = Wal::open(&a, small(600)).unwrap();
+    for i in 0..60u64 {
+      wal.append(&[i as u8; 40]).unwrap();
+    }
+    wal.close().unwrap();
+  }
+  let segs = segments(&a);
+  set_version(&segs[1], muninn_store::wal::SEGMENT_VERSION + 1);
+  let before = contents(&a);
+  let e = inspect(&a, 1, |_, _| Ok(())).unwrap_err();
+  assert!(matches!(e, muninn_core::Error::Unsupported(_)), "{e}");
+  assert!(e.to_string().contains("newer"), "{e}");
+  let e = Wal::recover(&a, small(600), 1, |_, _| Ok(())).unwrap_err();
+  assert!(matches!(e, muninn_core::Error::Unsupported(_)), "{e}");
+  assert_eq!(contents(&a), before);
 }

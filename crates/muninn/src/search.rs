@@ -328,9 +328,7 @@ pub(crate) fn search(core: &Core, q: &Query) -> Result<Vec<SearchHit>> {
     if metric.normalizes() {
       muninn_simd::normalize(&mut prepared);
     }
-    let params = SearchParams::new(side_k)
-      .with_ef(q.ef)
-      .with_rerank(q.rerank);
+    let params = SearchParams::new(side_k).ef(q.ef).rerank(q.rerank);
     // Empty sources (typically the active memtable right after a flush)
     // cost nothing; skipping them often leaves a single source, searched
     // without a parallel fan-out.

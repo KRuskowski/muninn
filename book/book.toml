@@ -1,0 +1,18 @@
+[book]
+title = "muninn user guide"
+description = "How to install, use, tune and operate muninn, an embedded vector database and full-text search engine."
+language = "en"
+src = "src"
+
+[build]
+build-dir = "build"
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/KRuskowski/muninn"
+edit-url-template = "https://github.com/KRuskowski/muninn/edit/main/book/{path}"
+site-url = "/muninn/"
+
+[output.html.playground]
+# The samples need the muninn crate, which the Rust playground lacks.
+runnable = false

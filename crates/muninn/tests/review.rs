@@ -18,8 +18,8 @@ const DIM: usize = 4;
 
 fn schema() -> Schema {
   Schema::vector(VectorField::flat(DIM, Metric::L2))
-    .with_text_fields(["t"])
-    .with_filterable(FieldSpec::keyword("tag"))
+    .text_fields(["t"])
+    .filterable(FieldSpec::keyword("tag"))
 }
 
 fn doc(id: u64, v: u64) -> Document {
@@ -152,12 +152,10 @@ fn lose_unsynced_wal(wal_dir: &Path, durable: u64) {
 #[test]
 fn tombstones_are_never_more_durable_than_the_log() {
   let dir = TestDir::new("durable-tombs");
-  let opts = Options {
-    durability: Durability::NoSync,
-    auto_compact: false,
-    failpoint: Some(Failpoint::SlowFlush),
-    ..Options::default()
-  };
+  let opts = Options::default()
+    .durability(Durability::NoSync)
+    .auto_compact(false)
+    .failpoint(Some(Failpoint::SlowFlush));
   let durable;
   {
     let db = Database::open(dir.path(), opts.clone()).unwrap();
@@ -178,10 +176,7 @@ fn tombstones_are_never_more_durable_than_the_log() {
     durable = c.stats().unwrap().durable_lsn;
   }
   lose_unsynced_wal(&coll_dir(dir.path(), "c").join("wal"), durable);
-  let opts = Options {
-    failpoint: None,
-    ..opts
-  };
+  let opts = opts.failpoint(None);
   let db = Database::open(dir.path(), opts).unwrap();
   let c = db.collection("c").unwrap();
   let v = version(&c, 1);
@@ -196,12 +191,10 @@ fn tombstones_are_never_more_durable_than_the_log() {
 #[test]
 fn failed_compaction_is_not_retried_and_leaves_no_files() {
   let dir = TestDir::new("compact-fail");
-  let opts = Options {
-    durability: Durability::NoSync,
-    auto_compact: false,
-    failpoint: Some(Failpoint::FailCompaction),
-    ..Options::default()
-  };
+  let opts = Options::default()
+    .durability(Durability::NoSync)
+    .auto_compact(false)
+    .failpoint(Some(Failpoint::FailCompaction));
   let db = Database::open(dir.path(), opts).unwrap();
   let c = db.create_collection("c", schema()).unwrap();
   for i in 0..3 {
@@ -231,11 +224,9 @@ fn failed_compaction_is_not_retried_and_leaves_no_files() {
 #[test]
 fn worker_panic_fails_waiters_instead_of_hanging() {
   let dir = TestDir::new("panic");
-  let opts = Options {
-    durability: Durability::NoSync,
-    failpoint: Some(Failpoint::PanicInFlush),
-    ..Options::default()
-  };
+  let opts = Options::default()
+    .durability(Durability::NoSync)
+    .failpoint(Some(Failpoint::PanicInFlush));
   let db = Database::open(dir.path(), opts).unwrap();
   let c = db.create_collection("c", schema()).unwrap();
   c.upsert(&[doc(1, 1)]).unwrap();
@@ -259,11 +250,9 @@ fn worker_panic_fails_waiters_instead_of_hanging() {
 #[test]
 fn error_after_manifest_commit_stops_writes_and_recovers() {
   let dir = TestDir::new("after-commit");
-  let opts = Options {
-    durability: Durability::NoSync,
-    failpoint: Some(Failpoint::FailAfterCommit),
-    ..Options::default()
-  };
+  let opts = Options::default()
+    .durability(Durability::NoSync)
+    .failpoint(Some(Failpoint::FailAfterCommit));
   {
     let db = Database::open(dir.path(), opts.clone()).unwrap();
     let c = db.create_collection("c", schema()).unwrap();
@@ -274,10 +263,7 @@ fn error_after_manifest_commit_stops_writes_and_recovers() {
       "state after a failed commit is unknown: writes must stop"
     );
   }
-  let opts = Options {
-    failpoint: None,
-    ..opts
-  };
+  let opts = opts.failpoint(None);
   let db = Database::open(dir.path(), opts).unwrap();
   let c = db.collection("c").unwrap();
   assert_eq!((version(&c, 1), version(&c, 2)), (Some(1), Some(1)));
@@ -308,11 +294,9 @@ fn vectors_that_overflow_distances_are_rejected() {
 #[test]
 fn damaged_log_refuses_to_open_instead_of_losing_writes() {
   let dir = TestDir::new("wal-damage");
-  let opts = Options {
-    durability: Durability::SyncEachWrite,
-    wal_segment_size: 4096,
-    ..Options::default()
-  };
+  let opts = Options::default()
+    .durability(Durability::SyncEachWrite)
+    .wal_segment_size(4096);
   {
     let db = Database::open(dir.path(), opts.clone()).unwrap();
     let c = db.create_collection("c", schema()).unwrap();
@@ -369,13 +353,11 @@ fn thread_ticks(name: &str) -> u64 {
 fn idle_merge_wait_does_not_spin_under_writes() {
   for delay in [Duration::ZERO, Duration::from_micros(1)] {
     let dir = TestDir::new("idle-spin");
-    let opts = Options {
-      durability: Durability::NoSync,
-      memtable_max_docs: 1_000_000,
-      hnsw_min_docs: 50,
-      merge_idle_delay: delay,
-      ..Options::default()
-    };
+    let opts = Options::default()
+      .durability(Durability::NoSync)
+      .memtable_max_docs(1_000_000)
+      .hnsw_min_docs(50)
+      .merge_idle_delay(delay);
     let db = Database::open(dir.path(), opts).unwrap();
     let field = muninn::VectorField::hnsw(4, muninn::Metric::L2);
     let c = db.create_collection("s", Schema::vector(field)).unwrap();

@@ -267,10 +267,7 @@ async fn metrics_count_requests_and_report_collections() {
 #[tokio::test]
 async fn metrics_need_the_api_key_like_everything_else() {
   let dir = TestDir::new("metrics-auth");
-  let cfg = ServerConfig {
-    api_key: Some("s3cret".into()),
-    ..ServerConfig::default()
-  };
+  let cfg = ServerConfig::default().api_key(Some("s3cret".into()));
   let a = app(dir.path(), cfg);
   assert_eq!(get_raw(&a, "/metrics", &[HOST]).await.0, 401);
   let auth = ("authorization", "Bearer s3cret");
@@ -303,10 +300,7 @@ async fn backup_endpoint_writes_restorable_backups_inside_the_backup_dir() {
   let dir = TestDir::new("backup-http");
   let base = dir.path().join("backups");
   std::fs::create_dir(&base).unwrap();
-  let cfg = ServerConfig {
-    backup_dir: Some(base.clone()),
-    ..ServerConfig::default()
-  };
+  let cfg = ServerConfig::default().backup_dir(Some(base.clone()));
   let a = app(&dir.path().join("data"), cfg);
   assert_eq!(call(&a, "PUT", "/v1/collections/docs", SCHEMA).await.0, 201);
   let r = call(&a, "POST", "/v1/collections/docs/documents", docs(0, 30)).await;
@@ -637,10 +631,7 @@ async fn backup_endpoint_checks_the_data_dir_and_odd_paths() {
   let base = dir.path().join("backups");
   std::fs::create_dir(&base).unwrap();
   let data = dir.path().join("data");
-  let cfg = ServerConfig {
-    backup_dir: Some(base.clone()),
-    ..ServerConfig::default()
-  };
+  let cfg = ServerConfig::default().backup_dir(Some(base.clone()));
   let a = app(&data, cfg);
   assert_eq!(call(&a, "PUT", "/v1/collections/docs", SCHEMA).await.0, 201);
 

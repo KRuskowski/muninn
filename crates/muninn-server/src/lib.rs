@@ -3,7 +3,9 @@
 //! The server is an [`axum`] router over one [`muninn::Database`]; build
 //! it with [`router`] and run it with [`serve`], or use the `muninn`
 //! binary (`muninn serve --data DIR`). `docs/API.md` describes every
-//! endpoint and the security model.
+//! endpoint and the security model; the
+//! [user guide](https://kruskowski.github.io/muninn/) covers running and
+//! operating the server.
 //!
 //! ```no_run
 //! use std::sync::Arc;
@@ -22,14 +24,18 @@
 //! # }
 //! ```
 
+// Every public item is documented. A warning locally; CI and
+// scripts/check.sh run clippy with `-D warnings`, which makes it an error.
+#![warn(missing_docs)]
+
 mod bulk;
-pub mod cli;
+mod cli;
 mod client;
 mod error;
 mod guard;
 mod linger;
 mod metrics;
-pub mod model;
+mod model;
 mod server;
 
 use std::future::Future;
@@ -46,6 +52,14 @@ use tokio::task::JoinSet;
 
 pub use error::{ApiError, ErrorCode};
 pub use server::{AppState, MAX_BULK_BATCH, ServerConfig, router};
+
+/// Runs the `muninn` command-line tool (`muninn --help`) with the
+/// process's arguments and returns its exit code. This is the whole
+/// `muninn` binary, for programs that want to ship it under their own
+/// name.
+pub fn run_cli() -> std::process::ExitCode {
+  cli::main()
+}
 
 /// Serves the API on `listener` until `shutdown` completes. Then it stops
 /// accepting connections and lets open ones finish their requests for at

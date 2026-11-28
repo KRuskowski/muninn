@@ -23,8 +23,8 @@ const DIM: usize = 4;
 
 fn schema() -> Schema {
   Schema::vector(VectorField::hnsw(DIM, Metric::L2))
-    .with_text_fields(["body"])
-    .with_filterable(FieldSpec::integer("v"))
+    .text_fields(["body"])
+    .filterable(FieldSpec::integer("v"))
 }
 
 fn doc(id: u64, v: u64) -> Document {
@@ -36,13 +36,11 @@ fn doc(id: u64, v: u64) -> Document {
 }
 
 fn opts() -> Options {
-  Options {
-    memtable_max_docs: 40,
-    hnsw_min_docs: 30,
-    merge_factor: 2,
-    merge_idle_delay: Duration::from_millis(5),
-    ..Options::default()
-  }
+  Options::default()
+    .memtable_max_docs(40)
+    .hnsw_min_docs(30)
+    .merge_factor(2)
+    .merge_idle_delay(Duration::from_millis(5))
 }
 
 /// id -> version.
@@ -371,10 +369,9 @@ fn backups_under_concurrent_writes_hold_acknowledged_prefixes() {
 fn flush_and_merge_during_a_backup_keep_its_files() {
   let dir = TestDir::new("backup-pins");
   let src = dir.path().join("src");
-  let o = Options {
-    failpoint: Some(Failpoint::SlowBackup),
-    ..opts().auto_compact(false)
-  };
+  let o = opts()
+    .auto_compact(false)
+    .failpoint(Some(Failpoint::SlowBackup));
   let db = Arc::new(Database::open(&src, o).unwrap());
   let c = db.create_collection("c", schema()).unwrap();
   let want = fill(&c);
@@ -416,10 +413,9 @@ fn flush_and_merge_during_a_backup_keep_its_files() {
 fn crash_during_backup_leaves_source_intact_and_target_refused() {
   let dir = TestDir::new("backup-crash");
   let src = dir.path().join("src");
-  let o = Options {
-    failpoint: Some(Failpoint::CrashDuringBackup),
-    ..opts().auto_compact(false)
-  };
+  let o = opts()
+    .auto_compact(false)
+    .failpoint(Some(Failpoint::CrashDuringBackup));
   let db = Database::open(&src, o).unwrap();
   let a = db.create_collection("a", schema()).unwrap();
   let want = fill(&a);
@@ -495,10 +491,9 @@ fn targets_must_be_new_or_empty_and_outside_the_database() {
   let r = db
     .backup_with(
       &copied,
-      &BackupOptions {
-        copy: true,
-        collections: Some(vec!["c".into()]),
-      },
+      &BackupOptions::default()
+        .copy(true)
+        .collections(Some(vec!["c".into()])),
     )
     .unwrap();
   assert_eq!(r.collections.len(), 1);
@@ -506,10 +501,9 @@ fn targets_must_be_new_or_empty_and_outside_the_database() {
   let e = db
     .backup_with(
       dir.path().join("nope"),
-      &BackupOptions {
-        copy: false,
-        collections: Some(vec!["missing".into()]),
-      },
+      &BackupOptions::default()
+        .copy(false)
+        .collections(Some(vec!["missing".into()])),
     )
     .unwrap_err();
   assert!(matches!(e, Error::NotFound(_)), "{e}");
@@ -570,10 +564,9 @@ fn unavailable_collections_are_skipped_and_reported() {
 #[test]
 fn a_collection_dropped_during_the_backup_is_skipped() {
   let dir = TestDir::new("backup-drop");
-  let o = Options {
-    failpoint: Some(Failpoint::SlowBackup),
-    ..opts().auto_compact(false)
-  };
+  let o = opts()
+    .auto_compact(false)
+    .failpoint(Some(Failpoint::SlowBackup));
   let db = Arc::new(Database::open(dir.path().join("src"), o).unwrap());
   let keep = db.create_collection("a_keep", schema()).unwrap();
   let want = fill(&keep);
@@ -607,10 +600,9 @@ fn a_collection_dropped_during_the_backup_is_skipped() {
 #[test]
 fn drop_and_recreate_during_a_backup_never_mixes_collections() {
   let dir = TestDir::new("backup-recreate");
-  let o = Options {
-    failpoint: Some(Failpoint::SlowBackup),
-    ..opts().auto_compact(false)
-  };
+  let o = opts()
+    .auto_compact(false)
+    .failpoint(Some(Failpoint::SlowBackup));
   let db = Arc::new(Database::open(dir.path().join("src"), o).unwrap());
   let c = db.create_collection("c", schema()).unwrap();
   for i in 1..=5 {
@@ -646,11 +638,10 @@ fn drop_and_recreate_during_a_backup_never_mixes_collections() {
 fn offline_backup_reads_only() {
   let dir = TestDir::new("backup-offline");
   let src = dir.path().join("src");
-  let o = Options {
-    wal_segment_size: 1024,
-    memtable_max_docs: 1_000_000,
-    ..opts().auto_compact(false)
-  };
+  let o = opts()
+    .auto_compact(false)
+    .wal_segment_size(1024)
+    .memtable_max_docs(1_000_000);
   let mut want = State::new();
   {
     let db = Database::open(&src, o.clone()).unwrap();
