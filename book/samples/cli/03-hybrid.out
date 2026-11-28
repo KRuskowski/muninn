@@ -1,0 +1,26 @@
+{
+  "hits": [
+    {
+      "id": 1,
+      "score": 0.03279,
+      "vector_score": 0.9911,
+      "text_score": 2.4135,
+      "payload": {"lang": "en", "year": 2026}
+    },
+    {
+      "id": 2,
+      "score": 0.01613,
+      "vector_score": 0.9902,
+      "text_score": null,
+      "payload": {"lang": "de", "year": 2025}
+    },
+    {
+      "id": 5,
+      "score": 0.01587,
+      "vector_score": 0.4482,
+      "text_score": null,
+      "payload": {"lang": "en", "year": 2026}
+    }
+  ],
+  "took_us": 496
+}

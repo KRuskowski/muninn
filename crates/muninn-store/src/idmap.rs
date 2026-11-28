@@ -51,14 +51,18 @@ const EMPTY_U32: u32 = u32::MAX;
 /// A user-facing document id.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ExternalId {
+  /// A numeric id.
   U64(u64),
+  /// A string id. `Str("7")` and `U64(7)` are different ids.
   Str(String),
 }
 
 /// A borrowed [`ExternalId`], for lookups without allocating.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ExternalIdRef<'a> {
+  /// A numeric id.
   U64(u64),
+  /// A string id.
   Str(&'a str),
 }
 

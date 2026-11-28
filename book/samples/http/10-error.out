@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "invalid_argument",
+    "message": "vector has 2 dimensions, collection expects 3"
+  }
+}

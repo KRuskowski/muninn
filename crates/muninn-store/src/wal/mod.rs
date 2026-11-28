@@ -32,7 +32,11 @@
 //! validation. The file is truncated there and any later segments are set
 //! aside (renamed to `*.wal.discarded`), so the log is always a gap-free
 //! prefix of what was written (point-in-time recovery). A partially written
-//! tail, the normal result of a crash, is therefore never an error.
+//! tail, the normal result of a crash, is therefore never an error. A
+//! segment whose header is damaged is emptied only if it is no longer than
+//! a header (a creation torn by a crash); a longer one holds records and is
+//! set aside like the segments after it, so the loss is reported in
+//! [`Recovery::discarded`].
 
 mod format;
 
@@ -49,11 +53,11 @@ use muninn_core::{Error, Result};
 
 use crate::fs::{parent_dir, rename, sync_dir};
 use crate::mmap::map_file;
-pub use format::MAX_RECORD_LEN;
 use format::{
   HEADER_LEN, RECORD_HEADER_LEN, SegmentHeader, decode_header, encode_header,
-  record_header, scan_records,
+  newer_version, record_header, scan_records,
 };
+pub use format::{MAX_RECORD_LEN, SEGMENT_MAGIC, SEGMENT_VERSION};
 
 /// Log sequence number. The first record ever appended gets 1; 0 means
 /// "nothing".
@@ -82,6 +86,7 @@ const MAX_KEPT_BUFFER: usize = 8 << 20;
 
 /// What an acknowledged append survives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Durability {
   /// An append returns after its record is on stable storage (fdatasync).
   /// Concurrent appends share fsyncs (group commit).
@@ -105,6 +110,7 @@ pub enum Durability {
 
 /// WAL configuration.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct WalOptions {
   /// When appends are acknowledged; see [`Durability`].
   pub durability: Durability,
@@ -127,8 +133,29 @@ impl Default for WalOptions {
   }
 }
 
+impl WalOptions {
+  /// Sets [`WalOptions::durability`].
+  pub fn durability(mut self, d: Durability) -> Self {
+    self.durability = d;
+    self
+  }
+
+  /// Sets [`WalOptions::segment_size`].
+  pub fn segment_size(mut self, bytes: u64) -> Self {
+    self.segment_size = bytes;
+    self
+  }
+
+  /// Sets [`WalOptions::min_next_lsn`].
+  pub fn min_next_lsn(mut self, lsn: Lsn) -> Self {
+    self.min_next_lsn = lsn;
+    self
+  }
+}
+
 /// What [`Wal::recover`] found and repaired.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Recovery {
   /// Segment files read (segments wholly before the replay start are
   /// skipped without reading).
@@ -158,6 +185,7 @@ pub struct Recovery {
 
 /// A cut made by recovery at an incomplete or invalid record.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Truncation {
   /// The segment that was cut.
   pub segment: PathBuf,
@@ -171,6 +199,7 @@ pub struct Truncation {
 
 /// Counters, for monitoring and benchmarks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct WalStats {
   /// Records appended since open.
   pub records: u64,
@@ -657,6 +686,7 @@ impl Wal {
         report.segments_scanned += 1;
         let region = map_file(&seg.path)?;
         let bytes = region.bytes();
+        check_not_newer(&seg.path, bytes)?;
         let prev_end = good.map(|g| g.2 - 1);
         let header = decode_header(bytes).and_then(|h| {
           if h.first_lsn != seg.first_lsn {
@@ -667,11 +697,25 @@ impl Wal {
         });
         let header = match header {
           Ok(h) => h,
-          Err(reason) => {
-            // Unusable header: keep the file as an empty segment (its name
-            // still fixes its first LSN) and drop everything after it.
+          Err(mut reason) => {
+            // Unusable header: start an empty segment under the same name
+            // (it still fixes the first LSN) and drop everything after it.
+            // A file no longer than a header is a creation the crash tore,
+            // holding no records. A longer one holds records behind a
+            // damaged header: set it aside, never empty it, so the cut is
+            // reported (`Recovery::discarded`) and the records kept for
+            // analysis.
             let len = bytes.len() as u64;
             drop(region);
+            if len > HEADER_LEN as u64 {
+              let mut aside = seg.path.clone().into_os_string();
+              aside.push(DISCARDED_SUFFIX);
+              let aside = PathBuf::from(aside);
+              rename(&seg.path, &aside)?;
+              reason =
+                format!("{reason}; file set aside as {}", aside.display());
+              report.discarded.push(aside);
+            }
             let prev = prev_end.unwrap_or(seg.first_lsn - 1);
             reinit_segment(&seg.path, seg.first_lsn, prev)?;
             report.truncated = Some(Truncation {
@@ -949,6 +993,7 @@ impl Wal {
       };
       let region = map_file(&seg.path)?;
       let bytes = region.bytes();
+      check_not_newer(&seg.path, bytes)?;
       decode_header(bytes)
         .map_err(|r| Error::corrupt(format!("{}: {r}", seg.path.display())))?;
       let r = scan_records(bytes, seg.first_lsn, expected_last, |lsn, p| {
@@ -1043,6 +1088,19 @@ impl Drop for Wal {
   }
 }
 
+/// Fails with [`Error::Unsupported`] if `bytes` (the start of segment file
+/// `path`) carry an intact header of a newer format version.
+fn check_not_newer(path: &Path, bytes: &[u8]) -> Result<()> {
+  match newer_version(bytes) {
+    Some(v) => Err(Error::newer_format(
+      &format!("write-ahead log {}", path.display()),
+      v,
+      SEGMENT_VERSION,
+    )),
+    None => Ok(()),
+  }
+}
+
 /// Reads and checks the header of a segment file.
 fn read_header(path: &Path) -> Result<SegmentHeader> {
   use std::io::Read;
@@ -1050,6 +1108,7 @@ fn read_header(path: &Path) -> Result<SegmentHeader> {
   File::open(path)?
     .take(HEADER_LEN as u64)
     .read_to_end(&mut b)?;
+  check_not_newer(path, &b)?;
   decode_header(&b)
     .map_err(|r| Error::corrupt(format!("{}: {r}", path.display())))
 }
@@ -1073,9 +1132,13 @@ fn create_dir_durably(dir: &Path, counters: &Counters) -> Result<()> {
   Ok(())
 }
 
-/// Rewrites a segment as just its header.
+/// Rewrites (or creates) a segment as just its header.
 fn reinit_segment(path: &Path, first_lsn: Lsn, prev_lsn: Lsn) -> Result<()> {
-  let mut f = OpenOptions::new().write(true).open(path)?;
+  let mut f = OpenOptions::new()
+    .write(true)
+    .create(true)
+    .truncate(true)
+    .open(path)?;
   f.set_len(0)?;
   f.write_all(&encode_header(SegmentHeader {
     first_lsn,

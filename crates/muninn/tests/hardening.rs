@@ -15,7 +15,7 @@ use serde_json::json;
 const DIM: usize = 4;
 
 fn schema() -> Schema {
-  Schema::vector(VectorField::flat(DIM, Metric::L2)).with_text_fields(["t"])
+  Schema::vector(VectorField::flat(DIM, Metric::L2)).text_fields(["t"])
 }
 
 fn doc(id: u64) -> Document {
@@ -26,11 +26,9 @@ fn doc(id: u64) -> Document {
 }
 
 fn opts() -> Options {
-  Options {
-    durability: Durability::SyncEachWrite,
-    auto_compact: false,
-    ..Options::default()
-  }
+  Options::default()
+    .durability(Durability::SyncEachWrite)
+    .auto_compact(false)
 }
 
 fn wal_dir(db: &Path) -> std::path::PathBuf {
@@ -81,10 +79,7 @@ fn log_damaged_below_the_checkpoint_refuses_to_open() {
   std::fs::remove_dir_all(&wal).unwrap();
   const FILLER: &[u8] = b"checkpointed";
   {
-    let o = WalOptions {
-      durability: WalDurability::NoSync,
-      ..WalOptions::default()
-    };
+    let o = WalOptions::default().durability(WalDurability::NoSync);
     let w = Wal::open(&wal, o).unwrap();
     for _ in 0..cp {
       w.append(FILLER).unwrap();

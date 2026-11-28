@@ -637,6 +637,11 @@ impl Core {
       Error::corrupt(format!("{} has no manifest", dir.display()))
     })?;
     let schema = Schema::from_stored(&m.schema)?;
+    for r in store.retained() {
+      for e in &r.segments {
+        crate::segment::check_roles(e, &schema)?;
+      }
+    }
     remove_uncommitted(dir, m.next_segment_id)?;
     store.gc(true, &[])?;
     let mut views = Vec::with_capacity(m.segments.len() + 1);
@@ -694,11 +699,10 @@ impl Core {
       err_gen: 0,
       shutdown: false,
     };
-    let wal_opts = WalOptions {
-      durability: opts.durability,
-      segment_size: opts.wal_segment_size,
-      min_next_lsn: cp + 1,
-    };
+    let wal_opts = WalOptions::default()
+      .durability(opts.durability)
+      .segment_size(opts.wal_segment_size)
+      .min_next_lsn(cp + 1);
     let (wal, rec) =
       Wal::recover(&dir.join(WAL_DIR), wal_opts, cp + 1, |lsn, payload| {
         apply_record(&schema, &current, &mut st, payload)?;

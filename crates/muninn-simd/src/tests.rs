@@ -687,7 +687,7 @@ fn isa_selection_caps_and_falls_back() {
 
 #[test]
 fn isa_names_round_trip() {
-  for isa in Isa::ALL {
+  for &isa in Isa::ALL {
     assert_eq!(Isa::parse(isa.name()), Some(isa));
     assert_eq!(Isa::parse(&isa.name().to_uppercase()), Some(isa));
   }
@@ -709,7 +709,7 @@ fn dispatch_reports_the_truth() {
   }
   // `kernels_for` hands out the same table the dispatcher uses.
   assert!(std::ptr::eq(k, crate::kernels_for(k.isa).unwrap()));
-  for isa in Isa::ALL {
+  for &isa in Isa::ALL {
     if let Some(t) = crate::kernels_for(isa) {
       assert_eq!(t.isa, isa);
     }

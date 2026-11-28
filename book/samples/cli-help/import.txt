@@ -1,0 +1,52 @@
+Import newline-delimited JSON documents into a collection
+
+Usage: muninn import [OPTIONS] --data <DIR> --collection <COLLECTION> <FILE>
+
+Arguments:
+  <FILE>
+          JSONL file, one document per line; `-` reads standard input
+
+Options:
+      --data <DIR>
+          Data directory (created if missing)
+
+      --durability <DURABILITY>
+          When writes are acknowledged
+
+          Possible values:
+          - each:  On disk before the write returns (safest)
+          - batch: On disk within --sync-interval-ms of returning
+          - none:  Left to the operating system (survives process crashes only)
+          
+          [default: each]
+
+      --sync-interval-ms <MS>
+          Longest delay before a write is on disk with --durability batch
+          
+          [default: 10]
+
+      --memtable-max-docs <N>
+          Documents kept in memory per collection before they are written to an on-disk segment (default 50000)
+
+      --no-auto-compact
+          Do not merge on-disk segments in the background
+
+      --collection <COLLECTION>
+          Collection to import into
+
+      --create-schema <FILE>
+          Create the collection with this schema (JSON file) if it does not exist. If it exists, its schema must be the same
+
+      --batch <N>
+          Documents per write batch (each batch is stored all-or-nothing)
+          
+          [default: 1000]
+
+      --no-flush
+          Do not write the imported documents to segments at the end
+
+  -q, --quiet
+          No progress output
+
+  -h, --help
+          Print help (see a summary with '-h')

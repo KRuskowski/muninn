@@ -9,11 +9,10 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use muninn::text::StemmerChoice;
 use muninn::{
   AnalyzerConfig, CollectionStats, Document, Error, FieldKind, FieldSpec,
   Filter, Fusion, Id, IdFilter, IndexKind, Metric, Quantization, Query, Result,
-  Schema, SearchHit, VectorField,
+  Schema, SearchHit, StemmerChoice, VectorField,
 };
 use rayon::prelude::*;
 use serde::de::{self, Deserializer, Visitor};
@@ -116,6 +115,8 @@ fn quant_name(q: Quantization) -> &'static str {
     Quantization::None => "none",
     Quantization::Sq8 => "sq8",
     Quantization::Binary => "binary",
+    // Schema validation refuses kinds this version cannot store.
+    _ => "unsupported",
   }
 }
 
@@ -125,6 +126,7 @@ fn kind_name(k: FieldKind) -> &'static str {
     FieldKind::Integer => "integer",
     FieldKind::Float => "float",
     FieldKind::Bool => "bool",
+    _ => "unsupported",
   }
 }
 
@@ -196,6 +198,7 @@ fn parse_vector_field(v: &Value) -> Result<VectorField> {
           let IndexKind::Hnsw {
             mut m,
             mut ef_construction,
+            ..
           } = field.index
           else {
             unreachable!("VectorField::hnsw builds an HNSW field")
@@ -207,7 +210,7 @@ fn parse_vector_field(v: &Value) -> Result<VectorField> {
             ef_construction =
               as_usize("schema.vector.index.ef_construction", x)?;
           }
-          field.index = IndexKind::Hnsw { m, ef_construction };
+          field.index = IndexKind::hnsw(m, ef_construction);
         }
         s => {
           return Err(invalid(format!(
@@ -293,10 +296,10 @@ fn parse_filterable(v: &Value) -> Result<Vec<FieldSpec>> {
     Value::Object(o) => o
       .iter()
       .map(|(name, kind)| {
-        Ok(FieldSpec {
-          name: name.clone(),
-          kind: parse_kind(&format!("schema.filterable.{name}"), kind)?,
-        })
+        Ok(FieldSpec::new(
+          name.clone(),
+          parse_kind(&format!("schema.filterable.{name}"), kind)?,
+        ))
       })
       .collect(),
     Value::Array(a) => a
@@ -312,10 +315,10 @@ fn parse_filterable(v: &Value) -> Result<Vec<FieldSpec>> {
         let kind = o
           .get("kind")
           .ok_or_else(|| invalid(format!("{at}.kind is required")))?;
-        Ok(FieldSpec {
-          name: as_str(&format!("{at}.name"), name)?.to_string(),
-          kind: parse_kind(&format!("{at}.kind"), kind)?,
-        })
+        Ok(FieldSpec::new(
+          as_str(&format!("{at}.name"), name)?,
+          parse_kind(&format!("{at}.kind"), kind)?,
+        ))
       })
       .collect(),
     v => Err(invalid(format!(
@@ -327,16 +330,6 @@ fn parse_filterable(v: &Value) -> Result<Vec<FieldSpec>> {
 
 /// Parses a schema from its JSON form (see `docs/API.md`) and validates
 /// it.
-///
-/// ```
-/// let s = muninn_server::model::schema_from_json(&serde_json::json!({
-///   "vector": {"dim": 3, "metric": "cosine"},
-///   "text_fields": ["title"],
-///   "filterable": {"lang": "keyword"}
-/// }))
-/// .unwrap();
-/// assert_eq!(s.vector.unwrap().dim, 3);
-/// ```
 pub fn schema_from_json(v: &Value) -> Result<Schema> {
   let o = as_object("schema", v)?;
   check_keys(
@@ -348,7 +341,7 @@ pub fn schema_from_json(v: &Value) -> Result<Schema> {
     None | Some(Value::Null) => None,
     Some(f) => Some(parse_vector_field(f)?),
   };
-  let text_fields = match o.get("text_fields") {
+  let text_fields: Vec<String> = match o.get("text_fields") {
     None | Some(Value::Null) => Vec::new(),
     Some(Value::Array(a)) => a
       .iter()
@@ -370,12 +363,13 @@ pub fn schema_from_json(v: &Value) -> Result<Schema> {
     None | Some(Value::Null) => Vec::new(),
     Some(f) => parse_filterable(f)?,
   };
-  let s = Schema {
-    vector,
-    text_fields,
-    analyzer,
-    filterable,
-  };
+  let mut s = match vector {
+    Some(v) => Schema::vector(v),
+    None => Schema::text(Vec::<String>::new()),
+  }
+  .text_fields(text_fields)
+  .analyzer(analyzer);
+  s.filterable = filterable;
   s.validate()?;
   Ok(s)
 }
@@ -386,9 +380,13 @@ pub fn schema_to_json(s: &Schema) -> Value {
   let vector = s.vector.as_ref().map(|v| {
     let index = match v.index {
       IndexKind::Flat => json!({"kind": "flat"}),
-      IndexKind::Hnsw { m, ef_construction } => {
+      IndexKind::Hnsw {
+        m, ef_construction, ..
+      } => {
         json!({"kind": "hnsw", "m": m, "ef_construction": ef_construction})
       }
+      // Every kind this version can create is listed above.
+      _ => unreachable!("unknown index kind"),
     };
     json!({
       "dim": v.dim,
@@ -402,6 +400,7 @@ pub fn schema_to_json(s: &Schema) -> Value {
     StemmerChoice::None => "none".to_string(),
     StemmerChoice::PorterEnglish => "porter_english".to_string(),
     StemmerChoice::Custom(name) => name.clone(),
+    _ => "unsupported".to_string(),
   };
   json!({
     "vector": vector,
@@ -644,12 +643,11 @@ impl<'de> Deserialize<'de> for DocIn {
     d: D,
   ) -> std::result::Result<Self, D::Error> {
     let r = RawDoc::deserialize(d)?;
-    Ok(DocIn(Document {
-      id: r.id.0,
-      vector: fast_vector(r.vector)?,
-      text: r.text,
-      payload: r.payload,
-    }))
+    let mut doc = Document::new(r.id.0);
+    doc.vector = fast_vector(r.vector)?;
+    doc.text = r.text;
+    doc.payload = r.payload;
+    Ok(DocIn(doc))
   }
 }
 
@@ -658,7 +656,8 @@ fn into_docs(v: Vec<DocIn>) -> Vec<Document> {
 }
 
 /// Parses one document: `{"id": .., "vector": [..], "text": {..},
-/// "payload": ..}`.
+/// "payload": ..}`. Only the tests parse single documents.
+#[cfg(test)]
 pub fn parse_document(bytes: &[u8]) -> Result<Document> {
   serde_json::from_slice::<DocIn>(bytes)
     .map(|d| d.0)
@@ -973,6 +972,18 @@ pub fn response_capacity(hits: &[SearchHit]) -> usize {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn schema_shorthand() {
+    let s = schema_from_json(&json!({
+      "vector": {"dim": 3, "metric": "cosine"},
+      "text_fields": ["title"],
+      "filterable": {"lang": "keyword"}
+    }))
+    .unwrap();
+    assert_eq!(s.vector.unwrap().dim, 3);
+    assert_eq!(s.filterable, vec![FieldSpec::keyword("lang")]);
+  }
 
   #[test]
   fn schema_round_trip() {
