@@ -568,11 +568,9 @@ async fn oversized_bodies_are_rejected() {
   let dir = TestDir::new("oversized");
   let a = app(
     dir.path(),
-    ServerConfig {
-      body_limit: 1024,
-      bulk_line_limit: 1024,
-      ..ServerConfig::default()
-    },
+    ServerConfig::default()
+      .body_limit(1024)
+      .bulk_line_limit(1024),
   );
   let r =
     call(&a, "PUT", "/v1/collections/t", r#"{"text_fields": ["b"]}"#).await;
@@ -952,12 +950,10 @@ async fn damaged_collection_is_reported_and_can_be_dropped() {
 #[tokio::test]
 async fn poisoned_collection_refuses_writes_as_unavailable() {
   let dir = TestDir::new("poisoned");
-  let opts = Options {
-    durability: Durability::NoSync,
-    failpoint: Some(Failpoint::FailAfterCommit),
-    auto_compact: false,
-    ..Options::default()
-  };
+  let opts = Options::default()
+    .durability(Durability::NoSync)
+    .failpoint(Some(Failpoint::FailAfterCommit))
+    .auto_compact(false);
   let a = app_with(dir.path(), ServerConfig::default(), opts);
   let r = call(&a, "PUT", "/v1/collections/docs", SCHEMA).await;
   assert_eq!(r.0, 201);
@@ -1087,8 +1083,7 @@ async fn cross_site_requests_are_refused() {
 
   // Extra host names are configurable, or the check can be turned off.
   let dir2 = TestDir::new("csrf-hosts");
-  let mut cfg = ServerConfig::default();
-  cfg.allow_host("DB.internal:7700");
+  let cfg = ServerConfig::default().allow_host("DB.internal:7700");
   let b = app(dir2.path(), cfg);
   let r =
     call_with(&b, "GET", "/v1/health", &[("host", "db.internal")], "").await;
@@ -1097,8 +1092,7 @@ async fn cross_site_requests_are_refused() {
     call_with(&b, "GET", "/v1/health", &[("host", "evil.example")], "").await;
   assert_eq!(r.0, 403);
   drop(b);
-  let mut cfg = ServerConfig::default();
-  cfg.allow_host("*");
+  let cfg = ServerConfig::default().allow_host("*");
   let b = app(dir2.path(), cfg);
   let r =
     call_with(&b, "GET", "/v1/health", &[("host", "evil.example")], "").await;
@@ -1110,10 +1104,7 @@ async fn api_key_is_required_when_set() {
   let dir = TestDir::new("apikey");
   let a = app(
     dir.path(),
-    ServerConfig {
-      api_key: Some("s3cret".into()),
-      ..ServerConfig::default()
-    },
+    ServerConfig::default().api_key(Some("s3cret".into())),
   );
   let r = call_with(&a, "GET", "/v1/collections", &[LOCAL], "").await;
   assert_eq!(r.0, 401, "{}", r.1);
@@ -1155,13 +1146,7 @@ async fn api_key_is_required_when_set() {
 #[tokio::test]
 async fn unknown_collection_is_reported_before_the_body_is_read() {
   let dir = TestDir::new("early404");
-  let a = app(
-    dir.path(),
-    ServerConfig {
-      body_limit: 1024,
-      ..ServerConfig::default()
-    },
-  );
+  let a = app(dir.path(), ServerConfig::default().body_limit(1024));
   let big = format!(
     r#"{{"documents": [{{"id": 1, "text": {{"t": "{}"}}}}]}}"#,
     "x".repeat(4000)

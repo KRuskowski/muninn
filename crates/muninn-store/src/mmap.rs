@@ -37,6 +37,7 @@ use muninn_core::{AlignedBuf, Error, Region, Result};
 /// Only non-destructive hints are offered, so advising any region (even
 /// one backed by heap memory rather than a map) never changes its bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Advice {
   /// Default kernel read-ahead.
   Normal,

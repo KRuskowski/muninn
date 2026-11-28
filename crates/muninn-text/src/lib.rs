@@ -1,5 +1,9 @@
 //! Full-text search.
 //!
+//! A component of [muninn](https://crates.io/crates/muninn-db), an embedded
+//! vector database and full-text search engine. Applications normally
+//! depend on `muninn-db`, which re-exports this crate as `muninn::text`.
+//!
 //! Scope of this crate (see `docs/ARCHITECTURE.md`): text analysis
 //! (tokenising, normalising), an in-memory index writer, an immutable
 //! on-disk index format opened from a [`muninn_core::Region`], and BM25
@@ -17,6 +21,10 @@
 //! Scores from different segments are only comparable when they use the
 //! same corpus statistics; see [`CorpusStats`] and
 //! [`TextSearcher::search_with_stats`].
+
+// Every public item is documented. A warning locally; CI and
+// scripts/check.sh run clippy with `-D warnings`, which makes it an error.
+#![warn(missing_docs)]
 
 mod analyzer;
 mod bitpack;
@@ -37,7 +45,7 @@ pub use analyzer::{
   Analyzer, AnalyzerConfig, PorterStemmer, Stemmer, StemmerChoice, Tokens,
 };
 pub use frozen::{
-  DELETED, FORMAT_VERSION, KIND, MIN_FORMAT_VERSION, MergeInput, TextIndex,
+  DELETED, MergeInput, TEXT_KIND, TEXT_MIN_VERSION, TEXT_VERSION, TextIndex,
 };
 pub use mem::MemTextIndex;
 pub use stats::{CorpusStats, TermDocFreq};

@@ -1,0 +1,4 @@
+written:   2 live, 3 in memory, 0 segments
+flushed:   2 live, 0 in memory, 1 segments
+compacted: 3 live, 0 deleted, 1 segment(s)
+reopened:  3 live

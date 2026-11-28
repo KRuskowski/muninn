@@ -1,3 +1,5 @@
 /target
 **/*.rs.bk
 .stage-result.json
+/book/build
+__pycache__/

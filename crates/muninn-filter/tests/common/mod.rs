@@ -192,6 +192,7 @@ fn value(r: &mut Rng, ty: FieldType, finite: bool) -> Value {
       _ => Value::Int(r.range_i64(-6, 6)),
     },
     FieldType::Bool => Value::Bool(r.chance(0.5)),
+    t => unreachable!("no test values for {t:?}"),
   }
 }
 
@@ -350,6 +351,7 @@ pub fn matches(schema: &Schema, f: &Filter, doc: &Json) -> bool {
     Filter::And(c) => c.iter().all(|f| matches(schema, f, doc)),
     Filter::Or(c) => c.iter().any(|f| matches(schema, f, doc)),
     Filter::Not(c) => !matches(schema, c, doc),
+    f => unreachable!("no reference semantics for {f:?}"),
   }
 }
 

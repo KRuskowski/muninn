@@ -758,7 +758,7 @@ mod tests {
   /// node 5 lies behind node 1, which the heuristic would prune.
   #[test]
   fn force_link_shortens_the_known_prefix() {
-    let p = HnswParams::default().with_m(2);
+    let p = HnswParams::default().m(2);
     let mut idx = HnswIndex::new(2, Metric::L2, p).unwrap();
     let rows = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, -1.0, 0.0, 0.0, -1.0, 2.0, 0.1];
     idx.append(&rows).unwrap();
@@ -777,7 +777,7 @@ mod tests {
   /// below it still have their parent in the tree afterwards.
   #[test]
   fn nodes_without_a_parent_are_anchored_before_their_children() {
-    let p = HnswParams::default().with_m(2);
+    let p = HnswParams::default().m(2);
     let mut idx = HnswIndex::new(1, Metric::L2, p).unwrap();
     idx.append(&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0]).unwrap();
     idx.with_builder(1, 1, |b| {
@@ -818,7 +818,7 @@ mod tests {
       0.0, 0.0, 1.0, 0.0, 0.0, 1.0, -1.0, 0.0, 0.0, -1.0, 2.0, 0.1, 0.5, 0.5,
     ];
     let index = || {
-      let p = HnswParams::default().with_m(2);
+      let p = HnswParams::default().m(2);
       let mut idx = HnswIndex::new(2, Metric::L2, p).unwrap();
       idx.append(&rows).unwrap();
       idx

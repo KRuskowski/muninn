@@ -1,7 +1,7 @@
 //! The immutable on-disk text index and its container format.
 //!
 //! A `muninn_core::container` of kind `"text"`, version
-//! [`FORMAT_VERSION`] (2), with these sections (written in this order):
+//! [`TEXT_VERSION`] (2), with these sections (written in this order):
 //!
 //! | tag        | contents |
 //! |------------|----------|
@@ -50,13 +50,13 @@ use crate::stats::CorpusStats;
 use crate::varint;
 
 /// Container kind of text index files.
-pub const KIND: [u8; 8] = tag("text");
+pub const TEXT_KIND: [u8; 8] = tag("text");
 /// Current format version. Version 2 packs full posting blocks in the
 /// interleaved lanes layout; version-1 files (plain layout everywhere)
 /// are still read.
-pub const FORMAT_VERSION: u32 = 2;
+pub const TEXT_VERSION: u32 = 2;
 /// Oldest format version that can be opened.
-pub const MIN_FORMAT_VERSION: u32 = 1;
+pub const TEXT_MIN_VERSION: u32 = 1;
 /// Marks a deleted document in a [`MergeInput::doc_map`].
 pub const DELETED: DocId = DocId::MAX;
 
@@ -100,7 +100,7 @@ impl<W: Write> Writer<W> {
     let num_docs = u32::try_from(norms.len())
       .map_err(|_| Error::invalid("too many document ids"))?;
     debug_assert_eq!(norms.len(), lens.len());
-    let mut cw = ContainerWriter::new(out, KIND, FORMAT_VERSION)?;
+    let mut cw = ContainerWriter::new(out, TEXT_KIND, TEXT_VERSION)?;
     cw.section(NORMS, norms)?;
     cw.pod_section(DOCLENS, lens)?;
     cw.begin_section(POSTINGS)?;
@@ -341,15 +341,22 @@ impl TextIndex {
   ) -> Result<(Container, AnalyzerConfig, usize)> {
     let file_len = region.len();
     let c = Container::open(region)?;
-    if c.kind() != KIND {
+    if c.kind() != TEXT_KIND {
       return Err(Error::corrupt("not a text index file"));
     }
-    if !(MIN_FORMAT_VERSION..=FORMAT_VERSION).contains(&c.version()) {
+    if c.version() > TEXT_VERSION {
+      return Err(Error::newer_format_unverified(
+        "text index",
+        c.version(),
+        TEXT_VERSION,
+      ));
+    }
+    if !(TEXT_MIN_VERSION..=TEXT_VERSION).contains(&c.version()) {
       return Err(Error::corrupt(format!(
         "text index format version {} is not supported (expected {}..={})",
         c.version(),
-        MIN_FORMAT_VERSION,
-        FORMAT_VERSION
+        TEXT_MIN_VERSION,
+        TEXT_VERSION
       )));
     }
     let meta = c.section(META)?;

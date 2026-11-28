@@ -4,8 +4,11 @@ use muninn_filter::Filter;
 
 use crate::idfilter::IdFilter;
 
-/// How a hybrid query combines its vector and text results.
+/// How a hybrid query combines its vector and text results. More
+/// methods may be added in minor versions, so a `match` needs a catch-all
+/// arm.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Fusion {
   /// Reciprocal-rank fusion: a document scores `sum 1 / (k + rank)` over
   /// the result lists it appears in (rank 1 is the best). Ignores score

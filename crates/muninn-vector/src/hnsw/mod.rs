@@ -58,6 +58,7 @@ const ABORT_MIN_VISITS: usize = 512;
 
 /// How filtered searches are executed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum FilterStrategy {
   /// Choose per query from a cost model: an exact scan over the passing
   /// documents when the filter is selective enough that the graph walk
@@ -113,6 +114,7 @@ const SERIAL_WARMUP: usize = 256;
 
 /// Construction and search settings for an [`HnswIndex`].
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct HnswParams {
   /// Neighbours per node on upper levels; level 0 keeps `2 * m`.
   pub m: usize,
@@ -146,37 +148,37 @@ impl Default for HnswParams {
 
 impl HnswParams {
   /// Sets `m`.
-  pub fn with_m(mut self, m: usize) -> Self {
+  pub fn m(mut self, m: usize) -> Self {
     self.m = m;
     self
   }
 
   /// Sets `ef_construction`.
-  pub fn with_ef_construction(mut self, ef: usize) -> Self {
+  pub fn ef_construction(mut self, ef: usize) -> Self {
     self.ef_construction = ef;
     self
   }
 
   /// Sets the default search `ef`.
-  pub fn with_ef_search(mut self, ef: usize) -> Self {
+  pub fn ef_search(mut self, ef: usize) -> Self {
     self.ef_search = ef;
     self
   }
 
   /// Sets the traversal quantisation.
-  pub fn with_quantization(mut self, q: Quantization) -> Self {
+  pub fn quantization(mut self, q: Quantization) -> Self {
     self.quantization = q;
     self
   }
 
   /// Sets the level-assignment seed.
-  pub fn with_seed(mut self, seed: u64) -> Self {
+  pub fn seed(mut self, seed: u64) -> Self {
     self.seed = seed;
     self
   }
 
   /// Sets the filtered-search strategy.
-  pub fn with_filter_strategy(mut self, f: FilterStrategy) -> Self {
+  pub fn filter(mut self, f: FilterStrategy) -> Self {
     self.filter = f;
     self
   }
@@ -245,7 +247,8 @@ pub struct HnswIndex {
 }
 
 /// Index structure sizes, for capacity planning and reports.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct HnswStats {
   /// Number of vectors.
   pub len: usize,
@@ -849,6 +852,13 @@ impl HnswIndex {
     if c.kind() != HNSW_KIND {
       return Err(Error::corrupt("not an HNSW index file"));
     }
+    if c.version() > HNSW_VERSION {
+      return Err(Error::newer_format_unverified(
+        "HNSW",
+        c.version(),
+        HNSW_VERSION,
+      ));
+    }
     if !(1..=HNSW_VERSION).contains(&c.version()) {
       return Err(Error::corrupt(format!(
         "HNSW format version {} is not supported (expected 1..={HNSW_VERSION})",
@@ -1166,7 +1176,7 @@ mod tests {
   /// array must leave the index exactly as it was.
   #[test]
   fn failed_add_batch_leaves_index_unchanged() {
-    let p = HnswParams::default().with_quantization(Quantization::Sq8);
+    let p = HnswParams::default().quantization(Quantization::Sq8);
     let mut idx = HnswIndex::build(8, Metric::L2, p, &data(100, 8, 1)).unwrap();
     let before = idx.write_to(Vec::new()).unwrap();
     let more = data(200, 8, 2);
@@ -1200,7 +1210,7 @@ mod tests {
       .build()
       .unwrap();
     pool.install(|| {
-      let p = HnswParams::default().with_m(4).with_ef_construction(32);
+      let p = HnswParams::default().m(4).ef_construction(32);
       let check = |idx: &HnswIndex, step: &str| {
         assert_eq!(outside_tree(idx), 0, "{step}: nodes outside the tree");
         assert_eq!(idx.stats().unreachable, 0, "{step}: unreachable");
@@ -1236,7 +1246,7 @@ mod tests {
   #[test]
   fn anchoring_hangs_nodes_under_their_nearest_older_neighbour() {
     let (n, dim) = (3000usize, 8);
-    let p = HnswParams::default().with_m(4);
+    let p = HnswParams::default().m(4);
     let mut idx = HnswIndex::new(dim, Metric::L2, p).unwrap();
     idx.append(&data(n, dim, 5)).unwrap();
     let pool = rayon::ThreadPoolBuilder::new()
@@ -1323,7 +1333,7 @@ mod tests {
       .num_threads(8)
       .build()
       .unwrap();
-    let p = HnswParams::default().with_m(4).with_ef_construction(32);
+    let p = HnswParams::default().m(4).ef_construction(32);
     let idx = pool
       .install(|| HnswIndex::build(dim, Metric::L2, p, &data(n, dim, 7)))
       .unwrap();
@@ -1360,7 +1370,7 @@ mod tests {
     let d = data(n, dim, 5);
     let queries = data(50, dim, 99);
     for q in [Quantization::None, Quantization::Sq8] {
-      let p = HnswParams::default().with_quantization(q);
+      let p = HnswParams::default().quantization(q);
       let mut idx = HnswIndex::new(dim, Metric::L2, p).unwrap();
       let r = idx.append(&d).unwrap();
       idx.link(r.start as usize, r.end as usize);
@@ -1380,7 +1390,7 @@ mod tests {
       }
       let tiny = |id: DocId| id % 400 == 7;
       for (qi, qv) in queries.chunks_exact(dim).enumerate() {
-        let sp = SearchParams::new(10).with_ef(32);
+        let sp = SearchParams::new(10).ef(32);
         let filters: [Option<&dyn DocFilter>; 3] =
           [None, Some(&sel), Some(&tiny)];
         for f in filters {
@@ -1413,7 +1423,7 @@ mod tests {
   /// is orthogonal: the heuristic keeps 1 and 5, then tops up with 2, 3.
   #[test]
   fn dot_connect_keeps_a_farthest_link_the_heuristic_keeps() {
-    let p = HnswParams::default().with_m(2);
+    let p = HnswParams::default().m(2);
     let mut idx = HnswIndex::new(2, Metric::Dot, p).unwrap();
     let rows = [1.0, 0.0, 10.0, 0.0, 9.0, 0.1, 8.0, 0.2, 7.0, -0.1, 0.0, 5.0];
     idx.append(&rows).unwrap();
@@ -1486,7 +1496,7 @@ mod tests {
     let make = |metric: Metric, no_heur: bool| {
       pool.install(|| {
         NO_HEUR.with(|c| c.set(no_heur));
-        let p = HnswParams::default().with_m(4).with_ef_construction(24);
+        let p = HnswParams::default().m(4).ef_construction(24);
         let mut idx =
           HnswIndex::build(dim, metric, p, &clustered(CODED_BUILD_MIN, 1))
             .unwrap();

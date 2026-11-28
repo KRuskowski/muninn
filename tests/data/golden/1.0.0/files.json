@@ -1,0 +1,1278 @@
+[
+  {
+    "bytes": 1880,
+    "facts": {
+      "generation": 4,
+      "roles": [
+        "docs",
+        "ids",
+        "pindex",
+        "text:body",
+        "text:title",
+        "vectors"
+      ],
+      "schema_format": 1,
+      "segments": 2,
+      "wal_checkpoint_lsn": 5
+    },
+    "kind": "manifest",
+    "path": "collections/articles/MANIFEST-00000000000000000004",
+    "sections": [
+      "json"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 1880,
+    "facts": {
+      "generation": 5,
+      "roles": [
+        "docs",
+        "ids",
+        "pindex",
+        "text:body",
+        "text:title",
+        "vectors"
+      ],
+      "schema_format": 1,
+      "segments": 2,
+      "wal_checkpoint_lsn": 5
+    },
+    "kind": "manifest",
+    "path": "collections/articles/MANIFEST-00000000000000000005",
+    "sections": [
+      "json"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 304,
+    "facts": {
+      "deleted": 29,
+      "segment_id": 1,
+      "version": 1
+    },
+    "kind": "tomb",
+    "path": "collections/articles/seg-0000000001.0000000001.tomb",
+    "sections": [
+      "meta",
+      "words"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 36720,
+    "facts": {
+      "len": 200,
+      "record_formats": [
+        1
+      ]
+    },
+    "kind": "payload",
+    "path": "collections/articles/seg-0000000001.docs",
+    "sections": [
+      "data",
+      "offsets"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 7392,
+    "facts": {
+      "len": 200,
+      "live_len": 200
+    },
+    "kind": "idmap",
+    "path": "collections/articles/seg-0000000001.ids",
+    "sections": [
+      "meta",
+      "str_off",
+      "str_data",
+      "str_tab"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 7024,
+    "facts": {
+      "bitset_postings": 13,
+      "doc_count": 200,
+      "fields": 5,
+      "list_postings": 1
+    },
+    "kind": "pindex",
+    "path": "collections/articles/seg-0000000001.pidx",
+    "sections": [
+      "P0000",
+      "T0000",
+      "O0000",
+      "D0000",
+      "P0001",
+      "V0001",
+      "I0001",
+      "P0002",
+      "V0002",
+      "I0002",
+      "P0003",
+      "P0004",
+      "T0004",
+      "O0004",
+      "D0004",
+      "fields",
+      "names",
+      "meta"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 2856,
+    "facts": {
+      "doc_count": 200,
+      "num_docs": 200,
+      "num_skips": 0,
+      "num_terms": 45,
+      "total_doc_len": 582
+    },
+    "kind": "text",
+    "path": "collections/articles/seg-0000000001.t0",
+    "sections": [
+      "norms",
+      "doclens",
+      "postings",
+      "skips",
+      "dict",
+      "dictidx",
+      "meta"
+    ],
+    "version": 2
+  },
+  {
+    "bytes": 4008,
+    "facts": {
+      "doc_count": 200,
+      "num_docs": 200,
+      "num_skips": 2,
+      "num_terms": 46,
+      "total_doc_len": 2123
+    },
+    "kind": "text",
+    "path": "collections/articles/seg-0000000001.t1",
+    "sections": [
+      "norms",
+      "doclens",
+      "postings",
+      "skips",
+      "dict",
+      "dictidx",
+      "meta"
+    ],
+    "version": 2
+  },
+  {
+    "bytes": 34728,
+    "facts": {
+      "dim": 16,
+      "len": 200,
+      "metric": 2,
+      "quantization": 1,
+      "sq8": {
+        "qcoarse": 0,
+        "qexact_bits": 0,
+        "qsq": 0
+      }
+    },
+    "kind": "hnsw",
+    "path": "collections/articles/seg-0000000001.vec",
+    "sections": [
+      "meta",
+      "vectors",
+      "levels",
+      "l0",
+      "upoff",
+      "upper",
+      "prot",
+      "ext",
+      "int",
+      "qmin",
+      "qstep",
+      "qcodes",
+      "qsq",
+      "qexact",
+      "qcoarse"
+    ],
+    "version": 3
+  },
+  {
+    "bytes": 28976,
+    "facts": {
+      "len": 160,
+      "record_formats": [
+        1
+      ]
+    },
+    "kind": "payload",
+    "path": "collections/articles/seg-0000000002.docs",
+    "sections": [
+      "data",
+      "offsets"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 4832,
+    "facts": {
+      "len": 160,
+      "live_len": 160
+    },
+    "kind": "idmap",
+    "path": "collections/articles/seg-0000000002.ids",
+    "sections": [
+      "meta",
+      "str_off",
+      "str_data",
+      "str_tab"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 5936,
+    "facts": {
+      "bitset_postings": 13,
+      "doc_count": 160,
+      "fields": 5,
+      "list_postings": 1
+    },
+    "kind": "pindex",
+    "path": "collections/articles/seg-0000000002.pidx",
+    "sections": [
+      "P0000",
+      "T0000",
+      "O0000",
+      "D0000",
+      "P0001",
+      "V0001",
+      "I0001",
+      "P0002",
+      "V0002",
+      "I0002",
+      "P0003",
+      "P0004",
+      "T0004",
+      "O0004",
+      "D0004",
+      "fields",
+      "names",
+      "meta"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 2472,
+    "facts": {
+      "doc_count": 160,
+      "num_docs": 160,
+      "num_skips": 0,
+      "num_terms": 45,
+      "total_doc_len": 438
+    },
+    "kind": "text",
+    "path": "collections/articles/seg-0000000002.t0",
+    "sections": [
+      "norms",
+      "doclens",
+      "postings",
+      "skips",
+      "dict",
+      "dictidx",
+      "meta"
+    ],
+    "version": 2
+  },
+  {
+    "bytes": 3432,
+    "facts": {
+      "doc_count": 160,
+      "num_docs": 160,
+      "num_skips": 2,
+      "num_terms": 46,
+      "total_doc_len": 1662
+    },
+    "kind": "text",
+    "path": "collections/articles/seg-0000000002.t1",
+    "sections": [
+      "norms",
+      "doclens",
+      "postings",
+      "skips",
+      "dict",
+      "dictidx",
+      "meta"
+    ],
+    "version": 2
+  },
+  {
+    "bytes": 27752,
+    "facts": {
+      "dim": 16,
+      "len": 160,
+      "metric": 2,
+      "quantization": 1,
+      "sq8": {
+        "qcoarse": 0,
+        "qexact_bits": 0,
+        "qsq": 0
+      }
+    },
+    "kind": "hnsw",
+    "path": "collections/articles/seg-0000000002.vec",
+    "sections": [
+      "meta",
+      "vectors",
+      "levels",
+      "l0",
+      "upoff",
+      "upper",
+      "prot",
+      "ext",
+      "int",
+      "qmin",
+      "qstep",
+      "qcodes",
+      "qsq",
+      "qexact",
+      "qcoarse"
+    ],
+    "version": 3
+  },
+  {
+    "bytes": 13758,
+    "facts": {
+      "record_formats": [
+        1
+      ],
+      "records": 3
+    },
+    "kind": "wal",
+    "path": "collections/articles/wal/00000000000000000006.wal",
+    "version": 1
+  },
+  {
+    "bytes": 984,
+    "facts": {
+      "generation": 2,
+      "roles": [
+        "docs",
+        "ids",
+        "vectors"
+      ],
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 1
+    },
+    "kind": "manifest",
+    "path": "collections/binary_dot/MANIFEST-00000000000000000002",
+    "sections": [
+      "json"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 984,
+    "facts": {
+      "generation": 3,
+      "roles": [
+        "docs",
+        "ids",
+        "vectors"
+      ],
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 1
+    },
+    "kind": "manifest",
+    "path": "collections/binary_dot/MANIFEST-00000000000000000003",
+    "sections": [
+      "json"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 3376,
+    "facts": {
+      "len": 160,
+      "record_formats": [
+        1
+      ]
+    },
+    "kind": "payload",
+    "path": "collections/binary_dot/seg-0000000001.docs",
+    "sections": [
+      "data",
+      "offsets"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 5640,
+    "facts": {
+      "len": 160,
+      "live_len": 160
+    },
+    "kind": "idmap",
+    "path": "collections/binary_dot/seg-0000000001.ids",
+    "sections": [
+      "meta",
+      "fwd_u64",
+      "u64_tab"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 26336,
+    "facts": {
+      "dim": 16,
+      "len": 160,
+      "metric": 1,
+      "quantization": 2
+    },
+    "kind": "hnsw",
+    "path": "collections/binary_dot/seg-0000000001.vec",
+    "sections": [
+      "meta",
+      "vectors",
+      "levels",
+      "l0",
+      "upoff",
+      "upper",
+      "prot",
+      "ext",
+      "int",
+      "qmean",
+      "qscale",
+      "qbits"
+    ],
+    "version": 3
+  },
+  {
+    "bytes": 32,
+    "facts": {
+      "record_formats": [],
+      "records": 0
+    },
+    "kind": "wal",
+    "path": "collections/binary_dot/wal/00000000000000000002.wal",
+    "version": 1
+  },
+  {
+    "bytes": 920,
+    "facts": {
+      "generation": 2,
+      "roles": [
+        "docs",
+        "ids",
+        "vectors"
+      ],
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 1
+    },
+    "kind": "manifest",
+    "path": "collections/flat_binary/MANIFEST-00000000000000000002",
+    "sections": [
+      "json"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 920,
+    "facts": {
+      "generation": 3,
+      "roles": [
+        "docs",
+        "ids",
+        "vectors"
+      ],
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 1
+    },
+    "kind": "manifest",
+    "path": "collections/flat_binary/MANIFEST-00000000000000000003",
+    "sections": [
+      "json"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 2544,
+    "facts": {
+      "len": 120,
+      "record_formats": [
+        1
+      ]
+    },
+    "kind": "payload",
+    "path": "collections/flat_binary/seg-0000000001.docs",
+    "sections": [
+      "data",
+      "offsets"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 5320,
+    "facts": {
+      "len": 120,
+      "live_len": 120
+    },
+    "kind": "idmap",
+    "path": "collections/flat_binary/seg-0000000001.ids",
+    "sections": [
+      "meta",
+      "fwd_u64",
+      "u64_tab"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 9080,
+    "facts": {
+      "dim": 16,
+      "len": 120,
+      "metric": 2,
+      "quantization": 2
+    },
+    "kind": "flat",
+    "path": "collections/flat_binary/seg-0000000001.vec",
+    "sections": [
+      "meta",
+      "vectors",
+      "qmean",
+      "qscale",
+      "qbits"
+    ],
+    "version": 2
+  },
+  {
+    "bytes": 32,
+    "facts": {
+      "record_formats": [],
+      "records": 0
+    },
+    "kind": "wal",
+    "path": "collections/flat_binary/wal/00000000000000000002.wal",
+    "version": 1
+  },
+  {
+    "bytes": 984,
+    "facts": {
+      "generation": 2,
+      "roles": [
+        "docs",
+        "ids",
+        "text:body",
+        "vectors"
+      ],
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 1
+    },
+    "kind": "manifest",
+    "path": "collections/flat_plain/MANIFEST-00000000000000000002",
+    "sections": [
+      "json"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 984,
+    "facts": {
+      "generation": 3,
+      "roles": [
+        "docs",
+        "ids",
+        "text:body",
+        "vectors"
+      ],
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 1
+    },
+    "kind": "manifest",
+    "path": "collections/flat_plain/MANIFEST-00000000000000000003",
+    "sections": [
+      "json"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 6320,
+    "facts": {
+      "len": 120,
+      "record_formats": [
+        1
+      ]
+    },
+    "kind": "payload",
+    "path": "collections/flat_plain/seg-0000000001.docs",
+    "sections": [
+      "data",
+      "offsets"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 5320,
+    "facts": {
+      "len": 120,
+      "live_len": 120
+    },
+    "kind": "idmap",
+    "path": "collections/flat_plain/seg-0000000001.ids",
+    "sections": [
+      "meta",
+      "fwd_u64",
+      "u64_tab"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 2536,
+    "facts": {
+      "doc_count": 120,
+      "num_docs": 120,
+      "num_skips": 0,
+      "num_terms": 48,
+      "total_doc_len": 730
+    },
+    "kind": "text",
+    "path": "collections/flat_plain/seg-0000000001.t0",
+    "sections": [
+      "norms",
+      "doclens",
+      "postings",
+      "skips",
+      "dict",
+      "dictidx",
+      "meta"
+    ],
+    "version": 2
+  },
+  {
+    "bytes": 4080,
+    "facts": {
+      "dim": 8,
+      "len": 120,
+      "metric": 0,
+      "quantization": 0
+    },
+    "kind": "flat",
+    "path": "collections/flat_plain/seg-0000000001.vec",
+    "sections": [
+      "meta",
+      "vectors"
+    ],
+    "version": 2
+  },
+  {
+    "bytes": 1836,
+    "facts": {
+      "record_formats": [
+        1
+      ],
+      "records": 2
+    },
+    "kind": "wal",
+    "path": "collections/flat_plain/wal/00000000000000000002.wal",
+    "version": 1
+  },
+  {
+    "bytes": 920,
+    "facts": {
+      "generation": 2,
+      "roles": [
+        "docs",
+        "ids",
+        "vectors"
+      ],
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 1
+    },
+    "kind": "manifest",
+    "path": "collections/flat_sq8/MANIFEST-00000000000000000002",
+    "sections": [
+      "json"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 920,
+    "facts": {
+      "generation": 3,
+      "roles": [
+        "docs",
+        "ids",
+        "vectors"
+      ],
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 1
+    },
+    "kind": "manifest",
+    "path": "collections/flat_sq8/MANIFEST-00000000000000000003",
+    "sections": [
+      "json"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 2544,
+    "facts": {
+      "len": 120,
+      "record_formats": [
+        1
+      ]
+    },
+    "kind": "payload",
+    "path": "collections/flat_sq8/seg-0000000001.docs",
+    "sections": [
+      "data",
+      "offsets"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 5320,
+    "facts": {
+      "len": 120,
+      "live_len": 120
+    },
+    "kind": "idmap",
+    "path": "collections/flat_sq8/seg-0000000001.ids",
+    "sections": [
+      "meta",
+      "fwd_u64",
+      "u64_tab"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 10752,
+    "facts": {
+      "dim": 16,
+      "len": 120,
+      "metric": 0,
+      "quantization": 1,
+      "sq8": {
+        "qcoarse": 0,
+        "qexact_bits": 2,
+        "qsq": 120
+      }
+    },
+    "kind": "flat",
+    "path": "collections/flat_sq8/seg-0000000001.vec",
+    "sections": [
+      "meta",
+      "vectors",
+      "qmin",
+      "qstep",
+      "qcodes",
+      "qsq",
+      "qexact",
+      "qcoarse"
+    ],
+    "version": 2
+  },
+  {
+    "bytes": 32,
+    "facts": {
+      "record_formats": [],
+      "records": 0
+    },
+    "kind": "wal",
+    "path": "collections/flat_sq8/wal/00000000000000000002.wal",
+    "version": 1
+  },
+  {
+    "bytes": 1048,
+    "facts": {
+      "generation": 4,
+      "roles": [
+        "docs",
+        "ids",
+        "pindex",
+        "text:body",
+        "text:title"
+      ],
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 2
+    },
+    "kind": "manifest",
+    "path": "collections/notes/MANIFEST-00000000000000000004",
+    "sections": [
+      "json"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 1048,
+    "facts": {
+      "generation": 5,
+      "roles": [
+        "docs",
+        "ids",
+        "pindex",
+        "text:body",
+        "text:title"
+      ],
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 2
+    },
+    "kind": "manifest",
+    "path": "collections/notes/MANIFEST-00000000000000000005",
+    "sections": [
+      "json"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 304,
+    "facts": {
+      "deleted": 4,
+      "segment_id": 1,
+      "version": 1
+    },
+    "kind": "tomb",
+    "path": "collections/notes/seg-0000000001.0000000001.tomb",
+    "sections": [
+      "meta",
+      "words"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 16176,
+    "facts": {
+      "len": 150,
+      "record_formats": [
+        1
+      ]
+    },
+    "kind": "payload",
+    "path": "collections/notes/seg-0000000001.docs",
+    "sections": [
+      "data",
+      "offsets"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 7336,
+    "facts": {
+      "len": 150,
+      "live_len": 150
+    },
+    "kind": "idmap",
+    "path": "collections/notes/seg-0000000001.ids",
+    "sections": [
+      "meta",
+      "fwd_u64",
+      "str_off",
+      "str_data",
+      "is_str",
+      "u64_tab",
+      "str_tab"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 2664,
+    "facts": {
+      "bitset_postings": 4,
+      "doc_count": 150,
+      "fields": 2,
+      "list_postings": 0
+    },
+    "kind": "pindex",
+    "path": "collections/notes/seg-0000000001.pidx",
+    "sections": [
+      "P0000",
+      "V0000",
+      "I0000",
+      "P0001",
+      "fields",
+      "names",
+      "meta"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 2408,
+    "facts": {
+      "doc_count": 150,
+      "num_docs": 150,
+      "num_skips": 0,
+      "num_terms": 48,
+      "total_doc_len": 302
+    },
+    "kind": "text",
+    "path": "collections/notes/seg-0000000001.t0",
+    "sections": [
+      "norms",
+      "doclens",
+      "postings",
+      "skips",
+      "dict",
+      "dictidx",
+      "meta"
+    ],
+    "version": 2
+  },
+  {
+    "bytes": 3304,
+    "facts": {
+      "doc_count": 150,
+      "num_docs": 150,
+      "num_skips": 2,
+      "num_terms": 49,
+      "total_doc_len": 1433
+    },
+    "kind": "text",
+    "path": "collections/notes/seg-0000000001.t1",
+    "sections": [
+      "norms",
+      "doclens",
+      "postings",
+      "skips",
+      "dict",
+      "dictidx",
+      "meta"
+    ],
+    "version": 2
+  },
+  {
+    "bytes": 2151,
+    "facts": {
+      "record_formats": [
+        1
+      ],
+      "records": 1
+    },
+    "kind": "wal",
+    "path": "collections/notes/wal/00000000000000000003.wal",
+    "version": 1
+  },
+  {
+    "bytes": 984,
+    "facts": {
+      "generation": 2,
+      "roles": [
+        "docs",
+        "ids",
+        "vectors"
+      ],
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 1
+    },
+    "kind": "manifest",
+    "path": "collections/sq8_coarse/MANIFEST-00000000000000000002",
+    "sections": [
+      "json"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 984,
+    "facts": {
+      "generation": 3,
+      "roles": [
+        "docs",
+        "ids",
+        "vectors"
+      ],
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 1
+    },
+    "kind": "manifest",
+    "path": "collections/sq8_coarse/MANIFEST-00000000000000000003",
+    "sections": [
+      "json"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 2160,
+    "facts": {
+      "len": 100,
+      "record_formats": [
+        1
+      ]
+    },
+    "kind": "payload",
+    "path": "collections/sq8_coarse/seg-0000000001.docs",
+    "sections": [
+      "data",
+      "offsets"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 5192,
+    "facts": {
+      "len": 100,
+      "live_len": 100
+    },
+    "kind": "idmap",
+    "path": "collections/sq8_coarse/seg-0000000001.ids",
+    "sections": [
+      "meta",
+      "fwd_u64",
+      "u64_tab"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 13160,
+    "facts": {
+      "dim": 8,
+      "len": 100,
+      "metric": 0,
+      "quantization": 1,
+      "sq8": {
+        "qcoarse": 1,
+        "qexact_bits": 0,
+        "qsq": 0
+      }
+    },
+    "kind": "hnsw",
+    "path": "collections/sq8_coarse/seg-0000000001.vec",
+    "sections": [
+      "meta",
+      "vectors",
+      "levels",
+      "l0",
+      "upoff",
+      "upper",
+      "prot",
+      "ext",
+      "int",
+      "qmin",
+      "qstep",
+      "qcodes",
+      "qsq",
+      "qexact",
+      "qcoarse"
+    ],
+    "version": 3
+  },
+  {
+    "bytes": 32,
+    "facts": {
+      "record_formats": [],
+      "records": 0
+    },
+    "kind": "wal",
+    "path": "collections/sq8_coarse/wal/00000000000000000002.wal",
+    "version": 1
+  },
+  {
+    "bytes": 1368,
+    "facts": {
+      "generation": 4,
+      "roles": [
+        "docs",
+        "ids",
+        "pindex",
+        "vectors"
+      ],
+      "schema_format": 1,
+      "segments": 2,
+      "wal_checkpoint_lsn": 2
+    },
+    "kind": "manifest",
+    "path": "collections/vectors_l2/MANIFEST-00000000000000000004",
+    "sections": [
+      "json"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 1368,
+    "facts": {
+      "generation": 5,
+      "roles": [
+        "docs",
+        "ids",
+        "pindex",
+        "vectors"
+      ],
+      "schema_format": 1,
+      "segments": 2,
+      "wal_checkpoint_lsn": 2
+    },
+    "kind": "manifest",
+    "path": "collections/vectors_l2/MANIFEST-00000000000000000005",
+    "sections": [
+      "json"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 3120,
+    "facts": {
+      "len": 150,
+      "record_formats": [
+        1
+      ]
+    },
+    "kind": "payload",
+    "path": "collections/vectors_l2/seg-0000000001.docs",
+    "sections": [
+      "data",
+      "offsets"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 5576,
+    "facts": {
+      "len": 150,
+      "live_len": 150
+    },
+    "kind": "idmap",
+    "path": "collections/vectors_l2/seg-0000000001.ids",
+    "sections": [
+      "meta",
+      "fwd_u64",
+      "u64_tab"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 2448,
+    "facts": {
+      "bitset_postings": 1,
+      "doc_count": 150,
+      "fields": 1,
+      "list_postings": 0
+    },
+    "kind": "pindex",
+    "path": "collections/vectors_l2/seg-0000000001.pidx",
+    "sections": [
+      "P0000",
+      "V0000",
+      "I0000",
+      "fields",
+      "names",
+      "meta"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 23512,
+    "facts": {
+      "dim": 16,
+      "len": 150,
+      "metric": 0,
+      "quantization": 0
+    },
+    "kind": "hnsw",
+    "path": "collections/vectors_l2/seg-0000000001.vec",
+    "sections": [
+      "meta",
+      "vectors",
+      "levels",
+      "l0",
+      "upoff",
+      "upper",
+      "prot",
+      "ext",
+      "int"
+    ],
+    "version": 3
+  },
+  {
+    "bytes": 1072,
+    "facts": {
+      "len": 40,
+      "record_formats": [
+        1
+      ]
+    },
+    "kind": "payload",
+    "path": "collections/vectors_l2/seg-0000000002.docs",
+    "sections": [
+      "data",
+      "offsets"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 1608,
+    "facts": {
+      "len": 40,
+      "live_len": 40
+    },
+    "kind": "idmap",
+    "path": "collections/vectors_l2/seg-0000000002.ids",
+    "sections": [
+      "meta",
+      "fwd_u64",
+      "u64_tab"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 1104,
+    "facts": {
+      "bitset_postings": 1,
+      "doc_count": 40,
+      "fields": 1,
+      "list_postings": 0
+    },
+    "kind": "pindex",
+    "path": "collections/vectors_l2/seg-0000000002.pidx",
+    "sections": [
+      "P0000",
+      "V0000",
+      "I0000",
+      "fields",
+      "names",
+      "meta"
+    ],
+    "version": 1
+  },
+  {
+    "bytes": 2800,
+    "facts": {
+      "dim": 16,
+      "len": 40,
+      "metric": 0,
+      "quantization": 0
+    },
+    "kind": "flat",
+    "path": "collections/vectors_l2/seg-0000000002.vec",
+    "sections": [
+      "meta",
+      "vectors"
+    ],
+    "version": 2
+  },
+  {
+    "bytes": 3481,
+    "facts": {
+      "record_formats": [
+        1
+      ],
+      "records": 2
+    },
+    "kind": "wal",
+    "path": "collections/vectors_l2/wal/00000000000000000003.wal",
+    "version": 1
+  }
+]
