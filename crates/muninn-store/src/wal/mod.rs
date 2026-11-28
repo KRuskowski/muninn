@@ -139,8 +139,17 @@ pub struct Recovery {
   pub scan_start_lsn: Lsn,
   /// Records passed to the replay callback.
   pub records_replayed: u64,
-  /// Last valid LSN in the log after recovery (0 if none).
+  /// Last LSN of the log after recovery: the next append gets
+  /// `last_lsn + 1`. At least `min_next_lsn - 1`, so after a skip ahead
+  /// (see [`WalOptions::min_next_lsn`]) it can lie beyond every record
+  /// actually found; [`Recovery::end_lsn`] is where those end.
   pub last_lsn: Lsn,
+  /// Where the records found end: the LSN of the last valid record, or
+  /// the LSN before the first segment's start if it holds none (0 for a
+  /// new log). Unlike [`Recovery::last_lsn`], never raised to
+  /// `min_next_lsn - 1`, so a log cut (or lost) below the point the
+  /// engine had checkpointed is visible as `end_lsn` below it.
+  pub end_lsn: Lsn,
   /// Where the log was cut, if it was.
   pub truncated: Option<Truncation>,
   /// Later segments set aside because they followed the cut.
@@ -747,6 +756,7 @@ impl Wal {
       active = Some((Active::new(file, end), next));
     }
 
+    report.end_lsn = active.as_ref().map_or(0, |(_, next)| next - 1);
     let min_next = opts.min_next_lsn.max(1);
     let (active, next_lsn) = match active {
       Some((a, next)) if next >= min_next => (a, next),
