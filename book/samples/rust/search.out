@@ -1,0 +1,15 @@
+vector  Str("hnsw") 0.990
+vector  Str("quant") 0.930
+vector  Str("hybrid") 0.707
+text    Str("hybrid") 2.475
+text    Str("bm25") 2.408
+title   Str("hybrid") 0.803
+title   Str("hnsw") 0.545
+rrf     Str("hybrid") 0.0323 vector Some(0.707) text Some(2.475)
+rrf     Str("bm25") 0.0318 vector Some(0.148) text Some(2.408)
+rrf     Str("hnsw") 0.0164 vector Some(0.99) text None
+rrf     Str("quant") 0.0161 vector Some(0.93) text None
+blend   Str("hnsw") 0.750
+blend   Str("hybrid") 0.748
+blend   Str("quant") 0.697
+blend   Str("bm25") 0.000

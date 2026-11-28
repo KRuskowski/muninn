@@ -1,5 +1,9 @@
 //! Full-text search.
 //!
+//! A component of [muninn](https://crates.io/crates/muninn-db), an embedded
+//! vector database and full-text search engine. Applications normally
+//! depend on `muninn-db`, which re-exports this crate as `muninn::text`.
+//!
 //! Scope of this crate (see `docs/ARCHITECTURE.md`): text analysis
 //! (tokenising, normalising), an in-memory index writer, an immutable
 //! on-disk index format opened from a [`muninn_core::Region`], and BM25

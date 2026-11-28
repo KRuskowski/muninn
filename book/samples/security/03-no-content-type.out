@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "unsupported_media_type",
+    "message": "Content-Type \"application/x-www-form-urlencoded\" is not accepted here; send application/json"
+  }
+}

@@ -2,49 +2,113 @@
 
 A local, embedded vector database and full-text search engine written in Rust, built for speed.
 
-muninn stores documents that carry a vector, text fields and a JSON payload, and finds them by vector similarity, by keyword relevance (BM25), or by both at once (hybrid search). It runs inside your process, or as a small HTTP server.
+muninn stores documents that carry a vector, text fields and a JSON payload, and finds them by vector similarity, by keyword relevance (BM25), or by both at once (hybrid search), with filters on payload fields. It runs inside your program, or as a small HTTP server next to it. Every write goes to a write-ahead log first, and you choose how strictly writes are protected.
 
-**Status:** early development, not yet released. Every part works and is tested on Linux and Windows; see `docs/ARCHITECTURE.md` for the design and `CHANGELOG.md` for what works today.
+**User guide: <https://kruskowski.github.io/muninn/>**: installation, getting started in Rust, over HTTP, on the command line and in Python, concepts, tuning, operations and reference.
 
-## Building
+Supported platforms: Linux (x86-64, ARM64) and Windows (x86-64).
+
+## Install
+
+| for | install |
+|---|---|
+| the `muninn` server and command-line tool | a binary from [GitHub releases](https://github.com/KRuskowski/muninn/releases), or Docker: `ghcr.io/kruskowski/muninn` |
+| Rust | `cargo add muninn-db` (imported as `muninn`) |
+| Python | `pip install muninn-db` (imported as `muninn_db`) |
+
+Binaries, the Docker image and the crates.io and PyPI packages are published starting with the 1.0.0 release; until then, build from source (below). Details: [Installation](https://kruskowski.github.io/muninn/installation.html).
+
+## Quick start
+
+### Rust
+
+```rust
+use muninn::{
+  Database, Document, Error, FieldSpec, Filter, Metric, Options, Query, Schema,
+  VectorField,
+};
+use serde_json::json;
+
+fn main() -> muninn::Result<()> {
+  // Open the database directory, creating it if needed.
+  let db = Database::open("quickstart-data", Options::default())?;
+
+  // A collection whose documents have a 3-dimensional vector compared by
+  // cosine similarity, a full-text field "title", and a payload field
+  // "lang" that searches can filter on. Created on the first run only.
+  let docs = match db.collection("docs") {
+    Ok(docs) => docs,
+    Err(Error::NotFound(_)) => db.create_collection(
+      "docs",
+      Schema::vector(VectorField::hnsw(3, Metric::Cosine))
+        .with_text_fields(["title"])
+        .with_filterable(FieldSpec::keyword("lang")),
+    )?,
+    Err(e) => return Err(e),
+  };
+
+  // Add (or replace) documents. The batch is stored all-or-nothing and
+  // is on disk and searchable when the call returns.
+  docs.upsert(&[
+    Document::new(1u64)
+      .vector([0.9, 0.1, 0.0])
+      .text("title", "Embedded vector database written in Rust")
+      .payload(json!({"lang": "en", "year": 2026})),
+    Document::new(2u64)
+      .vector([0.8, 0.3, 0.1])
+      .text("title", "Eingebettete Vektordatenbank")
+      .payload(json!({"lang": "de", "year": 2025})),
+    Document::new(3u64)
+      .vector([0.1, 0.2, 0.9])
+      .text("title", "Keyword search with BM25 ranking")
+      .payload(json!({"lang": "en", "year": 2024})),
+  ])?;
+
+  // The two documents whose vectors are most similar to the query.
+  let hits = docs.search(&Query::vector([0.85, 0.2, 0.05]).k(2))?;
+  for hit in &hits {
+    println!("vector: {:?} score {:.3}", hit.id, hit.score);
+  }
+
+  // Documents containing any of the words, best BM25 match first.
+  let hits = docs.search(&Query::text("vector database"))?;
+  for hit in &hits {
+    println!("text:   {:?} score {:.3}", hit.id, hit.score);
+  }
+
+  // Both at once (hybrid), only English documents, with their payload.
+  let hits = docs.search(
+    &Query::hybrid([0.85, 0.2, 0.05], "rust database")
+      .filter(Filter::eq("lang", "en"))
+      .with_payload(true),
+  )?;
+  for hit in &hits {
+    println!(
+      "hybrid: {:?} payload {}",
+      hit.id,
+      hit.payload.as_ref().unwrap()
+    );
+  }
+  Ok(())
+}
+```
+
+`cargo run -p muninn-db --example quickstart` runs it from a checkout. More: [Getting started in Rust](https://kruskowski.github.io/muninn/getting-started/rust.html).
+
+### Server
 
 ```sh
-cargo build --release
-scripts/check.sh   # format, lints, tests
+muninn serve --data ./data &
+J='Content-Type: application/json'
+curl -sS -X PUT -H "$J" localhost:7700/v1/collections/docs \
+  -d '{"vector": {"dim": 3}, "text_fields": ["title"], "filterable": {"lang": "keyword"}}'
+curl -sS -X POST -H "$J" localhost:7700/v1/collections/docs/documents \
+  -d '{"documents": [{"id": 1, "vector": [0.1, 0.2, 0.3], "text": {"title": "hello world"}, "payload": {"lang": "en"}}]}'
+curl -sS -X POST -H "$J" localhost:7700/v1/collections/docs/search \
+  -d '{"vector": [0.1, 0.2, 0.3], "text": "hello", "filter": {"eq": {"lang": "en"}}, "with_payload": true}'
 ```
 
-## Usage
-
-The `muninn` command runs the HTTP server or works on a data directory directly.
-
-```sh
-# HTTP/JSON server on 127.0.0.1 (see docs/API.md for every endpoint and
-# the security model; set MUNINN_API_KEY before exposing it further)
-muninn serve --data ./data --addr 127.0.0.1:7700 [--durability each|batch|none]
-
-# Import newline-delimited JSON, creating the collection from a schema file
-muninn import --data ./data --collection docs --create-schema schema.json docs.jsonl
-
-# Search: text, vector (from a JSON file), or both, with an optional filter
-muninn search --data ./data --collection docs --text "fast database" \
-  --vector-file query.json --filter '{"eq":{"lang":"en"}}' -k 10
-
-# Statistics of every collection, and merging a collection's on-disk parts
-muninn stats --data ./data
-muninn compact --data ./data --collection docs
-```
-
-A schema file, and one line of a JSONL file:
-
-```json
-{"vector": {"dim": 3, "metric": "cosine"}, "text_fields": ["title"], "filterable": {"lang": "keyword"}}
-```
-
-```json
-{"id": 1, "vector": [0.1, 0.2, 0.3], "text": {"title": "hello world"}, "payload": {"lang": "en"}}
-```
-
-`--durability each` (the default) confirms a write once it is on disk; `batch` writes to disk at least every `--sync-interval-ms` (10 ms); `none` leaves it to the operating system. `muninn <command> --help` lists every option. The direct commands (`import`, `search`, `stats`, `compact`) need the data directory to themselves, so stop the server first or use the HTTP API.
+The server listens on 127.0.0.1 only; before exposing it, read [Running the server](https://kruskowski.github.io/muninn/operations/server.html). More: [Getting started with the HTTP server](https://kruskowski.github.io/muninn/getting-started/http.html), [on the command line](https://kruskowski.github.io/muninn/getting-started/cli.html), [in Python](https://kruskowski.github.io/muninn/getting-started/python.html), and the [HTTP API reference](docs/API.md).
 
 ## Performance
 
@@ -67,6 +131,16 @@ Keyword search (BM25 top 10) on 1M MS MARCO passages, queries per second (one th
 | English (stop words, stemming) | 2,444 / 24,019, p99 1.9 ms | 1,576 / 17,349, p99 4.2 ms |
 
 Through the whole database (durable inserts, flush, compaction, then search), vector search runs 2-7% and keyword search about 2% slower than the bare indexes above. Index build with 16 threads: SIFT1M 21.9 s (faiss 28.0 s, hnswlib 27.5 s); on GloVe and NYTimes muninn is currently slower to build than faiss and hnswlib (42.2 s vs 35.1 s and 38.7 s; 16.5 s vs 12.8 s and 11.9 s).
+
+## Building from source
+
+```sh
+cargo build --release -p muninn-server   # the muninn binary: target/release/muninn
+scripts/check.sh                         # format, lints, tests
+scripts/check-docs.sh                    # builds the user guide and runs its samples (needs mdbook)
+```
+
+The guide's sources are in `book/`, the design in `docs/ARCHITECTURE.md`, and what changed in `CHANGELOG.md`.
 
 ## License
 

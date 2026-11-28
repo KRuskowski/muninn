@@ -1,5 +1,9 @@
 //! Shared vocabulary for every muninn crate.
 //!
+//! A component of [muninn](https://crates.io/crates/muninn-db), an embedded
+//! vector database and full-text search engine. Applications normally
+//! depend on `muninn-db`, which re-exports this crate as `muninn::core`.
+//!
 //! Nothing in here allocates on a hot path or depends on another crate.
 //! Index crates code against these types so they can be composed by the
 //! engine without adapters.

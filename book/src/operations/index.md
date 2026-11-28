@@ -1,0 +1,10 @@
+# Operations
+
+This part is for running muninn in production: as a server, or embedded in a service that must not lose data.
+
+- [Running the server](server.md): access, security, limits, shutdown and logs.
+- [The data directory](data-directory.md): what is on disk, and what not to do with it.
+- [Backups and restore](backups.md).
+- [Monitoring](monitoring.md).
+- [Sizing memory and disk](sizing.md).
+- [Upgrading](upgrading.md).

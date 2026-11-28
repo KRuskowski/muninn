@@ -1,0 +1,2 @@
+{"id": 2, "vector": [0.3, 0.1, 0.9], "text": {"title": "streamed import"}, "payload": {"lang": "en"}}
+{"id": 3, "vector": [0.5, 0.5, 0.1], "text": {"title": "zweites Dokument"}, "payload": {"lang": "de"}}
