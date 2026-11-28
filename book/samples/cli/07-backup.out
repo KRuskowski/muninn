@@ -1,4 +1,2 @@
-{
-  "hits": [{"id": 1, "score": 0.9911, "vector_score": 0.9911, "text_score": null}],
-  "took_us": 251
-}
+backed up 1 collection(s) to ./backups/2026-11-28 in 0.01 s
+  docs: up to write 2, 2 segment(s), 13 file(s) (11 linked), 0.0 MiB

@@ -1,0 +1,78 @@
+name: release-check
+
+# Checks the release tooling whenever it changes, so that problems show
+# up in the pull request rather than on release day: lints the workflows
+# and scripts, tests the version-bump and release-notes scripts, checks
+# that every published crate ships the licence text, and builds the
+# Docker image from source and smoke-tests it.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/**
+      - .github/release-tools/**
+      - scripts/**
+      - Dockerfile
+      - .dockerignore
+      - Cargo.toml
+      - crates/*/Cargo.toml
+      - LICENSE
+      - crates/*/LICENSE
+      - python/LICENSE
+      - CHANGELOG.md
+      - python/pyproject.toml
+  pull_request:
+    paths:
+      - .github/workflows/**
+      - .github/release-tools/**
+      - scripts/**
+      - Dockerfile
+      - .dockerignore
+      - Cargo.toml
+      - crates/*/Cargo.toml
+      - LICENSE
+      - crates/*/LICENSE
+      - python/LICENSE
+      - CHANGELOG.md
+      - python/pyproject.toml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: actionlint
+        run: |
+          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
+          ./actionlint -color
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
+
+  scripts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@0e58746831d1ffcee8fcebf0aebabfaf3d5a88be # 1.91.0
+        with:
+          components: rustfmt, clippy
+      - run: scripts/test-release-scripts.sh
+      - run: scripts/check-crate-licenses.sh
+
+  docker:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - run: docker buildx build --load -t muninn:check .
+      - name: Smoke test
+        run: |
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          scripts/docker-smoke.sh muninn:check "$version"

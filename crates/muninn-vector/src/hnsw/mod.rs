@@ -8,6 +8,7 @@ mod search;
 use std::io::Write;
 use std::ops::Range;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicU16;
 
 use muninn_core::container::{Container, ContainerWriter, tag};
 use muninn_core::{
@@ -534,9 +535,10 @@ impl HnswIndex {
     let data = self.vectors.to_mut();
     data.extend_from_slice(vectors);
     if self.metric.normalizes() {
-      for row in data[first * dim..].chunks_exact_mut(dim) {
-        muninn_simd::normalize(row);
-      }
+      data[first * dim..]
+        .par_chunks_exact_mut(dim)
+        .with_min_len(1024)
+        .for_each(muninn_simd::normalize);
     }
     match &mut self.quant {
       None => {
@@ -623,11 +625,14 @@ impl HnswIndex {
         unanchored.insert(x as DocId);
       }
       unanchored.remove(old_root);
-      let pending: Vec<DocId> = reanchor
+      // Sorted, each node once (`check_tree` also reports the new nodes).
+      let mut pending: Vec<DocId> = reanchor
         .iter()
         .copied()
         .chain(first as DocId..end as DocId)
         .collect();
+      pending.sort_unstable();
+      pending.dedup();
       b.anchor(old_root, &pending, &mut unanchored);
     });
   }
@@ -680,6 +685,12 @@ impl HnswIndex {
       self.coded_skip_until = n + n / 2;
     }
     let build_codes = own.or(temp_codes.as_ref());
+    // Tests can build without it (see `NO_HEUR`), for comparison.
+    #[cfg(test)]
+    let n_heur = if NO_HEUR.with(|c| c.get()) { 0 } else { n };
+    #[cfg(not(test))]
+    let n_heur = n;
+    let heur: Vec<AtomicU16> = (0..n_heur).map(|_| AtomicU16::new(0)).collect();
     let r = {
       let b = Builder {
         view: BuildView {
@@ -698,6 +709,7 @@ impl HnswIndex {
         entry: &entry,
         prot: as_atomic(self.prot.to_mut()),
         codes: build_codes,
+        heur: &heur,
       };
       f(&b)
     };
@@ -1129,6 +1141,13 @@ thread_local! {
     const { std::cell::Cell::new(NONE as usize) };
 }
 
+#[cfg(test)]
+thread_local! {
+  /// Builds on this thread track no known heuristic prefixes (see
+  /// `Builder::heur`), so every re-prune checks every pair.
+  static NO_HEUR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Test builds can lower the limit to exercise the overflow error.
 #[cfg(test)]
 fn upper_limit() -> usize {
@@ -1137,6 +1156,8 @@ fn upper_limit() -> usize {
 
 #[cfg(test)]
 mod tests {
+  use std::sync::atomic::Ordering::Relaxed;
+
   use super::*;
 
   fn data(n: usize, dim: usize, seed: u64) -> Vec<f32> {
@@ -1212,6 +1233,116 @@ mod tests {
       }
       check(&back, "single inserts after reopen");
     });
+  }
+
+  /// Anchoring hangs every node under its nearest older neighbour (the
+  /// nearest node with a smaller id in its level-0 list), as the serial
+  /// pass in id order did, or under the next older one when that one's
+  /// list is full of protected edges (when all are, a search picks the
+  /// parent, again as before): that edge helps recall. Hanging
+  /// nodes under whatever edge a graph walk reaches them by instead cost
+  /// about 0.001 recall@10 at high `ef` on GloVe-100. One thread, so the
+  /// lists are read in id order (deterministic).
+  #[test]
+  fn anchoring_hangs_nodes_under_their_nearest_older_neighbour() {
+    let (n, dim) = (3000usize, 8);
+    let p = HnswParams::default().m(4);
+    let mut idx = HnswIndex::new(dim, Metric::L2, p).unwrap();
+    idx.append(&data(n, dim, 5)).unwrap();
+    let pool = rayon::ThreadPoolBuilder::new()
+      .num_threads(1)
+      .build()
+      .unwrap();
+    pool.install(|| {
+      idx.with_builder(n.next_power_of_two(), n, |b| {
+        for id in 1..n as DocId {
+          b.insert(id);
+        }
+        let root = b.entry.lock().unwrap().0;
+        // Per node, its older out-neighbours, nearest first.
+        let older: Vec<Vec<DocId>> = (0..n as DocId)
+          .map(|x| {
+            let (rec, cap) = b.view.record(x, 0).unwrap();
+            let mut ids = Vec::new();
+            graph::read_record(rec, cap, n, &mut ids);
+            let row = |i: DocId| &b.data[i as usize * dim..][..dim];
+            let mut c: Vec<(f32, DocId)> = ids
+              .into_iter()
+              .filter(|&e| e < x || e == root)
+              .map(|e| (muninn_simd::l2sq(row(x), row(e)), e))
+              .collect();
+            c.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            c.into_iter().map(|c| c.1).collect()
+          })
+          .collect();
+        let pending: Vec<DocId> = (1..n as DocId).collect();
+        let mut unanchored = BitSet::new(n);
+        for &x in &pending {
+          unanchored.insert(x);
+        }
+        b.anchor(0, &pending, &mut unanchored);
+        assert_eq!(unanchored.count(), 0);
+        let (mut with_older, mut older_parent, mut nearest) = (0, 0, 0);
+        for x in (1..n as DocId).filter(|&x| x != root) {
+          let cands = &older[x as usize];
+          if cands.is_empty() {
+            continue;
+          }
+          with_older += 1;
+          let p = b.prot[x as usize].load(Relaxed);
+          older_parent += cands.contains(&p) as usize;
+          nearest += (p == cands[0]) as usize;
+        }
+        assert!(with_older > n * 8 / 10, "{with_older}");
+        let share = |k: usize| k as f64 / with_older as f64;
+        assert!(share(older_parent) > 0.98, "{older_parent} of {with_older}");
+        assert!(share(nearest) > 0.95, "{nearest} of {with_older}");
+      });
+    });
+    assert_eq!(outside_tree(&idx), 0);
+  }
+
+  /// Nodes (other than the first inserted) that no node inserted before
+  /// them links to at level 0, by insertion order (caller ids).
+  fn without_older_in_edge(idx: &HnswIndex) -> usize {
+    let n = idx.len();
+    let g = idx.view();
+    let mut has = vec![false; n];
+    let mut buf = Vec::new();
+    for j in 0..n as DocId {
+      for &i in g.neighbors(j, 0, &mut buf) {
+        if idx.ids.ext(j) < idx.ids.ext(i) {
+          has[i as usize] = true;
+        }
+      }
+    }
+    (0..n as DocId)
+      .filter(|&i| idx.ids.ext(i) != 0 && !has[i as usize])
+      .count()
+  }
+
+  /// A bulk build on many threads hangs nodes under older neighbours
+  /// (`Builder::adopt_older`), and protected edges are never evicted, so
+  /// nearly every node keeps an in-edge from an older node: 3 of 6000 on
+  /// this data lack one, against about 700 with parents taken from a
+  /// graph walk.
+  #[test]
+  fn bulk_builds_link_nodes_from_older_neighbours() {
+    let (n, dim) = (6000, 8);
+    let pool = rayon::ThreadPoolBuilder::new()
+      .num_threads(8)
+      .build()
+      .unwrap();
+    let p = HnswParams::default().m(4).ef_construction(32);
+    let idx = pool
+      .install(|| HnswIndex::build(dim, Metric::L2, p, &data(n, dim, 7)))
+      .unwrap();
+    let lacking = without_older_in_edge(&idx);
+    assert!(
+      lacking < n / 100,
+      "{lacking} nodes without an older in-edge"
+    );
+    assert_eq!(outside_tree(&idx), 0);
   }
 
   /// Mean `|a - b|` over level-0 edges `a -> b`: how far apart in memory
@@ -1331,6 +1462,69 @@ mod tests {
       .install(|| idx.add_batch(&data(CODED_BUILD_MIN, dim, 4)))
       .unwrap();
     assert_eq!(idx.coded_skip_until, n + n / 2, "tried again too soon");
+  }
+
+  /// Re-prunes skip the distance checks between list entries already
+  /// known to pass the heuristic among themselves (`Builder::heur`). That
+  /// must give exactly the lists that checking every pair gives: on one
+  /// thread (deterministic) the index built with the shortcut equals the
+  /// one built without, byte for byte, through every kind of write to a
+  /// list: bulk builds with and without codes, single inserts, a batch
+  /// into an index with protected edges (`keep_protected`), and a batch
+  /// after reopening (anchoring with `force_link`). Clustered data in few
+  /// dimensions and a small `M` keep lists full, so re-prunes are
+  /// frequent.
+  #[test]
+  fn known_heuristic_prefix_gives_the_same_graph() {
+    // Few dimensions: the heuristic prunes hard there, so lists hold
+    // many entries it would drop and the shortcut matters.
+    let dim = 3;
+    let clustered = |n: usize, seed: u64| {
+      let centres = data(24, dim, seed ^ 0xC0FFEE);
+      let noise = data(n, dim, seed);
+      let mut v = Vec::with_capacity(n * dim);
+      for (i, row) in noise.chunks_exact(dim).enumerate() {
+        let c = &centres[(i * 7 % 24) * dim..][..dim];
+        v.extend(row.iter().zip(c).map(|(x, c)| c * 4.0 + x * 0.3));
+      }
+      v
+    };
+    let pool = rayon::ThreadPoolBuilder::new()
+      .num_threads(1)
+      .build()
+      .unwrap();
+    let make = |metric: Metric, no_heur: bool| {
+      pool.install(|| {
+        NO_HEUR.with(|c| c.set(no_heur));
+        let p = HnswParams::default().m(4).ef_construction(24);
+        let mut idx =
+          HnswIndex::build(dim, metric, p, &clustered(CODED_BUILD_MIN, 1))
+            .unwrap();
+        for row in clustered(40, 2).chunks_exact(dim) {
+          idx.insert(row).unwrap();
+        }
+        idx.add_batch(&clustered(600, 3)).unwrap();
+        let buf = idx.write_to(muninn_core::AlignedBuf::new()).unwrap();
+        let mut back = HnswIndex::open(Region::new(buf)).unwrap();
+        back.add_batch(&clustered(300, 4)).unwrap();
+        // Lists `force_link` changed, re-pruned again.
+        for row in clustered(100, 5).chunks_exact(dim) {
+          back.insert(row).unwrap();
+        }
+        back.add_batch(&clustered(400, 6)).unwrap();
+        NO_HEUR.with(|c| c.set(false));
+        back.write_to(Vec::new()).unwrap()
+      })
+    };
+    for metric in [Metric::L2, Metric::Cosine, Metric::Dot] {
+      let before = build::SKIPPED_CHECKS.load(Relaxed);
+      let fast = make(metric, false);
+      assert!(
+        build::SKIPPED_CHECKS.load(Relaxed) > before,
+        "{metric:?}: the shortcut was never taken"
+      );
+      assert!(fast == make(metric, true), "{metric:?}: graphs differ");
+    }
   }
 
   /// Review item 6: in a parallel build another thread can add a

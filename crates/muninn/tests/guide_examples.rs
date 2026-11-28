@@ -29,13 +29,14 @@ example!(filters);
 example!(text);
 example!(tuning);
 example!(durability);
+example!(backup);
 
 /// An example's name and its `main`.
 type Example = (&'static str, fn() -> muninn::Result<()>);
 
 #[test]
 fn guide_examples_run() {
-  let examples: [Example; 7] = [
+  let examples: [Example; 8] = [
     ("quickstart", quickstart::run),
     ("documents", documents::run),
     ("search", search::run),
@@ -43,6 +44,7 @@ fn guide_examples_run() {
     ("text", text::run),
     ("tuning", tuning::run),
     ("durability", durability::run),
+    ("backup", backup::run),
   ];
   let root = common::TestDir::new("guide-examples");
   let before = std::env::current_dir().unwrap();

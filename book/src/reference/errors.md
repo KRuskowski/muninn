@@ -4,19 +4,19 @@
 
 Every interface reports the same kinds of error, with a message that says exactly what is wrong and where (which field, which line of an import, which part of a filter):
 
-| HTTP code | status | Rust `muninn::Error` | when |
-|---|---|---|---|
-| `invalid_argument` | 400 | `InvalidArgument`, `DimensionMismatch` | malformed JSON, unknown keys, a vector of the wrong dimension, an invalid schema or filter, an undeclared text or filterable field |
-| `unauthenticated` | 401 | | an API key is set and the request lacks it or has a wrong one |
-| `forbidden` | 403 | | the `Host` or `Origin` header names a host that is not allowed |
-| `not_found` | 404 | `NotFound` | unknown collection, document or route |
-| `method_not_allowed` | 405 | | the route exists, but not with this method |
-| `request_timeout` | 408 | | the body did not arrive within `--body-timeout`, or a bulk import paused longer than `--bulk-idle-timeout` |
-| `already_exists` | 409 | `AlreadyExists` | creating a collection whose name is taken |
-| `payload_too_large` | 413 | | the body exceeds `--body-limit`, or a bulk line exceeds `--bulk-line-limit` |
-| `unsupported_media_type` | 415 | | a body without `Content-Type: application/json` |
-| `internal` | 500 | `Io`, `Corrupt` | disk errors, damaged files, a collection that could not be opened |
-| `unavailable` | 503 | `Unavailable` | with `Retry-After`: too many requests or too much data in flight, retry after that many seconds; without it: a collection stopped accepting writes after a disk failure and needs a restart |
+| HTTP code | status | Rust `muninn::Error` | Python `muninn_db.` | when |
+|---|---|---|---|---|
+| `invalid_argument` | 400 | `InvalidArgument`, `DimensionMismatch` | `InvalidArgumentError` | malformed JSON, unknown keys, a vector of the wrong dimension, an invalid schema or filter, an undeclared text or filterable field |
+| `unauthenticated` | 401 | | | an API key is set and the request lacks it or has a wrong one |
+| `forbidden` | 403 | | | the `Host` or `Origin` header names a host that is not allowed; a backup while backups through the server are off, or into a path outside `--backup-dir` |
+| `not_found` | 404 | `NotFound` | `NotFoundError` | unknown collection, document or route |
+| `method_not_allowed` | 405 | | | the route exists, but not with this method |
+| `request_timeout` | 408 | | | the body did not arrive within `--body-timeout`, or a bulk import paused longer than `--bulk-idle-timeout` |
+| `already_exists` | 409 | `AlreadyExists` | `AlreadyExistsError` | creating a collection whose name is taken; a backup or restore into a directory that is not empty |
+| `payload_too_large` | 413 | | | the body exceeds `--body-limit`, or a bulk line exceeds `--bulk-line-limit` |
+| `unsupported_media_type` | 415 | | | a body without `Content-Type: application/json` |
+| `internal` | 500 | `Io`, `Corrupt`, `Unsupported` | `StorageError`, `CorruptionError`, `UnsupportedError` | disk errors, damaged files, data written by a newer muninn, a collection that could not be opened |
+| `unavailable` | 503 | `Unavailable` | `UnavailableError` | with `Retry-After`: too many requests or too much data in flight, retry after that many seconds; without it: a collection stopped accepting writes after a disk failure and needs a restart |
 
 Over HTTP, every error has this body:
 
@@ -24,7 +24,7 @@ Over HTTP, every error has this body:
 {{#include ../../samples/http/10-error.out}}
 ```
 
-In Rust, `muninn::Error` is marked non-exhaustive: later versions may add kinds, so a `match` on it needs a catch-all arm. The command line prints `error: <message>` on standard error and exits with status 1 (status 2 for a wrong command line). In Python, errors are exceptions derived from `muninn_db.MuninnError` (planned, see [#33](https://github.com/KRuskowski/muninn/issues/33)).
+In Rust, `muninn::Error` is marked non-exhaustive: later versions may add kinds, so a `match` on it needs a catch-all arm. The command line prints `error: <message>` on standard error and exits with status 1 (status 2 for a wrong command line). In Python, errors are exceptions derived from `muninn_db.MuninnError`; most also derive from the built-in exception that fits (`InvalidArgumentError` from `ValueError`, `NotFoundError` from `LookupError`, `StorageError` from `OSError`), and Python adds `DatabaseClosedError`, `DatabaseLockedError` (a directory open in another process) and `ForkedProcessError`.
 
 **What is safe to retry.** A validation error (`invalid_argument`) means nothing was written; fix the request. `unavailable` with `Retry-After` means nothing was done; retry after the delay. After an `internal` error or a lost connection during a write, the write may or may not have been applied: retrying an upsert is safe, because writing the same document again replaces it.
 

@@ -1,2 +1,1 @@
-cp -r ./data ./data-backup
-muninn search --data ./data-backup --collection docs --vector-file query.json -k 1
+muninn backup --data ./data --to ./backups/2026-11-28

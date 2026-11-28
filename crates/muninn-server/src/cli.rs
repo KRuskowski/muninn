@@ -1,9 +1,11 @@
 //! The `muninn` command-line tool: run the server, or work on a data
-//! directory directly (import, search, stats, compact).
+//! directory directly (import, search, stats, compact, backup, restore,
+//! check).
 //!
 //! The direct commands open the database themselves, so they cannot run
 //! while a server has the same directory open; they fail with an
-//! "already open" error instead.
+//! "already open" error instead. `backup` is the exception: it then asks
+//! the running server to make the backup.
 
 use std::io::{BufRead, BufReader, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -14,7 +16,8 @@ use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use muninn::{
-  Collection, Database, Document, Durability, Error, Options, Result,
+  BackupOptions, CheckReport, Collection, Database, Document, Durability,
+  Error, Options, Result,
 };
 use serde_json::{Value, json};
 
@@ -43,6 +46,16 @@ pub enum Command {
   Stats(DataArgs),
   /// Merge a collection's on-disk parts into one, dropping deleted data.
   Compact(CompactArgs),
+  /// Make a consistent backup of a data directory, also while a server
+  /// is running on it.
+  Backup(BackupArgs),
+  /// Restore a backup into a new data directory (the server must not be
+  /// running on that directory).
+  Restore(RestoreArgs),
+  /// Verify every file of a data directory or backup without changing
+  /// anything. Exit code 0: no problems; 1: problems found; 2: the check
+  /// could not run.
+  Check(CheckArgs),
 }
 
 /// When writes are acknowledged.
@@ -119,18 +132,35 @@ pub struct ServeArgs {
   #[command(flatten)]
   pub data: DataArgs,
   /// Address to listen on. Keep 127.0.0.1 unless the port is protected
-  /// by a firewall, and then also set an API key.
+  /// by a firewall. Any other address needs an API key (or
+  /// --insecure-no-auth).
   #[arg(long, default_value = "127.0.0.1:7700")]
   pub addr: String,
+  /// Listen on a non-loopback address without an API key. Anyone who can
+  /// reach the port can then read and change all data.
+  #[arg(
+    long,
+    env = "MUNINN_INSECURE_NO_AUTH",
+    hide_env_values = true,
+    value_parser = clap::builder::BoolishValueParser::new(),
+    action = clap::ArgAction::SetTrue
+  )]
+  pub insecure_no_auth: bool,
   /// Require "Authorization: Bearer KEY" on every request except
   /// /v1/health. Prefer the environment variable: command lines are
   /// visible to other users.
   #[arg(long, env = "MUNINN_API_KEY", hide_env_values = true)]
   pub api_key: Option<String>,
-  /// Also accept this host name in Host and Origin headers (repeatable;
-  /// "*" accepts any). localhost, 127.0.0.1, ::1 and the --addr host are
-  /// always accepted.
-  #[arg(long, value_name = "HOST")]
+  /// Also accept this host name in Host and Origin headers (repeatable
+  /// or comma-separated; "*" accepts any). localhost, 127.0.0.1, ::1 and
+  /// the --addr host are always accepted.
+  #[arg(
+    long,
+    value_name = "HOST",
+    env = "MUNINN_ALLOWED_HOSTS",
+    hide_env_values = true,
+    value_delimiter = ','
+  )]
   pub allowed_host: Vec<String>,
   /// Largest request body, e.g. 1048576, 512KiB, 16MiB.
   #[arg(long, value_name = "SIZE", default_value = "16MiB",
@@ -184,6 +214,10 @@ pub struct ServeArgs {
   /// Log verbosity (logs go to standard error).
   #[arg(long, value_enum, default_value_t = LogLevel::Info)]
   pub log_level: LogLevel,
+  /// Allow backups through POST /v1/backup, written into this directory
+  /// (created if missing). Without it the endpoint is turned off.
+  #[arg(long, value_name = "DIR")]
+  pub backup_dir: Option<PathBuf>,
 }
 
 impl ServeArgs {
@@ -203,6 +237,7 @@ impl ServeArgs {
       bulk_idle_timeout: secs(self.bulk_idle_timeout),
       shutdown_timeout: secs(self.shutdown_timeout),
       api_key: self.api_key.clone().filter(|k| !k.is_empty()),
+      backup_dir: self.backup_dir.clone(),
       ..ServerConfig::default()
     };
     let host = crate::guard::host_of(&self.addr);
@@ -291,6 +326,64 @@ pub struct CompactArgs {
   pub collection: String,
 }
 
+/// `muninn backup`.
+#[derive(Clone, Debug, Args)]
+#[command(group(clap::ArgGroup::new("source").required(true).multiple(true)
+  .args(["data", "server"])))]
+pub struct BackupArgs {
+  /// Data directory to back up. If a server is running on it, the backup
+  /// is made by that server (see --server).
+  #[arg(long, value_name = "DIR")]
+  pub data: Option<PathBuf>,
+  /// Address of the running server to ask for the backup, if --data is
+  /// in use or not given. The server must run with --backup-dir, and
+  /// --to must lie inside that directory.
+  #[arg(long, value_name = "URL")]
+  pub server: Option<String>,
+  /// API key of the server. Prefer the environment variable.
+  #[arg(long, env = "MUNINN_API_KEY", hide_env_values = true)]
+  pub api_key: Option<String>,
+  /// New directory for the backup (must not exist or be empty).
+  #[arg(long, value_name = "DIR")]
+  pub to: PathBuf,
+  /// Back up only this collection (repeatable; default all).
+  #[arg(long, value_name = "NAME")]
+  pub collection: Vec<String>,
+  /// Copy every file, even where hard links would do (a backup on the
+  /// database's own disk otherwise shares its files and its failures).
+  #[arg(long)]
+  pub copy: bool,
+}
+
+/// `muninn restore`.
+#[derive(Clone, Debug, Args)]
+pub struct RestoreArgs {
+  /// The backup to restore (verified first).
+  #[arg(long, value_name = "DIR")]
+  pub from: PathBuf,
+  /// New data directory (must not exist or be empty).
+  #[arg(long, value_name = "DIR")]
+  pub data: PathBuf,
+}
+
+/// `muninn check`.
+#[derive(Clone, Debug, Args)]
+pub struct CheckArgs {
+  /// Data directory or backup to verify.
+  #[arg(long, value_name = "DIR")]
+  pub data: PathBuf,
+  /// Print the report as JSON.
+  #[arg(long)]
+  pub json: bool,
+  /// Also print notes (harmless findings) for collections without
+  /// problems.
+  #[arg(long, short)]
+  pub verbose: bool,
+}
+
+/// Default address of a local server.
+pub const DEFAULT_SERVER: &str = "http://127.0.0.1:7700";
+
 /// Parses a byte size: a number with an optional unit (`B`, `K`/`KB`/
 /// `KiB`, `M`/`MB`/`MiB`, `G`/`GB`/`GiB`; all units are powers of 1024).
 pub fn parse_size(s: &str) -> std::result::Result<usize, String> {
@@ -323,6 +416,9 @@ pub fn main() -> ExitCode {
     Command::Search(a) => search(a),
     Command::Stats(a) => stats(a),
     Command::Compact(a) => compact(a),
+    Command::Backup(a) => backup(a),
+    Command::Restore(a) => restore(a),
+    Command::Check(a) => return check(a),
   };
   match r {
     Ok(()) => ExitCode::SUCCESS,
@@ -350,15 +446,51 @@ fn init_logging(level: LogLevel) {
     .try_init();
 }
 
+/// Whether `addr` (`host:port`) only reaches this machine: every address
+/// it resolves to is a loopback address. An address that does not resolve
+/// does not count as loopback (binding it would fail anyway).
+fn is_loopback(addr: &str) -> bool {
+  use std::net::ToSocketAddrs;
+  match addr.to_socket_addrs() {
+    Ok(mut addrs) => addrs.all(|a| a.ip().is_loopback()),
+    Err(_) => false,
+  }
+}
+
 /// `muninn serve`: runs until SIGINT/SIGTERM, then flushes and closes.
 pub fn serve(a: ServeArgs) -> CliResult {
   init_logging(a.log_level);
   let cfg = a.config();
+  if cfg.api_key.is_none() && !is_loopback(&a.addr) {
+    if !a.insecure_no_auth {
+      return Err(
+        format!(
+          "refusing to listen on {} without an API key: anyone who can \
+           reach it could read and change all data. Set MUNINN_API_KEY \
+           (or --api-key), listen on 127.0.0.1, or pass \
+           --insecure-no-auth (MUNINN_INSECURE_NO_AUTH=1) if the port is \
+           protected otherwise",
+          a.addr
+        )
+        .into(),
+      );
+    }
+    tracing::warn!(
+      "listening on {} without an API key (--insecure-no-auth): anyone \
+       who can reach it can read and change all data",
+      a.addr
+    );
+  }
   if cfg.allowed_hosts.iter().any(|h| h == "*") && cfg.api_key.is_none() {
     tracing::warn!(
       "any Host is accepted and no API key is set: web pages can reach this \
        server through DNS rebinding"
     );
+  }
+  if let Some(dir) = &cfg.backup_dir {
+    std::fs::create_dir_all(dir)
+      .map_err(|e| format!("backup directory {}: {e}", dir.display()))?;
+    tracing::info!("backups allowed into {}", dir.display());
   }
   let mut rt = tokio::runtime::Builder::new_multi_thread();
   // Requests run their engine work in place, which needs a spare thread
@@ -727,6 +859,204 @@ pub fn compact(a: CompactArgs) -> CliResult {
     s.segments.len()
   );
   Ok(())
+}
+
+/// Megabytes, for messages.
+fn mib(bytes: u64) -> String {
+  format!("{:.1} MiB", bytes as f64 / (1u64 << 20) as f64)
+}
+
+/// `muninn backup`: directly, or through the server running on --data.
+pub fn backup(a: BackupArgs) -> CliResult {
+  let opts = BackupOptions::default()
+    .copy(a.copy)
+    .collections((!a.collection.is_empty()).then(|| a.collection.clone()));
+  if let Some(data) = &a.data {
+    // Reads the directory only; see muninn::backup_offline.
+    match muninn::backup_offline(data, &a.to, &opts) {
+      Ok(r) => return print_backup(&crate::server::backup_json(&r)),
+      Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {
+        eprintln!(
+          "{} is in use by a running server; asking the server at {} to \
+           make the backup",
+          data.display(),
+          a.server.as_deref().unwrap_or(DEFAULT_SERVER)
+        );
+      }
+      Err(e) => return Err(e.into()),
+    }
+  }
+  let server = a.server.as_deref().unwrap_or(DEFAULT_SERVER);
+  // The server resolves the path on its own file system, which is this
+  // machine's when the address is local.
+  let to = std::path::absolute(&a.to)?;
+  let mut body = json!({"path": to, "copy": a.copy});
+  // The server refuses if it serves another directory than --data.
+  if let Some(data) = &a.data {
+    body["data_dir"] =
+      json!(crate::paths::display(&std::fs::canonicalize(data)?));
+  }
+  if let Some(c) = &opts.collections {
+    body["collections"] = json!(c);
+  }
+  let key = a.api_key.as_deref().filter(|k| !k.is_empty());
+  let (status, v) = crate::client::post_json(server, "/v1/backup", &body, key)?;
+  if status != 200 {
+    let msg = v["error"]["message"].as_str().unwrap_or("no details");
+    return Err(
+      format!("the server refused the backup ({status}): {msg}").into(),
+    );
+  }
+  print_backup(&v)
+}
+
+/// Prints a backup report (the JSON of `POST /v1/backup`); fails if some
+/// collections were left out.
+fn print_backup(v: &Value) -> CliResult {
+  let empty = serde_json::Map::new();
+  let cols = v["collections"].as_object().unwrap_or(&empty);
+  let secs = v["took_us"].as_u64().unwrap_or(0) as f64 / 1e6;
+  println!(
+    "backed up {} collection(s) to {} in {secs:.2} s",
+    cols.len(),
+    v["path"].as_str().unwrap_or("?")
+  );
+  for (name, c) in cols {
+    println!(
+      "  {name}: up to write {}, {} segment(s), {} file(s) ({} linked), {}",
+      c["last_lsn"],
+      c["segments"],
+      c["files"],
+      c["linked"],
+      mib(c["bytes"].as_u64().unwrap_or(0))
+    );
+  }
+  let skipped = v["skipped"].as_object().unwrap_or(&empty);
+  for (name, why) in skipped {
+    eprintln!("  {name}: NOT backed up: {}", why.as_str().unwrap_or("?"));
+  }
+  if !skipped.is_empty() {
+    return Err(
+      format!(
+        "{} collection(s) could not be backed up (listed above)",
+        skipped.len()
+      )
+      .into(),
+    );
+  }
+  Ok(())
+}
+
+/// `muninn restore`.
+pub fn restore(a: RestoreArgs) -> CliResult {
+  let r = muninn::restore(&a.from, &a.data)?;
+  println!(
+    "restored {} collection(s) from {} into {} in {:.2} s ({} file(s), {})",
+    r.collections,
+    a.from.display(),
+    r.path.display(),
+    r.elapsed.as_secs_f64(),
+    r.files,
+    mib(r.bytes)
+  );
+  Ok(())
+}
+
+/// The check report as JSON.
+pub fn check_json(r: &CheckReport) -> Value {
+  let cols: Vec<Value> = r
+    .collections
+    .iter()
+    .map(|c| {
+      json!({
+        "name": c.name,
+        "ok": c.problems.is_empty(),
+        "problems": c.problems,
+        "notes": c.notes,
+        "segments": c.segments,
+        "documents": c.documents,
+        "files_verified": c.files_verified,
+        "bytes_verified": c.bytes_verified,
+        "checkpoint_lsn": c.checkpoint_lsn,
+        "log_records": c.log_records,
+        "last_lsn": c.last_lsn,
+      })
+    })
+    .collect();
+  json!({
+    "path": r.path,
+    "ok": r.is_ok(),
+    "problems": r.problems,
+    "notes": r.notes,
+    "collections": cols,
+  })
+}
+
+/// `muninn check`: exit code 0 without problems, 1 with, 2 on errors.
+pub fn check(a: CheckArgs) -> ExitCode {
+  let r = match muninn::check(&a.data) {
+    Ok(r) => r,
+    Err(e) => {
+      eprintln!("error: {e}");
+      return ExitCode::from(2);
+    }
+  };
+  let mut out = std::io::stdout().lock();
+  if a.json {
+    let _ = serde_json::to_writer_pretty(&mut out, &check_json(&r));
+    let _ = writeln!(out);
+  } else {
+    for p in &r.problems {
+      let _ = writeln!(out, "PROBLEM: {p}");
+    }
+    for n in &r.notes {
+      let _ = writeln!(out, "note: {n}");
+    }
+    for c in &r.collections {
+      let state = if c.problems.is_empty() {
+        "ok"
+      } else {
+        "DAMAGED"
+      };
+      let _ = writeln!(
+        out,
+        "{}: {state}: {} segment(s), {} document(s) in segments, {} \
+         file(s) ({}) verified, {} log record(s) after write {}",
+        c.name,
+        c.segments,
+        c.documents,
+        c.files_verified,
+        mib(c.bytes_verified),
+        c.log_records,
+        c.checkpoint_lsn
+      );
+      for p in &c.problems {
+        let _ = writeln!(out, "  PROBLEM: {p}");
+      }
+      if a.verbose || !c.problems.is_empty() {
+        for n in &c.notes {
+          let _ = writeln!(out, "  note: {n}");
+        }
+      }
+    }
+    let n = r.problem_count();
+    let _ = writeln!(
+      out,
+      "{}: {} collection(s), {}",
+      r.path.display(),
+      r.collections.len(),
+      match n {
+        0 => "no problems".to_string(),
+        1 => "1 PROBLEM".to_string(),
+        n => format!("{n} PROBLEMS"),
+      }
+    );
+  }
+  if r.is_ok() {
+    ExitCode::SUCCESS
+  } else {
+    ExitCode::from(1)
+  }
 }
 
 #[cfg(test)]

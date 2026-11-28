@@ -31,6 +31,7 @@ use std::io::Write;
 
 use muninn_core::container::{Container, ContainerWriter, tag};
 use muninn_core::{DocId, Error, Metric, Result};
+use rayon::prelude::*;
 
 use crate::dist::{Dist, FullDist, prefetch_lines};
 use crate::slab::Slab;
@@ -100,6 +101,9 @@ const EXACT_FACTOR: f64 = 64.0;
 /// retrained (when the index has also grown by half since the last
 /// training), and above which a build does not search with them.
 const EXACT_MAX_FRACTION: f64 = 0.05;
+
+/// Rows encoded per parallel task by `Quantizer::append`.
+const ENCODE_BLOCK: usize = 1024;
 
 /// Rows sampled for fitting ranges, and again for checking them.
 const SAMPLE_ROWS: usize = 8192;
@@ -559,36 +563,53 @@ impl Quantizer {
           // Every vector is scored at full precision: no codes needed.
           return;
         }
-        let (min, step) = (s.min.as_slice(), s.step.as_slice());
+        let (dim, min, step) = (s.dim, s.min.as_slice(), s.step.as_slice());
         // Mean squared rounding error of one vector's codes.
         let noise: f64 =
           step.iter().map(|&d| (d as f64) * (d as f64) / 12.0).sum();
+        let count = rows.len() / dim;
         let codes = s.codes.to_mut();
-        let mut sq = Vec::new();
-        let mut flagged = Vec::new();
-        for (r, row) in rows.chunks_exact(s.dim).enumerate() {
-          let mut acc = 0.0f32;
-          let mut out = 0.0f64;
-          for ((&x, &m), &d) in row.iter().zip(min).zip(step) {
-            let c = if d > 0.0 {
-              ((x - m) / d).round().clamp(0.0, 255.0) as u8
-            } else {
-              0
-            };
-            let (lo, hi) = (m as f64, m as f64 + 255.0 * d as f64);
-            let e = (lo - x as f64).max(x as f64 - hi);
-            if e > 0.0 {
-              out += e * e;
+        let at = codes.len();
+        codes.resize(at + count * dim, 0);
+        let mut sq = vec![0.0f32; count];
+        // Encoded in parallel blocks of rows; each row's codes depend on
+        // that row alone, so the result is the same on any thread count.
+        let flagged: Vec<usize> = rows
+          .par_chunks(ENCODE_BLOCK * dim)
+          .zip(codes[at..].par_chunks_mut(ENCODE_BLOCK * dim))
+          .zip(sq.par_chunks_mut(ENCODE_BLOCK))
+          .enumerate()
+          .flat_map_iter(|(b, ((rows, codes), sq))| {
+            let mut flagged = Vec::new();
+            let rows = rows.chunks_exact(dim).zip(codes.chunks_exact_mut(dim));
+            for (r, ((row, out_codes), acc_out)) in rows.zip(sq).enumerate() {
+              let mut acc = 0.0f32;
+              let mut out = 0.0f64;
+              for (((&x, &m), &d), slot) in
+                row.iter().zip(min).zip(step).zip(out_codes)
+              {
+                let c = if d > 0.0 {
+                  ((x - m) / d).round().clamp(0.0, 255.0) as u8
+                } else {
+                  0
+                };
+                let (lo, hi) = (m as f64, m as f64 + 255.0 * d as f64);
+                let e = (lo - x as f64).max(x as f64 - hi);
+                if e > 0.0 {
+                  out += e * e;
+                }
+                let v = d * c as f32;
+                acc += v * v;
+                *slot = c;
+              }
+              *acc_out = acc;
+              if out > EXACT_FACTOR * noise {
+                flagged.push(first + b * ENCODE_BLOCK + r);
+              }
             }
-            let v = d * c as f32;
-            acc += v * v;
-            codes.push(c);
-          }
-          sq.push(acc);
-          if out > EXACT_FACTOR * noise {
-            flagged.push(first + r);
-          }
-        }
+            flagged
+          })
+          .collect();
         if s.l2 {
           s.sq.to_mut().extend_from_slice(&sq);
         }
@@ -1197,6 +1218,50 @@ mod tests {
   /// range is 0: the spread comes from the values that are not the
   /// median, so the codes are kept (it used to mark every vector for full
   /// precision at 10% and 20% density).
+  /// SQ8 encoding runs in parallel blocks of rows; it must give exactly
+  /// what encoding one row at a time gives (codes, L2 norms, exact-row
+  /// marks at the right positions), also when appending to codes that
+  /// end mid-block.
+  #[test]
+  fn block_parallel_encoding_equals_row_by_row() {
+    let (n, dim) = (3 * ENCODE_BLOCK + 37, 8);
+    let mut data = rows(n, dim);
+    for i in [5, ENCODE_BLOCK + 3, 2 * ENCODE_BLOCK + 700, n - 1] {
+      data[i * dim..(i + 1) * dim].fill(1e4);
+    }
+    let pool = rayon::ThreadPoolBuilder::new()
+      .num_threads(4)
+      .build()
+      .unwrap();
+    let split = ENCODE_BLOCK / 2 * dim;
+    let fitted =
+      Quantizer::train(Quantization::Sq8, dim, Metric::L2, &data).unwrap();
+    let empty = |q: &Quantizer| {
+      let Quantizer::Sq8(s) = q else { unreachable!() };
+      let mut s = s.clone();
+      (s.codes, s.sq, s.exact) = Default::default();
+      (s.rows, s.marked) = (0, 0);
+      Quantizer::Sq8(s)
+    };
+    let mut blocks = empty(&fitted);
+    pool.install(|| {
+      blocks.append(&data[..split]);
+      blocks.append(&data[split..]);
+    });
+    let mut one = empty(&fitted);
+    for row in data.chunks_exact(dim) {
+      one.append(row);
+    }
+    let (Quantizer::Sq8(a), Quantizer::Sq8(b)) = (&blocks, &one) else {
+      unreachable!()
+    };
+    assert_eq!(a.codes.as_slice(), b.codes.as_slice());
+    assert_eq!(a.sq.as_slice(), b.sq.as_slice());
+    assert_eq!(a.exact.as_slice(), b.exact.as_slice());
+    assert_eq!((a.rows, a.marked), (n, 4));
+    assert_eq!(b.marked, 4);
+  }
+
   #[test]
   fn sparse_data_keeps_its_codes() {
     let (n, dim) = (5000, 16);

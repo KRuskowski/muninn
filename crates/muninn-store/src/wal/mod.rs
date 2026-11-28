@@ -197,6 +197,201 @@ pub struct Truncation {
   pub reason: String,
 }
 
+/// The files of a log at one instant; see [`Wal::snapshot`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WalSnapshot {
+  /// Segment files, oldest first, as (first LSN, path). The last one is
+  /// the segment being appended to.
+  pub segments: Vec<(Lsn, PathBuf)>,
+  /// Bytes at the start of the last segment that hold whole records.
+  pub active_len: u64,
+  /// LSN of the last record those bytes hold (0 if the log is empty).
+  pub last_lsn: Lsn,
+}
+
+/// One segment file seen by [`inspect`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct InspectedSegment {
+  /// The file.
+  pub path: PathBuf,
+  /// First LSN, from the file name.
+  pub first_lsn: Lsn,
+  /// File size in bytes.
+  pub bytes: u64,
+  /// Whether it was read: segments holding only records below the
+  /// inspection's start are skipped, as recovery skips them.
+  pub read: bool,
+  /// Valid records read from it.
+  pub records: u64,
+}
+
+/// What [`inspect`] found: what [`Wal::recover`] would do to the log,
+/// without doing it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Inspection {
+  /// Every segment file, in LSN order.
+  pub segments: Vec<InspectedSegment>,
+  /// First LSN of the first segment read (0 if there are no segments);
+  /// as [`Recovery::scan_start_lsn`].
+  pub scan_start_lsn: Lsn,
+  /// Last valid LSN in the files read (0 if none): where recovery ends
+  /// the log, before it skips ahead to `min_next_lsn`.
+  pub last_lsn: Lsn,
+  /// Records passed to the visitor.
+  pub records_visited: u64,
+  /// Where recovery would cut the log, and why.
+  pub cut: Option<Truncation>,
+  /// Segments recovery would set aside because they follow the cut.
+  pub would_discard: Vec<PathBuf>,
+  /// Segments an earlier recovery set aside (`*.wal.discarded`).
+  pub discarded_files: Vec<PathBuf>,
+}
+
+/// Reads the log in `dir` without changing anything: verifies every
+/// segment header and record checksum from the segment holding `from`
+/// on, follows the chain of segments, passes each valid record with LSN
+/// `>= from` to `visit`, and reports where [`Wal::recover`] would cut the
+/// log and which files it would set aside (a segment with a damaged
+/// header longer than a header, and every segment after a cut). An error
+/// from `visit` aborts the inspection and is returned. Fails like
+/// recovery with [`Error::Unsupported`] for a segment of a newer format
+/// version, and with an I/O error of kind `NotFound` if `dir` does not
+/// exist.
+pub fn inspect<F>(dir: &Path, from: Lsn, mut visit: F) -> Result<Inspection>
+where
+  F: FnMut(Lsn, &[u8]) -> Result<()>,
+{
+  let segs = list_segments(dir)?;
+  let mut out = Inspection::default();
+  for e in std::fs::read_dir(dir)? {
+    let e = e?;
+    let name = e.file_name();
+    let is_discarded = name.to_str().is_some_and(|n| {
+      n.strip_suffix(DISCARDED_SUFFIX)
+        .is_some_and(|n| n.ends_with(SEGMENT_SUFFIX))
+    });
+    if is_discarded {
+      out.discarded_files.push(e.path());
+    }
+  }
+  out.discarded_files.sort();
+  for s in &segs {
+    out.segments.push(InspectedSegment {
+      path: s.path.clone(),
+      first_lsn: s.first_lsn,
+      bytes: std::fs::metadata(&s.path)?.len(),
+      read: false,
+      records: 0,
+    });
+  }
+  if segs.is_empty() {
+    return Ok(out);
+  }
+  // The same walk as `Wal::recover`, minus the repairs.
+  let last = segs.len() - 1;
+  let start = segs
+    .iter()
+    .rposition(|s| s.first_lsn <= from)
+    .unwrap_or(0)
+    .min(last);
+  out.scan_start_lsn = segs[start].first_lsn;
+  // End offset and next LSN of the last good segment read.
+  let mut good: Option<(u64, Lsn)> = None;
+  let mut cut_after: Option<usize> = None;
+  let mut set_aside: Option<PathBuf> = None;
+  for i in start..=last {
+    let seg = &segs[i];
+    out.segments[i].read = true;
+    let region = map_file(&seg.path)?;
+    let bytes = region.bytes();
+    // As recovery: a segment from a newer muninn is refused, not repaired.
+    check_not_newer(&seg.path, bytes)?;
+    let prev_end = good.map(|g| g.1 - 1);
+    let header = decode_header(bytes).and_then(|h| {
+      if h.first_lsn != seg.first_lsn {
+        Err(format!("segment header says first LSN {}", h.first_lsn))
+      } else {
+        Ok(h)
+      }
+    });
+    let header = match header {
+      Ok(h) => h,
+      Err(mut reason) => {
+        // As recovery: a file no longer than a header (a creation torn by
+        // a crash) is emptied; a longer one holds records and is set
+        // aside, which is reported as lost data.
+        if bytes.len() > HEADER_LEN {
+          let mut aside = seg.path.clone().into_os_string();
+          aside.push(DISCARDED_SUFFIX);
+          reason = format!(
+            "{reason}; file would be set aside as {}",
+            PathBuf::from(aside).display()
+          );
+          set_aside = Some(seg.path.clone());
+        }
+        out.cut = Some(Truncation {
+          segment: seg.path.clone(),
+          offset: HEADER_LEN as u64,
+          dropped_bytes: (bytes.len() as u64).saturating_sub(HEADER_LEN as u64),
+          reason,
+        });
+        good = Some((HEADER_LEN as u64, seg.first_lsn));
+        cut_after = Some(i);
+        break;
+      }
+    };
+    if let Some(pe) = prev_end
+      && header.prev_lsn != pe
+    {
+      out.cut = Some(Truncation {
+        segment: segs[i - 1].path.clone(),
+        offset: good.map_or(0, |g| g.0),
+        dropped_bytes: 0,
+        reason: format!(
+          "{} continues from LSN {}, but the log ends at {pe}",
+          seg.path.display(),
+          header.prev_lsn
+        ),
+      });
+      cut_after = Some(i - 1);
+      break;
+    }
+    let mut records = 0u64;
+    let end = scan_records(bytes, seg.first_lsn, Lsn::MAX, |lsn, p| {
+      records += 1;
+      if lsn >= from {
+        out.records_visited += 1;
+        visit(lsn, p)
+      } else {
+        Ok(())
+      }
+    })?;
+    out.segments[i].records = records;
+    good = Some((end.offset as u64, end.next_lsn));
+    if let Some(reason) = end.stop {
+      out.cut = Some(Truncation {
+        segment: seg.path.clone(),
+        offset: end.offset as u64,
+        dropped_bytes: bytes.len() as u64 - end.offset as u64,
+        reason,
+      });
+      cut_after = Some(i);
+      break;
+    }
+  }
+  out.would_discard.extend(set_aside);
+  if let Some(c) = cut_after {
+    out
+      .would_discard
+      .extend(segs[c + 1..].iter().map(|s| s.path.clone()));
+  }
+  out.last_lsn = good.map_or(0, |g| g.1 - 1);
+  Ok(out)
+}
+
 /// Counters, for monitoring and benchmarks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -227,6 +422,9 @@ struct Active {
   /// writes.
   file: Arc<File>,
   len: u64,
+  /// LSN the next record written to `file` gets: the file holds whole
+  /// records up to `next_lsn - 1` in its first `len` bytes.
+  next_lsn: Lsn,
   /// Segments rotated out without an fsync (`NoSync`), synced by the next
   /// sync round before the active one, or when
   /// [`MAX_UNSYNCED_SEGMENTS`] have accumulated.
@@ -236,10 +434,11 @@ struct Active {
 }
 
 impl Active {
-  fn new(file: File, len: u64) -> Self {
+  fn new(file: File, len: u64, next_lsn: Lsn) -> Self {
     Self {
       file: Arc::new(file),
       len,
+      next_lsn,
       unsynced: Vec::new(),
       dir_dirty: false,
     }
@@ -423,7 +622,7 @@ impl Shared {
       let do_sync = (sync || each) && st.synced < last;
       drop(st);
 
-      let res = self.io(&buf, first, do_sync, rotate);
+      let res = self.io(&buf, first, last, do_sync, rotate);
 
       buf.clear();
       st = lock(&self.state);
@@ -456,8 +655,16 @@ impl Shared {
     }
   }
 
-  /// One leader round: optional rotation, one write, optional sync.
-  fn io(&self, buf: &[u8], first: Lsn, sync: bool, rotate: bool) -> Result<()> {
+  /// One leader round: optional rotation, one write of the records
+  /// `first..=last`, optional sync.
+  fn io(
+    &self,
+    buf: &[u8],
+    first: Lsn,
+    last: Lsn,
+    sync: bool,
+    rotate: bool,
+  ) -> Result<()> {
     let mut a = lock(&self.active);
     let has_records = a.len > HEADER_LEN as u64;
     let full = a.len + buf.len() as u64 > self.opts.segment_size;
@@ -467,6 +674,7 @@ impl Shared {
     if !buf.is_empty() {
       (&*a.file).write_all(buf)?;
       a.len += buf.len() as u64;
+      a.next_lsn = last + 1;
       self.counters.writes.fetch_add(1, Ordering::Relaxed);
       self
         .counters
@@ -820,7 +1028,7 @@ impl Wal {
         counters.syncs.fetch_add(1, Ordering::Relaxed);
       }
       counters.sync_dir(dir)?;
-      active = Some((Active::new(file, end), next));
+      active = Some((Active::new(file, end, next), next));
     }
 
     report.end_lsn = active.as_ref().map_or(0, |(_, next)| next - 1);
@@ -839,7 +1047,7 @@ impl Wal {
           first_lsn: min_next,
           path,
         });
-        let a = Active::new(file, HEADER_LEN as u64);
+        let a = Active::new(file, HEADER_LEN as u64, min_next);
         if report.segments_scanned == 0 {
           report.scan_start_lsn = min_next;
         }
@@ -987,6 +1195,42 @@ impl Wal {
   /// Number of segment files in the log.
   pub fn segment_count(&self) -> usize {
     lock(&self.shared.segments).len()
+  }
+
+  /// The log's files as of now, for copying them while appends go on
+  /// (online backup). Segment files only grow at the end, so copying
+  /// every listed file, the last one only up to
+  /// [`WalSnapshot::active_len`] bytes, yields a log of whole records
+  /// ending at [`WalSnapshot::last_lsn`], as long as nothing deletes the
+  /// files meanwhile (hold off [`Wal::truncate_before`]). Every record
+  /// appended before this call returned is included.
+  pub fn snapshot(&self) -> WalSnapshot {
+    let a = lock(&self.shared.active);
+    let segments = lock(&self.shared.segments)
+      .iter()
+      .map(|s| (s.first_lsn, s.path.clone()))
+      .collect();
+    WalSnapshot {
+      segments,
+      active_len: a.len,
+      last_lsn: a.next_lsn - 1,
+    }
+  }
+
+  /// Bytes the log's segment files take on disk (the active segment
+  /// counted up to its last complete write).
+  pub fn disk_bytes(&self) -> u64 {
+    let (segs, active_len) = {
+      let a = lock(&self.shared.active);
+      (lock(&self.shared.segments).clone(), a.len)
+    };
+    let closed = &segs[..segs.len().saturating_sub(1)];
+    closed
+      .iter()
+      .filter_map(|s| std::fs::metadata(&s.path).ok())
+      .map(|m| m.len())
+      .sum::<u64>()
+      + active_len
   }
 
   /// Passes every record with LSN `>= from` appended (and written) so far

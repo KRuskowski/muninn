@@ -1,6 +1,6 @@
 # muninn HTTP API
 
-`muninn serve --data <dir>` exposes one database over HTTP/1.1 with JSON bodies. Every endpoint is under `/v1`. Responses are `application/json`.
+`muninn serve --data <dir>` exposes one database over HTTP/1.1 with JSON bodies. Every endpoint is under `/v1`, except the Prometheus metrics at [`/metrics`](#metrics-get-metrics). Responses are `application/json`. Backups, restores, integrity checks and monitoring are covered in the user guide: [Backups and restore](https://kruskowski.github.io/muninn/operations/backups.html) and [Monitoring](https://kruskowski.github.io/muninn/operations/monitoring.html).
 
 Every request needs:
 
@@ -18,7 +18,7 @@ What it defends against:
 - **Clients that hold resources.** Request headers must arrive within `--header-timeout` (10 s), which also closes idle keep-alive connections; a request body within `--body-timeout` (60 s); a bulk import may not pause longer than `--bulk-idle-timeout` (30 s). At most `--max-connections` (512) connections are open; more are closed at once. At most `--max-requests` (256) requests run at once and `--max-bulk` (2) bulk imports; beyond that the answer is 503 with `Retry-After: 1`.
 - **Memory exhaustion.** A parsed request takes several times its size in memory, so bodies are limited to `--body-limit` (16 MiB), bulk lines to `--bulk-line-limit` (1 MiB), and all bodies held at once to `--max-body-in-flight` (64 MiB; each bulk import reserves about 18 MiB of it). A body announced larger than the limit is refused with 413 before it is read; a request that would exceed the in-flight budget gets 503.
 
-What it does not do: encryption (TLS) and user accounts. To reach it from other machines, put it behind a reverse proxy that provides TLS and authentication, or at least set an API key, open the port only to trusted hosts, and add the name clients use with `--allowed-host NAME` (`--allowed-host '*'` turns the Host check off; only do that with an API key). Prefer `MUNINN_API_KEY` over `--api-key`: command lines are visible to other users of the machine.
+What it does not do: encryption (TLS) and user accounts. To reach it from other machines, put it behind a reverse proxy that provides TLS and authentication, or at least set an API key, open the port only to trusted hosts, and add the name clients use with `--allowed-host NAME` or the environment variable `MUNINN_ALLOWED_HOSTS` (comma-separated names, IPv6 addresses in brackets such as `[fd00::1]`; `--allowed-host` on the command line replaces the variable; `*` turns the Host check off; only do that with an API key). `muninn serve` refuses to listen on any address other than a loopback one (`127.0.0.1`, `::1`, `localhost`) without an API key, unless it is started with `--insecure-no-auth` (or `MUNINN_INSECURE_NO_AUTH=1`) for a port that is protected in another way. Prefer `MUNINN_API_KEY` over `--api-key`: command lines are visible to other users of the machine.
 
 ## Errors
 
@@ -32,11 +32,11 @@ Every failure returns the same body, with a matching status code:
 |---|---|---|
 | `invalid_argument` | 400 | malformed JSON, unknown keys, a wrong vector dimension, an invalid schema or filter, an undeclared text or filter field |
 | `unauthenticated` | 401 | an API key is set and the request lacks it or has a wrong one |
-| `forbidden` | 403 | the `Host` or `Origin` header names a host that is not allowed |
+| `forbidden` | 403 | the `Host` or `Origin` header names a host that is not allowed; a backup while backups over HTTP are off, or into a path outside `--backup-dir` |
 | `not_found` | 404 | unknown collection, document or route |
 | `method_not_allowed` | 405 | the route exists but not with this method |
 | `request_timeout` | 408 | the body did not arrive within `--body-timeout`, or a bulk import paused longer than `--bulk-idle-timeout` |
-| `already_exists` | 409 | creating a collection whose name is taken |
+| `already_exists` | 409 | creating a collection whose name is taken; a backup into a directory that is not empty |
 | `payload_too_large` | 413 | the body exceeds `--body-limit` (default 16 MiB); for the bulk endpoint, one line exceeds `--bulk-line-limit` (default 1 MiB) |
 | `unsupported_media_type` | 415 | a body without `Content-Type: application/json` |
 | `internal` | 500 | disk errors, corrupt data, a collection that could not be opened |
@@ -219,6 +219,52 @@ Fields must be declared `filterable` in the schema. A field holding a list match
 `POST /v1/collections/{name}/flush` writes the documents held in memory to an on-disk segment and shortens the write-ahead log. Not needed for durability; useful before a backup or to make the next start faster. Response: `{"took_us": 1520}`.
 
 `POST /v1/collections/{name}/compact` flushes, then merges all segments into one, removing deleted and replaced documents for good. Searches and writes continue meanwhile. Response: `{"took_us": 250000}`.
+
+## Backup: `POST /v1/backup`
+
+Writes a consistent backup of the database (or of some collections) into a new directory on the server's machine, while searches and writes continue. The backup is a data directory: restore it with `muninn restore` or by starting a server on it (see [Backups and restore](https://kruskowski.github.io/muninn/operations/backups.html)).
+
+Backups over HTTP are off unless the server runs with `--backup-dir DIR`; then every backup goes into a new directory inside `DIR`. Like every other endpoint, this one needs the API key when one is set.
+
+```json
+{"path": "2026-11-28", "collections": ["docs"], "copy": false}
+```
+
+| key | meaning | default |
+|---|---|---|
+| `path` | the new directory: relative to `--backup-dir`, or an absolute path inside it (judged by its text before the file system is consulted). It must not exist or be an empty directory (an existing file: 409); `..`, NUL characters and drive or root parts below `--backup-dir` are refused (400), and so are symbolic links that lead out of `--backup-dir` (403) | required |
+| `collections` | back up only these collections; naming one that does not exist (404) or could not be opened (500) fails the request | all |
+| `copy` | copy segment files even where they could be hard-linked (hard links are instant and take no space, but share the disk, and the files themselves, with the database; see [Backups and restore](https://kruskowski.github.io/muninn/operations/backups.html#hard-links-read-this-before-you-touch-a-backup)) | `false` |
+| `data_dir` | the data directory the caller means; if given and the server serves another one, the request fails with 400 and nothing is written (`muninn backup --data` sends it) | none |
+
+The response comes when the backup is complete and on disk:
+
+```json
+{"path": "/backups/2026-11-28",
+ "data_dir": "/srv/muninn",
+ "collections": {"docs": {"last_lsn": 57, "checkpoint_lsn": 41, "segments": 3,
+                          "files": 19, "linked": 15, "bytes": 52428800}},
+ "skipped": {},
+ "took_us": 81234}
+```
+
+- `last_lsn`: the last write in the backup. Every write acknowledged before the request arrived is included, and every batch is there entirely or not at all.
+- `checkpoint_lsn`: writes up to here are in segments; the rest is replayed from the backup's log when it is opened.
+- `files`, `linked`, `bytes`: files in the backup, how many of them are hard links, and their total size.
+- `data_dir`: the data directory this server serves.
+- `skipped`: collections that could not be opened when the server started, or were deleted while the backup ran, with the reason; they are not in the backup.
+
+If the backup fails, or the server dies during it, the database is not affected and the directory holds a file named `INCOMPLETE`, which makes muninn refuse to open or restore it. Delete the directory and try again.
+
+## Metrics: `GET /metrics`
+
+Prometheus metrics in the text exposition format (`text/plain; version=0.0.4`): requests by route, method and status code, a latency histogram per route, requests in flight, per-collection documents, segments, bytes on disk, log size, flush and compaction counts and durations, failures, and backups. The list of metrics and suggested alerts are in [Monitoring](https://kruskowski.github.io/muninn/operations/monitoring.html).
+
+The endpoint is guarded like every other: it needs `Authorization: Bearer <key>` when the server has an API key, and an allowed `Host`.
+
+```sh
+curl -sS http://127.0.0.1:7700/metrics
+```
 
 ## Shutdown
 

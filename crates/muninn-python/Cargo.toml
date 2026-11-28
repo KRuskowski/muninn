@@ -1,0 +1,31 @@
+[package]
+name = "muninn-python"
+description = "Python bindings for muninn, published on PyPI as muninn-db."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+homepage.workspace = true
+# Shipped as a Python wheel (see python/pyproject.toml), not on crates.io.
+publish = false
+
+[lib]
+name = "muninn_python"
+crate-type = ["cdylib"]
+# The extension module needs a Python interpreter to run; it is tested
+# with pytest (python/tests), not with cargo test.
+test = false
+doctest = false
+
+[dependencies]
+muninn.workspace = true
+# Stable ABI for CPython 3.9 and later: one wheel per platform.
+pyo3 = { version = "0.30", features = ["abi3-py39"] }
+# Reads numpy arrays in place.
+numpy = "0.30"
+serde_json = "1"
+rayon = "1.10"
+
+[lints]
+workspace = true
