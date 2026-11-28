@@ -1,0 +1,115 @@
+Run the HTTP/JSON server
+
+Usage: muninn serve [OPTIONS] --data <DIR>
+
+Options:
+      --data <DIR>
+          Data directory (created if missing)
+
+      --durability <DURABILITY>
+          When writes are acknowledged
+
+          Possible values:
+          - each:  On disk before the write returns (safest)
+          - batch: On disk within --sync-interval-ms of returning
+          - none:  Left to the operating system (survives process crashes only)
+          
+          [default: each]
+
+      --sync-interval-ms <MS>
+          Longest delay before a write is on disk with --durability batch
+          
+          [default: 10]
+
+      --memtable-max-docs <N>
+          Documents kept in memory per collection before they are written to an on-disk segment (default 50000)
+
+      --no-auto-compact
+          Do not merge on-disk segments in the background
+
+      --addr <ADDR>
+          Address to listen on. Keep 127.0.0.1 unless the port is protected by a firewall, and then also set an API key
+          
+          [default: 127.0.0.1:7700]
+
+      --api-key <API_KEY>
+          Require "Authorization: Bearer KEY" on every request except /v1/health. Prefer the environment variable: command lines are visible to other users
+          
+          [env: MUNINN_API_KEY]
+
+      --allowed-host <HOST>
+          Also accept this host name in Host and Origin headers (repeatable or comma-separated; "*" accepts any). localhost, 127.0.0.1, ::1 and the --addr host are always accepted
+          
+          [env: MUNINN_ALLOWED_HOSTS]
+
+      --body-limit <SIZE>
+          Largest request body, e.g. 1048576, 512KiB, 16MiB
+          
+          [default: 16MiB]
+
+      --bulk-line-limit <SIZE>
+          Longest line of a bulk import body
+          
+          [default: 1MiB]
+
+      --max-body-in-flight <SIZE>
+          Request bodies held in memory at once over all requests; requests beyond it are refused with 503
+          
+          [default: 64MiB]
+
+      --bulk-batch <N>
+          Documents per write batch of the bulk import endpoint
+          
+          [default: 1000]
+
+      --max-connections <N>
+          Open connections; further ones are closed at once
+          
+          [default: 512]
+
+      --max-requests <N>
+          Requests in flight; further ones are refused with 503
+          
+          [default: 256]
+
+      --max-bulk <N>
+          Bulk imports in flight; further ones are refused with 503
+          
+          [default: 2]
+
+      --header-timeout <S>
+          Seconds a client may take to send request headers; also the longest idle time of a keep-alive connection
+          
+          [default: 10]
+
+      --body-timeout <S>
+          Seconds a client may take to send a request body
+          
+          [default: 60]
+
+      --bulk-idle-timeout <S>
+          Longest pause, in seconds, within a bulk import body
+          
+          [default: 30]
+
+      --shutdown-timeout <S>
+          On shutdown, seconds open requests may take to finish. A second Ctrl-C or SIGTERM stops waiting; a third exits at once
+          
+          [default: 30]
+
+      --threads <N>
+          Worker threads for network I/O (default: one per CPU)
+
+      --log-level <LOG_LEVEL>
+          Log verbosity (logs go to standard error)
+
+          Possible values:
+          - error: Errors only
+          - warn:  Errors and warnings
+          - info:  Startup, shutdown and errors
+          - debug: Also every request
+          
+          [default: info]
+
+  -h, --help
+          Print help (see a summary with '-h')

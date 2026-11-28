@@ -25,8 +25,11 @@ use muninn_core::crc32c::Crc32c;
 
 use super::Lsn;
 
-pub(crate) const SEGMENT_MAGIC: [u8; 8] = *b"MUNWAL\0\x01";
-pub(crate) const SEGMENT_VERSION: u32 = 1;
+/// Magic at the start of every WAL segment file.
+pub const SEGMENT_MAGIC: [u8; 8] = *b"MUNWAL\0\x01";
+/// Format version of WAL segment files written by this build. Recovery
+/// refuses segments with a higher version (see `docs/FORMAT.md`).
+pub const SEGMENT_VERSION: u32 = 1;
 pub(crate) const HEADER_LEN: usize = 32;
 pub(crate) const RECORD_HEADER_LEN: usize = 8;
 
@@ -76,6 +79,19 @@ pub(crate) fn encode_header(h: SegmentHeader) -> [u8; HEADER_LEN] {
   let crc = header_crc(&b);
   b[12..16].copy_from_slice(&crc.to_le_bytes());
   b
+}
+
+/// The format version of a segment header that is intact (magic and
+/// checksum) but newer than this build writes, if it is one. Such a file
+/// comes from a newer muninn: recovery must refuse it, never treat it as
+/// damage to repair.
+pub(crate) fn newer_version(b: &[u8]) -> Option<u32> {
+  if b.len() < HEADER_LEN || b[0..8] != SEGMENT_MAGIC {
+    return None;
+  }
+  let u32_at = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+  (u32_at(12) == header_crc(b) && u32_at(8) > SEGMENT_VERSION)
+    .then(|| u32_at(8))
 }
 
 pub(crate) fn decode_header(b: &[u8]) -> Result<SegmentHeader, String> {

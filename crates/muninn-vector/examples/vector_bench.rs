@@ -197,9 +197,7 @@ fn main() {
   );
 
   // HNSW build.
-  let params = HnswParams::default()
-    .with_m(a.m)
-    .with_ef_construction(a.efc);
+  let params = HnswParams::default().m(a.m).ef_construction(a.efc);
   let t = Instant::now();
   let mut hnsw = HnswIndex::build(a.dim, a.metric, params, &data).unwrap();
   let build = t.elapsed();
@@ -233,8 +231,8 @@ fn main() {
     write.as_secs_f64() * 1e3,
     open.as_secs_f64() * 1e6
   );
-  let (r0, _, _) = run(&opened, &queries, a.dim, p.with_ef(64), None);
-  let (r1, _, _) = run(&hnsw, &queries, a.dim, p.with_ef(64), None);
+  let (r0, _, _) = run(&opened, &queries, a.dim, p.ef(64), None);
+  let (r1, _, _) = run(&hnsw, &queries, a.dim, p.ef(64), None);
   assert_eq!(r0, r1, "opened index must answer identically");
   drop(opened);
 
@@ -252,7 +250,7 @@ fn main() {
         _ => &[0, 8 * K],
       };
       for &rr in reranks {
-        let sp = p.with_ef(ef).with_rerank(rr);
+        let sp = p.ef(ef).rerank(rr);
         let (res, single, multi) = run(&hnsw, &queries, a.dim, sp, None);
         let rr_shown = match (q, rr) {
           (Quantization::None, _) => "-".to_string(),
@@ -290,7 +288,7 @@ fn main() {
       FilterStrategy::Exact,
     ] {
       hnsw.set_filter_strategy(strategy);
-      let sp = p.with_ef(64);
+      let sp = p.ef(64);
       let (res, single, _) = run(&hnsw, &queries, a.dim, sp, Some(&set));
       println!(
         "| {:.1}% | {strategy:?} | {:.4} | {single:.0} |",
@@ -301,7 +299,7 @@ fn main() {
     hnsw.set_filter_strategy(FilterStrategy::Auto);
     // A filter without a selectivity hint: Auto judges it in flight.
     let opaque = |id: DocId| set.contains(id);
-    let sp = p.with_ef(64);
+    let sp = p.ef(64);
     let (res, single, _) = run(&hnsw, &queries, a.dim, sp, Some(&opaque));
     println!(
       "| {:.1}% | Auto, no hint | {:.4} | {single:.0} |",

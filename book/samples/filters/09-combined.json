@@ -1,0 +1,5 @@
+{"and": [
+  {"eq": {"category": "lighting"}},
+  {"or": [{"range": {"price": {"lt": 50}}}, {"in": {"tags": ["new"]}}]},
+  {"not": {"eq": {"stock": 0}}}
+]}

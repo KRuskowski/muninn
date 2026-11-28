@@ -1,0 +1,5 @@
+vector: U64(1) score 0.991
+vector: U64(2) score 0.990
+text:   U64(1) score 1.695
+hybrid: U64(1) payload {"lang":"en","year":2026}
+hybrid: U64(3) payload {"lang":"en","year":2024}

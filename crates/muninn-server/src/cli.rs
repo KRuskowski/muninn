@@ -134,6 +134,7 @@ pub struct ServeArgs {
     long,
     value_name = "HOST",
     env = "MUNINN_ALLOWED_HOSTS",
+    hide_env_values = true,
     value_delimiter = ','
   )]
   pub allowed_host: Vec<String>,
@@ -212,10 +213,10 @@ impl ServeArgs {
     };
     let host = crate::guard::host_of(&self.addr);
     if !matches!(host.as_str(), "" | "0.0.0.0" | "::") {
-      cfg.allow_host(&host);
+      cfg = cfg.allow_host(&host);
     }
     for h in &self.allowed_host {
-      cfg.allow_host(h);
+      cfg = cfg.allow_host(h);
     }
     cfg
   }

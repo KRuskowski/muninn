@@ -10,6 +10,7 @@ use axum::response::{IntoResponse, Response};
 
 /// Machine-readable error kind, with its HTTP status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ErrorCode {
   /// 400: the request is malformed or does not fit the collection.
   InvalidArgument,

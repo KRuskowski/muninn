@@ -1,0 +1,5 @@
+{
+  "vector": {"dim": 3, "metric": "cosine"},
+  "text_fields": ["title"],
+  "filterable": {"lang": "keyword", "year": "integer"}
+}

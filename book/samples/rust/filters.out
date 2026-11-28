@@ -1,0 +1,4 @@
+{"or":[{"eq":{"category":"furniture"}},{"range":{"price":{"gte":80,"lt":100}}}]}
+invalid argument: field "colour" is not declared filterable
+invalid argument: field "stock" is a integer field; eq needs a number, got string "many"
+all filters matched as expected

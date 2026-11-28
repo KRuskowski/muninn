@@ -129,6 +129,7 @@ impl<W: Write> ContainerWriter<W> {
     self.write(as_bytes(values))
   }
 
+  /// Ends the section opened by [`ContainerWriter::begin_section`].
   pub fn end_section(&mut self) -> Result<()> {
     let (tag, start) = self
       .open
@@ -254,7 +255,9 @@ impl Container {
     })
   }
 
-  /// Opens and checks the file is of `kind` at exactly `version`.
+  /// Opens and checks the file is of `kind` at exactly `version`. A
+  /// higher version is [`Error::Unsupported`] (a file from a newer
+  /// muninn), a lower one [`Error::Corrupt`].
   pub fn open_kind(
     region: Region,
     kind: [u8; 8],
@@ -268,6 +271,13 @@ impl Container {
         tag_str(&c.kind)
       )));
     }
+    if c.version > version {
+      return Err(Error::newer_format_unverified(
+        &tag_str(&kind),
+        c.version,
+        version,
+      ));
+    }
     if c.version != version {
       return Err(Error::corrupt(format!(
         "{} format version {} is not supported (expected {version})",
@@ -278,10 +288,12 @@ impl Container {
     Ok(c)
   }
 
+  /// The file kind tag from the header.
   pub fn kind(&self) -> [u8; 8] {
     self.kind
   }
 
+  /// The format version from the header.
   pub fn version(&self) -> u32 {
     self.version
   }

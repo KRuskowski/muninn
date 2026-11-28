@@ -14,8 +14,12 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Metric {
+  /// Euclidean distance; closer vectors score higher.
   L2 = 0,
+  /// Inner product; larger products score higher.
   Dot = 1,
+  /// Cosine similarity; vectors are normalised, so the angle alone
+  /// counts.
   Cosine = 2,
 }
 

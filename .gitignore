@@ -2,3 +2,5 @@
 /dist
 **/*.rs.bk
 .stage-result.json
+/book/build
+__pycache__/

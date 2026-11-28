@@ -28,7 +28,7 @@ fn mean_recall(
   qs: &[f32],
   ef: usize,
 ) -> f64 {
-  let sp = SearchParams::new(10).with_ef(ef);
+  let sp = SearchParams::new(10).ef(ef);
   let mut r = 0.0;
   for q in qs.chunks_exact(DIM) {
     let t = flat.search(q, &sp, None).unwrap();
@@ -113,7 +113,7 @@ fn coded_build_sees_interleaved_populations() {
   let qa = a.sample(QUERIES, 77);
   let qb: Vec<f32> = b.sample(QUERIES, 78).iter().map(shift).collect();
   let metric = Metric::L2;
-  let p = HnswParams::default().with_ef_construction(100);
+  let p = HnswParams::default().ef_construction(100);
   let bulk = pool()
     .install(|| HnswIndex::build(DIM, metric, p, &d))
     .unwrap();

@@ -1,0 +1,4 @@
+{"id": "desk-lamp", "vector": [1, 0.5], "payload": {"category": "lighting", "price": 39.9, "stock": 12, "tags": ["sale", "led"], "meta": {"public": true}}}
+{"id": "floor-lamp", "vector": [1, 0.5], "payload": {"category": "lighting", "price": 89.0, "stock": 0, "tags": ["new"], "meta": {"public": true}}}
+{"id": "office-chair", "vector": [1, 0.5], "payload": {"category": "furniture", "price": 149, "stock": 3, "tags": [], "meta": {"public": false}}}
+{"id": "bookshelf", "vector": [1, 0.5], "payload": {"category": "furniture", "price": "unknown", "stock": 7.0}}

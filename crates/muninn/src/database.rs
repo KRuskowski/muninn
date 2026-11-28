@@ -26,6 +26,14 @@ const COLLECTIONS_DIR: &str = "collections";
 /// files are released. Never a valid collection name.
 const DROPPED_PREFIX: &str = ".dropped-";
 
+/// Why a collection could not be opened.
+#[derive(Clone, Debug)]
+struct Failure {
+  reason: String,
+  /// The error was [`Error::Unsupported`].
+  unsupported: bool,
+}
+
 /// An open database. Dropping it (and every [`Collection`] handle taken
 /// from it) stops background work and releases the directory.
 ///
@@ -40,7 +48,7 @@ pub struct Database {
   lock: Arc<DirLock>,
   collections: Mutex<BTreeMap<String, Collection>>,
   /// Collections that failed to open, with the reason.
-  failures: Mutex<BTreeMap<String, String>>,
+  failures: Mutex<BTreeMap<String, Failure>>,
 }
 
 impl std::fmt::Debug for Database {
@@ -112,7 +120,14 @@ impl Database {
         // rather than pretend the database opened.
         Err(Error::Io(e)) => return Err(Error::Io(e)),
         Err(e) => {
-          failures.insert(name, e.to_string());
+          let unsupported = matches!(e, Error::Unsupported(_));
+          failures.insert(
+            name,
+            Failure {
+              reason: e.to_string(),
+              unsupported,
+            },
+          );
         }
       }
     }
@@ -142,11 +157,15 @@ impl Database {
     self
       .failures
       .lock()
-      .map(|f| f.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+      .map(|f| {
+        f.iter()
+          .map(|(k, v)| (k.clone(), v.reason.clone()))
+          .collect()
+      })
       .unwrap_or_default()
   }
 
-  fn failure(&self, name: &str) -> Option<String> {
+  fn failure(&self, name: &str) -> Option<Failure> {
     self.failures.lock().ok().and_then(|f| f.get(name).cloned())
   }
 
@@ -195,8 +214,14 @@ impl Database {
       return Ok(c.clone());
     }
     match self.failure(name) {
-      Some(reason) => Err(Error::Corrupt(format!(
-        "collection {name:?} could not be opened: {reason}"
+      // Data from a newer muninn: say so, rather than call it damaged.
+      Some(f) if f.unsupported => Err(Error::Unsupported(format!(
+        "collection {name:?} could not be opened: {}",
+        f.reason
+      ))),
+      Some(f) => Err(Error::Corrupt(format!(
+        "collection {name:?} could not be opened: {}",
+        f.reason
       ))),
       None => Err(Error::NotFound(format!("collection {name:?}"))),
     }

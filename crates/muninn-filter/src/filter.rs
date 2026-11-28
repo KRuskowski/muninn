@@ -28,6 +28,7 @@ use crate::Value;
 /// `!Filter::eq("tag", "a")` keeps documents with no `"a"` element,
 /// including documents without the field.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Filter {
   /// The field holds this value (any element, for arrays).
   Eq(String, Value),

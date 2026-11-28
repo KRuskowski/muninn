@@ -1,0 +1,4 @@
+{
+  "hits": [{"id": 1, "score": 1.695, "vector_score": null, "text_score": 1.695}],
+  "took_us": 197
+}
