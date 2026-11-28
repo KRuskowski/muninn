@@ -54,6 +54,30 @@ if (cd "$repo" && scripts/bump-version.sh "$old") >/dev/null 2>&1; then
 else
   pass "bump-version refuses the current version"
 fi
+if (cd "$repo" && scripts/bump-version.sh 1.0.0-rc.1) >/dev/null 2>&1; then
+  fail "bump-version accepted a pre-release version"
+else
+  pass "bump-version refuses a pre-release version"
+fi
+
+# A failing step (here cargo) restores every file.
+fake=$scratch/fakebin
+mkdir -p "$fake"
+printf '#!/bin/sh\nexit 101\n' >"$fake/cargo"
+chmod +x "$fake/cargo"
+before=$(cd "$repo" && cat Cargo.toml Cargo.lock CHANGELOG.md \
+  crates/*/Cargo.toml python/pyproject.toml | cksum)
+if (cd "$repo" && PATH=$fake:$PATH scripts/bump-version.sh 1.0.0) \
+  >/dev/null 2>&1; then
+  fail "bump-version succeeded although cargo failed"
+fi
+after=$(cd "$repo" && cat Cargo.toml Cargo.lock CHANGELOG.md \
+  crates/*/Cargo.toml python/pyproject.toml | cksum)
+if [ "$before" = "$after" ]; then
+  pass "bump-version restores every file when a step fails"
+else
+  fail "bump-version left changed files behind after a failure"
+fi
 
 (cd "$repo" && RELEASE_DATE=2026-12-01 scripts/bump-version.sh 1.0.0)
 expect_line "$repo/Cargo.toml" 'version = "1.0.0"'
@@ -99,7 +123,7 @@ first_item() {
 # $scratch/notes.
 meta() {
   (cd "$1" && GITHUB_REPOSITORY_OWNER=SomeOwner \
-    GITHUB_REPOSITORY=SomeOwner/muninn \
+    GITHUB_REPOSITORY=SomeOwner/muninn RELEASE_TAGS=${TAGS:-} \
     scripts/release-meta.sh "$2" "$scratch/notes") >"$scratch/out" 2>/dev/null
 }
 expect_meta() {
@@ -121,8 +145,15 @@ refuse_meta() {
 
 img=ghcr.io/someowner/muninn
 expect_meta "$repo" v1.0.0 version=1.0.0 crate=1.0.0 prerelease=false \
-  publish=true python=true image=$img \
+  latest=true publish=true python=true image=$img \
   "docker_tags=$img:1.0.0,$img:1.0,$img:latest"
+# "latest" and X.Y only for the highest release (backports keep them).
+TAGS=$'v0.9.0\nv1.0.0\nv1.0.0-rc.1\nv2.0.0-rc.1' expect_meta "$repo" v1.0.0 \
+  latest=true "docker_tags=$img:1.0.0,$img:1.0,$img:latest"
+TAGS=$'v1.0.0\nv1.1.0' expect_meta "$repo" v1.0.0 latest=false \
+  "docker_tags=$img:1.0.0,$img:1.0"
+TAGS=$'v1.0.4\nv1.1.0' expect_meta "$repo" v1.0.0 latest=false \
+  "docker_tags=$img:1.0.0"
 first=$(first_item 1.0.0 "$repo/CHANGELOG.md")
 expect_line "$scratch/notes" "$first"
 expect_line "$scratch/notes" "## Install"
@@ -134,7 +165,7 @@ else
 fi
 
 expect_meta "$repo" v1.0.0-rc.1 version=1.0.0-rc.1 crate=1.0.0 \
-  prerelease=true publish=true "docker_tags=$img:1.0.0-rc.1"
+  prerelease=true latest=false publish=true "docker_tags=$img:1.0.0-rc.1"
 expect_line "$scratch/notes" "$first"
 install=$(sed -n '/^## Install$/,$p' "$scratch/notes")
 if grep -q 'cargo add\|pip install' <<<"$install"; then
@@ -148,6 +179,11 @@ refuse_meta "$repo" v1.0.1-rc.1
 refuse_meta "$repo" 1.0.0
 refuse_meta "$repo" v1.0
 refuse_meta "$repo" v01.0.0
+refuse_meta "$repo" v1.0.0-rc.01
+refuse_meta "$repo" v1.0.0-rc..1
+refuse_meta "$repo" v1.0.0+build.1
+expect_meta "$repo" v1.0.0-rc.0 prerelease=true
+expect_meta "$repo" v1.0.0-0rc1 prerelease=true
 
 # The unreleased tree: only a pre-release or a dry run, from Unreleased.
 orig=$scratch/orig
@@ -163,6 +199,103 @@ expect_line "$scratch/notes" "$first"
 printf '# Changelog\n\n## Unreleased\n\n## %s - 2026-01-01\n\n' "$old" \
   >"$orig/CHANGELOG.md"
 refuse_meta "$orig" "v$old"
+
+# --- release.yml ------------------------------------------------------
+# Every job downstream of a job with its own `if:` (which may be skipped)
+# must use `!cancelled()` with explicit results: GitHub's implicit
+# `success()` is false when anything up the chain was skipped, which
+# would skip crates.io on a release without Python (actions/runner#491).
+# The jobs that publish must also depend, transitively, on every check.
+gate=$(python3 - .github/workflows/release.yml <<'EOF'
+import re, sys
+text = open(sys.argv[1]).read()
+jobs_text = text.split("\njobs:\n", 1)[1]
+blocks = re.split(r"(?m)^  ([a-z][a-z0-9-]*):\n", jobs_text)[1:]
+jobs = {}
+for name, body in zip(blocks[0::2], blocks[1::2]):
+  m = re.search(r"(?m)^    needs: (.+)$", body)
+  needs = re.findall(r"[a-z][a-z0-9-]*", m.group(1)) if m else []
+  m = re.search(r"(?m)^    if: (>-\n(?:      .*\n)+|.*\n)", body)
+  cond = m.group(1) if m else ""
+  jobs[name] = (needs, cond)
+def ancestors(job):
+  seen = set()
+  todo = list(jobs[job][0])
+  while todo:
+    j = todo.pop()
+    if j not in seen:
+      seen.add(j)
+      todo += jobs[j][0]
+  return seen
+problems = []
+for job, (needs, cond) in jobs.items():
+  optional = [a for a in ancestors(job) if jobs[a][1]]
+  if optional:
+    if "!cancelled()" not in cond:
+      problems.append(f"{job}: downstream of {sorted(optional)} without !cancelled()")
+    for n in needs:
+      if n != "meta" and f"needs.{n}.result" not in cond:
+        problems.append(f"{job}: no explicit result check for {n}")
+checks = {"binaries", "crates-check", "wheels", "sdist", "docker"}
+for job in ("docker-push", "release", "crates", "pypi"):
+  if job not in jobs:
+    problems.append(f"{job}: no such job")
+    continue
+  missing = checks - ancestors(job)
+  if missing:
+    problems.append(f"{job}: does not wait for {sorted(missing)}")
+print("\n".join(problems))
+EOF
+) || gate="the gating check itself failed"
+if [ -z "$gate" ]; then
+  pass "release.yml: jobs after optional jobs gate on explicit results"
+else
+  fail "release.yml gating: $gate"
+fi
+if grep -nE '^\s*(- )?uses: [^ ]+@' .github/workflows/release.yml \
+  .github/workflows/release-check.yml | grep -vE '@[0-9a-f]{40} # ' ; then
+  fail "release workflows: an action is not pinned to a commit SHA"
+else
+  pass "release workflows: every action is pinned to a commit SHA"
+fi
+
+# --- publish-crates.sh ----------------------------------------------
+# A fake cargo answers the first upload with crates.io's rate-limit
+# error and the second with success; every other cargo command is real.
+# Nothing is uploaded.
+real_cargo=$(command -v cargo)
+cat >"$fake/cargo" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = publish ]; then
+  printf '%s\n' "\$*" >>"$scratch/publish-calls"
+  if [ ! -f "$scratch/limited" ]; then
+    touch "$scratch/limited"
+    echo "error: failed to publish muninn-db v1.0.0 to registry at" \
+      "https://crates.io: the remote server responded with an error" \
+      "(status 429 Too Many Requests): You have published too many new" \
+      "crates in a short period of time. Please try again after" \
+      "\$(date -u -R -d '-1 minute') or email help@crates.io to have" \
+      "your limit increased." >&2
+    exit 101
+  fi
+  exit 0
+fi
+exec "$real_cargo" "\$@"
+EOF
+out=$(cd "$repo" && PATH=$fake:$PATH PUBLISH_MIN_WAIT_SECONDS=1 \
+  scripts/publish-crates.sh 2>&1) || fail "publish-crates.sh failed: $out"
+if grep -q 'rate limit for new crates: waiting 1s' <<<"$out" &&
+  [ "$(wc -l <"$scratch/publish-calls")" = 2 ]; then
+  pass "publish-crates.sh waits out the rate limit and retries"
+else
+  fail "publish-crates.sh did not retry after the rate limit: $out"
+fi
+if grep -q -- '--no-verify' "$scratch/publish-calls" &&
+  ! grep -q -- '--dry-run' "$scratch/publish-calls"; then
+  pass "the real upload does not rebuild (--no-verify)"
+else
+  fail "upload arguments: $(cat "$scratch/publish-calls")"
+fi
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures check(s) failed" >&2

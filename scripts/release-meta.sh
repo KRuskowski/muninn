@@ -15,12 +15,17 @@
 #   prerelease   true for a tag with a pre-release part (-rc.1)
 #   publish      true for a tag push; false for a dry run
 #   python       true when python/pyproject.toml exists
+#   latest       true when this is a release (not a pre-release) whose
+#                version is the highest of all release tags, so that a
+#                backport (1.0.5 after 1.1.0) does not become "latest"
 #   image        ghcr.io/<owner, lowercase>/muninn
-#   docker_tags  comma-separated image tags: X.Y.Z, X.Y and latest for a
-#                release; only the exact version for a pre-release
+#   docker_tags  comma-separated image tags: X.Y.Z; X.Y when it is the
+#                highest X.Y.* release; latest when `latest` is true.
+#                Only the exact version for a pre-release
 #
 # $GITHUB_REPOSITORY_OWNER and $GITHUB_REPOSITORY name the image and the
-# links in the notes.
+# links in the notes. The existing release tags come from `git tag`, or
+# from $RELEASE_TAGS (one per line) when set.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -41,8 +46,11 @@ if [ -z "$tag" ]; then
   version=$crate
   publish=false
 else
-  semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
-  semver+='(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+  # SemVer 2.0 without build metadata: numeric identifiers have no
+  # leading zeros, also in the pre-release part (cargo enforces both).
+  num='(0|[1-9][0-9]*)'
+  ident="($num|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+  semver="^v$num\\.$num\\.$num(-$ident(\\.$ident)*)?\$"
   [[ $tag =~ $semver ]] || die "tag $tag is not vX.Y.Z or vX.Y.Z-PRE"
   version=${tag#v}
   publish=true
@@ -99,13 +107,40 @@ done
 python=false
 [ -f python/pyproject.toml ] && python=true
 
-owner=${GITHUB_REPOSITORY_OWNER:-krruskowski}
+owner=${GITHUB_REPOSITORY_OWNER:-KRuskowski}
 repo=${GITHUB_REPOSITORY:-$owner/muninn}
 image=ghcr.io/${owner,,}/muninn
+
+# Whether $version is the highest of itself and the release tags that
+# match the version prefix $1 (e.g. "1.0." for the 1.0 series, "" for
+# all).
+highest() {
+  local prefix=$1 top
+  top=$(
+    {
+      printf '%s\n' "$version"
+      if [ -n "${RELEASE_TAGS+set}" ]; then
+        printf '%s\n' "$RELEASE_TAGS"
+      else
+        git tag -l 'v*' 2>/dev/null || true
+      fi
+    } | sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' |
+      awk -v p="$prefix" 'index($0, p) == 1' | sort -V | tail -n 1
+  )
+  [ "$top" = "$version" ]
+}
+latest=false
 if [ "$prerelease" = true ]; then
   docker_tags=$image:$version
 else
-  docker_tags=$image:$version,$image:${version%.*},$image:latest
+  docker_tags=$image:$version
+  if highest "${version%.*}."; then
+    docker_tags+=,$image:${version%.*}
+  fi
+  if highest ""; then
+    latest=true
+    docker_tags+=,$image:latest
+  fi
 fi
 
 # shellcheck disable=SC2016 # The backticks are Markdown.
@@ -135,6 +170,7 @@ cat <<EOF
 version=$version
 crate=$crate
 prerelease=$prerelease
+latest=$latest
 publish=$publish
 python=$python
 image=$image

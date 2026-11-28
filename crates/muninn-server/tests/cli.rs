@@ -503,7 +503,10 @@ fn serve_reads_allowed_hosts_from_the_environment() {
   let mut child = Command::new(env!("CARGO_BIN_EXE_muninn"))
     .args(["serve", "--data", data.to_str().unwrap()])
     .args(["--addr", "127.0.0.1:0", "--durability", "none"])
-    .env("MUNINN_ALLOWED_HOSTS", "db.internal, Search.Example:7700")
+    .env(
+      "MUNINN_ALLOWED_HOSTS",
+      "db.internal, Search.Example:7700,[fd00::1]",
+    )
     .env_remove("MUNINN_API_KEY")
     .stderr(Stdio::piped())
     .spawn()
@@ -518,12 +521,13 @@ fn serve_reads_allowed_hosts_from_the_environment() {
   let got = [
     status(addr, "db.internal:7700"),
     status(addr, "search.example"),
+    status(addr, "[fd00::1]:7700"),
     status(addr, "localhost"),
     status(addr, "evil.example"),
   ];
   let _ = child.kill();
   let _ = child.wait();
-  assert_eq!(got, [200, 200, 200, 403]);
+  assert_eq!(got, [200, 200, 200, 200, 403]);
 }
 
 /// `muninn serve` refuses a non-loopback address without an API key,

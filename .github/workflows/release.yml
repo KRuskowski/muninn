@@ -4,17 +4,30 @@ name: release
 # docs/RELEASING.md.
 #
 #   vX.Y.Z      release: GitHub release with binaries, Docker image tagged
-#               X.Y.Z, X.Y and latest, crates.io, PyPI.
+#               X.Y.Z (plus X.Y and latest when it is the highest
+#               release), crates.io, PyPI. The tagged commit must be on
+#               the default branch.
 #   vX.Y.Z-PRE  pre-release (e.g. v1.0.0-rc.1): GitHub pre-release and
 #               Docker image tagged X.Y.Z-PRE only. Nothing goes to
 #               crates.io or PyPI.
 #   manual run  (workflow_dispatch, on any branch): a dry run that builds
 #               and checks everything and publishes nothing.
 #
-# Every artifact is built and checked before anything is published, and
-# the irreversible steps (crates.io, PyPI) run last. Every job can be
-# re-run: existing release assets are replaced, crates and wheels that
-# are already published are skipped.
+# Every artifact is built and checked before anything is published:
+# docker-push, then the GitHub release, then the irreversible crates.io
+# and PyPI uploads. Every job can be re-run: a draft release gets its
+# assets replaced, crates and files already on crates.io and PyPI are
+# skipped.
+#
+# Gating rule: a job downstream of a job that may be skipped (wheels and
+# sdist without python/, everything publishing on a dry run) states its
+# condition with `!cancelled()` and explicit `needs.<job>.result` checks.
+# Without a status function GitHub adds `success()`, which is false when
+# any job up the chain was skipped (actions/runner#491), so the job would
+# be skipped on a green run. scripts/test-release-scripts.sh checks this.
+#
+# Third-party actions are pinned to commit SHAs (version in the comment)
+# and updated by Dependabot (.github/dependabot.yml).
 
 on:
   push:
@@ -24,8 +37,10 @@ on:
 permissions:
   contents: read
 
+# One release run at a time, so two tags cannot race for "latest" or for
+# crates.io.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 env:
@@ -39,19 +54,37 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       crate: ${{ steps.meta.outputs.crate }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
+      latest: ${{ steps.meta.outputs.latest }}
       publish: ${{ steps.meta.outputs.publish }}
       python: ${{ steps.meta.outputs.python }}
       image: ${{ steps.meta.outputs.image }}
       docker_tags: ${{ steps.meta.outputs.docker_tags }}
     steps:
-      - uses: actions/checkout@v4
+      # All history and tags: release-meta.sh compares the version with
+      # the existing release tags, and a release must be on main.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
       - id: meta
+        shell: bash
         env:
           TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
         run: |
           scripts/release-meta.sh "$TAG" release-notes.md | tee -a "$GITHUB_OUTPUT"
           cat release-notes.md >>"$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - name: A release must be on the default branch
+        if: >-
+          steps.meta.outputs.publish == 'true' &&
+          steps.meta.outputs.prerelease == 'false'
+        shell: bash
+        env:
+          MAIN: ${{ github.event.repository.default_branch }}
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" "origin/$MAIN" || {
+            echo "::error::$GITHUB_REF_NAME is not on $MAIN"
+            exit 1
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-notes
           path: release-notes.md
@@ -79,15 +112,15 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # The components listed in rust-toolchain.toml are installed up
       # front: rustup installing them on demand races when several cargo
       # or rustc processes start at once.
-      - uses: dtolnay/rust-toolchain@1.91.0
+      - uses: dtolnay/rust-toolchain@0e58746831d1ffcee8fcebf0aebabfaf3d5a88be # 1.91.0
         with:
           targets: ${{ matrix.target }}
           components: rustfmt, clippy
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         if: runner.os == 'Linux'
         with:
           python-version: "3.12"
@@ -97,7 +130,7 @@ jobs:
       - name: Build (Linux)
         if: runner.os == 'Linux'
         run: |
-          pip install cargo-zigbuild==0.24.1 ziglang==0.17.1
+          pip install --require-hashes -r .github/release-tools/requirements.txt
           cargo zigbuild --release --locked -p muninn-server --bin muninn \
             --target "$TARGET.2.28"
           echo "BIN=target/$TARGET/release/muninn" >>"$GITHUB_ENV"
@@ -170,7 +203,7 @@ jobs:
             file=$ARCHIVE.tar.gz
           fi
           sha256sum "$file"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: binary-${{ matrix.target }}
           path: dist/${{ env.ARCHIVE }}.*
@@ -183,8 +216,8 @@ jobs:
     needs: meta
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.91.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@0e58746831d1ffcee8fcebf0aebabfaf3d5a88be # 1.91.0
         with:
           components: rustfmt, clippy
       - run: scripts/publish-crates.sh --dry-run
@@ -214,11 +247,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
-      - uses: PyO3/maturin-action@v1
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           maturin-version: "1.16.0"
           working-directory: python
@@ -240,7 +273,7 @@ jobs:
           [ -d "$venv" ] || venv=$RUNNER_TEMP/venv/Scripts
           "$venv/python" -m pip install python/dist/*.whl pytest
           "$venv/python" -m pytest python/tests -q
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: python-wheel-${{ matrix.os }}-${{ matrix.target }}
           path: python/dist/*.whl
@@ -252,14 +285,14 @@ jobs:
     if: needs.meta.outputs.python == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
-      - uses: dtolnay/rust-toolchain@1.91.0
+      - uses: dtolnay/rust-toolchain@0e58746831d1ffcee8fcebf0aebabfaf3d5a88be # 1.91.0
         with:
           components: rustfmt, clippy
-      - uses: PyO3/maturin-action@v1
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           maturin-version: "1.16.0"
           working-directory: python
@@ -278,44 +311,32 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" -m pip install python/dist/*.tar.gz \
             pytest
           "$RUNNER_TEMP/venv/bin/python" -m pytest python/tests -q
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: python-sdist
           path: python/dist/*.tar.gz
           if-no-files-found: error
 
-  # Multi-platform image from the Linux binaries above (no emulation
-  # needed to build it); both platforms are smoke-tested before the push.
+  # The image for both platforms from the Linux binaries above, smoke-
+  # tested on each (arm64 under emulation). Nothing is pushed here.
   docker:
     name: docker image
     needs: [meta, binaries]
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      packages: write
     env:
       VERSION: ${{ needs.meta.outputs.version }}
       CRATE_VERSION: ${{ needs.meta.outputs.crate }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: binary-*-linux-gnu
           path: artifacts
           merge-multiple: true
-      - name: Stage the binaries
-        run: |
-          for pair in amd64:x86_64 arm64:aarch64; do
-            arch=${pair%%:*}
-            dir=muninn-$VERSION-${pair#*:}-unknown-linux-gnu
-            mkdir -p "dist/docker/$arch"
-            tar -xzf "artifacts/$dir.tar.gz" -C "dist/docker/$arch" \
-              --strip-components=1 "$dir/muninn"
-          done
-          file dist/docker/*/muninn
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - name: Build for the smoke test
+      - run: scripts/stage-docker-binaries.sh artifacts "$VERSION"
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: Build
         run: |
           for arch in amd64 arm64; do
             docker buildx build --build-arg BINARY=prebuilt \
@@ -327,18 +348,47 @@ jobs:
         run: |
           scripts/docker-smoke.sh muninn:test-arm64 "$CRATE_VERSION" \
             linux/arm64
-      - uses: docker/login-action@v3
-        if: needs.meta.outputs.publish == 'true'
+
+  # Pushes the image only once every check passed. It is built again
+  # from the same binaries and the digest-pinned base image as the one
+  # tested above.
+  docker-push:
+    name: push docker image
+    needs: [meta, binaries, crates-check, wheels, sdist, docker]
+    if: >-
+      !cancelled() &&
+      needs.meta.outputs.publish == 'true' &&
+      needs.binaries.result == 'success' &&
+      needs.crates-check.result == 'success' &&
+      needs.docker.result == 'success' &&
+      (needs.meta.outputs.python == 'false' ||
+       (needs.wheels.result == 'success' && needs.sdist.result == 'success'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: binary-*-linux-gnu
+          path: artifacts
+          merge-multiple: true
+      - run: scripts/stage-docker-binaries.sh artifacts "$VERSION"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           build-args: BINARY=prebuilt
           platforms: linux/amd64,linux/arm64
-          push: ${{ needs.meta.outputs.publish == 'true' }}
+          push: true
           tags: ${{ needs.meta.outputs.docker_tags }}
           labels: |
             org.opencontainers.image.title=muninn
@@ -349,12 +399,15 @@ jobs:
             org.opencontainers.image.documentation=${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/docs/DOCKER.md
             org.opencontainers.image.licenses=MIT
 
+  # Created as a draft with every asset, then published, so it also works
+  # with immutable releases (assets cannot change after publication).
   release:
     name: GitHub release
-    needs: [meta, binaries, crates-check, wheels, sdist, docker]
-    # Runs when nothing failed; the wheel jobs may have been skipped.
+    needs: [meta, docker-push]
     if: >-
-      !cancelled() && !failure() && needs.meta.outputs.publish == 'true'
+      !cancelled() &&
+      needs.meta.outputs.publish == 'true' &&
+      needs.docker-push.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -364,13 +417,14 @@ jobs:
       TAG: ${{ github.ref_name }}
       VERSION: ${{ needs.meta.outputs.version }}
       PRERELEASE: ${{ needs.meta.outputs.prerelease }}
+      LATEST: ${{ needs.meta.outputs.latest }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: binary-*
           path: dist
           merge-multiple: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-notes
       - name: Checksums
@@ -380,50 +434,73 @@ jobs:
           cat SHA256SUMS
       - name: Create or update the release
         run: |
-          flags=(--latest)
-          [ "$PRERELEASE" = true ] && flags=(--prerelease --latest=false)
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "muninn $VERSION" \
-              --notes-file release-notes.md "${flags[@]}"
+          kind=(--prerelease=false)
+          [ "$PRERELEASE" = true ] && kind=(--prerelease)
+          if ! draft=$(gh release view "$TAG" --json isDraft -q .isDraft \
+            2>/dev/null); then
+            gh release create "$TAG" --draft --verify-tag \
+              --title "muninn $VERSION" --notes-file release-notes.md \
+              "${kind[@]}" dist/*
+          elif [ "$draft" = true ]; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" --verify-tag --title "muninn $VERSION" \
-              --notes-file release-notes.md "${flags[@]}" dist/*
+            gh release upload "$TAG" dist/* --clobber || {
+              echo "::error::$TAG is published and its assets cannot be" \
+                "replaced (immutable releases?)"
+              exit 1
+            }
           fi
+          gh release edit "$TAG" --title "muninn $VERSION" \
+            --notes-file release-notes.md "${kind[@]}" --draft=false \
+            "--latest=$LATEST"
 
   crates:
     name: publish to crates.io
     needs: [meta, release]
     if: >-
+      !cancelled() &&
       needs.meta.outputs.publish == 'true' &&
-      needs.meta.outputs.prerelease == 'false'
+      needs.meta.outputs.prerelease == 'false' &&
+      needs.release.result == 'success'
     runs-on: ubuntu-24.04
+    # CARGO_REGISTRY_TOKEN is a secret of this environment, which only
+    # v* tags may use.
+    environment: crates-io
+    # The first release waits out crates.io's rate limit for new crates.
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.91.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@0e58746831d1ffcee8fcebf0aebabfaf3d5a88be # 1.91.0
         with:
           components: rustfmt, clippy
       - run: scripts/publish-crates.sh
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          PUBLISH_TIMEOUT_MINUTES: "50"
 
   pypi:
     name: publish to PyPI
     needs: [meta, release, wheels, sdist]
     if: >-
+      !cancelled() &&
       needs.meta.outputs.publish == 'true' &&
       needs.meta.outputs.prerelease == 'false' &&
-      needs.meta.outputs.python == 'true'
+      needs.meta.outputs.python == 'true' &&
+      needs.release.result == 'success' &&
+      needs.wheels.result == 'success' &&
+      needs.sdist.result == 'success'
     runs-on: ubuntu-24.04
+    # PYPI_API_TOKEN is a secret of this environment, which only v* tags
+    # may use.
     environment: pypi
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: python-*
           path: dist
           merge-multiple: true
       - run: ls -l dist
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           password: ${{ secrets.PYPI_API_TOKEN }}
           packages-dir: dist
