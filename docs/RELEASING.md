@@ -5,7 +5,7 @@ A release is made by pushing a version tag. The workflow `.github/workflows/rele
 | what | where | release `vX.Y.Z` | pre-release `vX.Y.Z-rc.N` | manual run (dry run) |
 |---|---|---|---|---|
 | `muninn` binaries: Linux x86-64 and ARM64 (`.tar.gz`), Windows x86-64 (`.zip`), each with LICENSE, README and CHANGELOG, plus `SHA256SUMS` | GitHub release | yes, marked latest | yes, marked pre-release | built and checked only |
-| Docker image, linux/amd64 + linux/arm64 | `ghcr.io/<owner>/muninn` | tags `X.Y.Z`, `X.Y`, `latest` | tag `X.Y.Z-rc.N` only | built and smoke-tested only |
+| Docker image, linux/amd64 + linux/arm64 (how to run it: [DOCKER.md](DOCKER.md)) | `ghcr.io/<owner>/muninn` | tags `X.Y.Z`, `X.Y`, `latest` | tag `X.Y.Z-rc.N` only | built and smoke-tested only |
 | Rust crates (`muninn-db`, `muninn-server`, `muninn-core`, ...) | crates.io | yes | **no** | `cargo publish --dry-run` only |
 | Python wheels (manylinux x86_64/aarch64, Windows x64; abi3) and sdist, once `python/pyproject.toml` exists | PyPI, package `muninn-db` | yes | **no** | built and checked only |
 
@@ -39,7 +39,7 @@ Release notes are the CHANGELOG.md section of the version, followed by install i
 
 5. **Watch the run** (Actions, `release`). The jobs, in order:
    - `version and release notes`: checks that the tag matches the version in Cargo.toml and that CHANGELOG.md has a section for it; fails otherwise, before anything is built.
-   - `binary ...` (three platforms), `crates (dry run)`, `wheel ...`, `python sdist`, `docker image`: build everything and check it. Linux binaries must run on glibc 2.28, the Windows binary must not need the Visual C++ runtime, every binary must report the right version and answer an HTTP request; the image is started on both platforms and checked (version, API key, host check, data surviving a restart, clean stop); every crate is packaged and compiled as crates.io will see it; every wheel is installed and imported.
+   - `binary ...` (three platforms), `crates (dry run)`, `wheel ...`, `python sdist`, `docker image`: build everything and check it. Linux binaries must run on glibc 2.28, the Windows binary must not need the Visual C++ runtime, every binary must report the right version and answer an HTTP request; the image is started on both platforms and checked (version, API key, host check, data surviving a restart, clean stop); every crate is packaged (with its LICENSE) and compiled as crates.io will see it; every wheel, and the sdist built from source, passes the pytest suite in a clean virtual environment.
    - `docker image` pushes the image once every check passed.
    - `GitHub release`: runs only when nothing failed, creates the release with the archives and `SHA256SUMS`.
    - `publish to crates.io` and `publish to PyPI`: last, because they cannot be undone.
@@ -94,6 +94,7 @@ The Linux wheels are built in the `manylinux_2_28` containers (glibc 2.28, like 
 | `scripts/bump-version.sh` | sets the version everywhere and dates the changelog |
 | `scripts/release-meta.sh` | checks the tag, writes the release notes and computes the image tags |
 | `scripts/publish-crates.sh` | publishes the crates in dependency order, skipping those already published |
+| `scripts/check-crate-licenses.sh` | every published crate (and the Python package) ships a LICENSE identical to the root one; run by `publish-crates.sh` and `release-check.yml`. A new crate needs `cp LICENSE crates/<name>/` |
 | `scripts/docker-smoke.sh` | smoke test of an image |
 | `scripts/test-release-scripts.sh` | tests of bump-version.sh and release-meta.sh |
 | `Dockerfile`, `.dockerignore` | the image; see [DOCKER.md](DOCKER.md) |

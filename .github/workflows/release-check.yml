@@ -2,8 +2,9 @@ name: release-check
 
 # Checks the release tooling whenever it changes, so that problems show
 # up in the pull request rather than on release day: lints the workflows
-# and scripts, tests the version-bump and release-notes scripts, and
-# builds the Docker image from source and smoke-tests it.
+# and scripts, tests the version-bump and release-notes scripts, checks
+# that every published crate ships the licence text, and builds the
+# Docker image from source and smoke-tests it.
 
 on:
   push:
@@ -14,6 +15,10 @@ on:
       - Dockerfile
       - .dockerignore
       - Cargo.toml
+      - crates/*/Cargo.toml
+      - LICENSE
+      - crates/*/LICENSE
+      - python/LICENSE
       - CHANGELOG.md
       - python/pyproject.toml
   pull_request:
@@ -23,6 +28,10 @@ on:
       - Dockerfile
       - .dockerignore
       - Cargo.toml
+      - crates/*/Cargo.toml
+      - LICENSE
+      - crates/*/LICENSE
+      - python/LICENSE
       - CHANGELOG.md
       - python/pyproject.toml
   workflow_dispatch:
@@ -53,6 +62,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - run: scripts/test-release-scripts.sh
+      - run: scripts/check-crate-licenses.sh
 
   docker:
     runs-on: ubuntu-24.04

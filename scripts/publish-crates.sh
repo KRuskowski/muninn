@@ -8,8 +8,9 @@
 # index before uploading the crates that depend on it. Crates whose
 # version is already on crates.io are excluded, so the script can be run
 # again after a partial failure; a failed upload is retried twice after
-# a minute (the usual cause is a slow index). Needs CARGO_REGISTRY_TOKEN
-# unless --dry-run, plus curl and jq.
+# a minute (the usual cause is a slow index). Refuses to start unless
+# every crate ships LICENSE (scripts/check-crate-licenses.sh). Needs
+# CARGO_REGISTRY_TOKEN unless --dry-run, plus curl and jq.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -22,6 +23,16 @@ case ${1:-} in
     exit 2
     ;;
 esac
+
+# Every package must carry the licence text.
+scripts/check-crate-licenses.sh
+
+# Verification builds the packaged crates as registry crates, which cargo
+# never rebuilds for a version it has compiled before. A reused target
+# directory can therefore verify against stale code of an earlier run of
+# the same version, so verify in a fresh one.
+target_dir=$(mktemp -d)
+trap 'rm -rf "$target_dir"' EXIT
 
 # Path of a crate's file in the sparse index (lowercase name).
 index_path() {
@@ -64,7 +75,8 @@ for attempt in 1 2 3; do
     exit 0
   fi
   echo "publishing (attempt $attempt): ${todo[*]}"
-  if cargo publish --workspace --locked "${excludes[@]}" "${dry_run[@]}"
+  if cargo publish --workspace --locked --target-dir "$target_dir" \
+    "${excludes[@]}" "${dry_run[@]}"
   then
     exit 0
   fi
