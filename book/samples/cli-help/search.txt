@@ -1,0 +1,60 @@
+Search a collection and print the hits as JSON
+
+Usage: muninn search [OPTIONS] --data <DIR> --collection <COLLECTION>
+
+Options:
+      --data <DIR>
+          Data directory (created if missing)
+
+      --durability <DURABILITY>
+          When writes are acknowledged
+
+          Possible values:
+          - each:  On disk before the write returns (safest)
+          - batch: On disk within --sync-interval-ms of returning
+          - none:  Left to the operating system (survives process crashes only)
+          
+          [default: each]
+
+      --sync-interval-ms <MS>
+          Longest delay before a write is on disk with --durability batch
+          
+          [default: 10]
+
+      --memtable-max-docs <N>
+          Documents kept in memory per collection before they are written to an on-disk segment (default 50000)
+
+      --no-auto-compact
+          Do not merge on-disk segments in the background
+
+      --collection <COLLECTION>
+          Collection to search
+
+      --text <TEXT>
+          Query text
+
+      --vector-file <FILE>
+          JSON file holding the query vector: `[0.1, ...]` or `{"vector": [0.1, ...]}`
+
+      --filter <JSON>
+          Payload filter in the JSON filter language, e.g. '{"eq":{"lang":"en"}}'
+
+  -k, --k <K>
+          Number of results
+          
+          [default: 10]
+
+      --ef <EF>
+          HNSW candidate-list size
+
+      --fields <FIELDS>
+          Text fields to search, comma separated (default: all)
+
+      --fusion <JSON>
+          Hybrid fusion as JSON, e.g. '{"weighted":{"vector":0.7,"text":0.3}}'
+
+      --with-payload
+          Include each hit's payload
+
+  -h, --help
+          Print help (see a summary with '-h')

@@ -1,0 +1,5 @@
+vector: 1 0.991
+vector: 2 0.99
+text:   1 1.695
+hybrid: 1 {'lang': 'en', 'year': 2026}
+hybrid: 3 {'lang': 'en', 'year': 2024}

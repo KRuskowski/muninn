@@ -1,0 +1,36 @@
+# Databases and collections
+
+A **database** is a directory on local disk. Inside it, each **collection** is a named set of documents that share one [schema](schema.md), with its own files, its own write-ahead log and its own background work. Collections are independent: a search, a write or a problem in one does not affect the others.
+
+```text
+data/                 the database directory
+├── LOCK              held by the program that has the database open
+└── collections/
+    ├── docs/         one directory per collection
+    └── notes/
+```
+
+## Opening a database
+
+`Database::open(dir, options)` opens the directory, creating it if needed, and reopens every collection in it. Opening replays each collection's write-ahead log, so every write that was confirmed before the program stopped (or crashed) is back; see [Durability](durability.md).
+
+Only one program at a time can have a database open: a second `Database::open`, a second `muninn serve`, or a `muninn import` on the same directory fails with an "already open" error until the first one closes. Within one program, share the `Database` (or the `Collection` handles taken from it) between threads instead of opening the directory twice. A `Database` closes when it and every `Collection` handle taken from it are dropped; the server closes it when it shuts down.
+
+The [options](../reference/configuration.md) given to `open` apply to every collection: durability, memory limits and background merging.
+
+## Collections
+
+```rust,ignore
+{{#include ../../../crates/muninn/examples/documents.rs:create}}
+```
+
+- **Names** are 1 to 64 characters: ASCII letters, digits, `_` and `-`.
+- **Creating** a collection fixes its schema; it cannot be changed later. To change it, create a new collection and copy the documents over.
+- **Dropping** a collection deletes it and its files. The name can be reused immediately; handles to the old collection that are still held fail with "not found" from then on.
+- **Listing**: `Database::list_collections` returns the names, sorted. `GET /v1/collections` and `muninn stats` do the same over HTTP and on the command line.
+
+A `Collection` handle is cheap to clone, and every method can be called from many threads at once. Searches never wait for writes, flushes or merges, and writes never wait for searches.
+
+## When a collection is damaged
+
+If a collection's files are damaged (by a failing disk, or by someone editing them), the database still opens and the other collections work normally. The damaged collection is reported with the reason: `Database::open_failures` in Rust, the `unavailable` list of `GET /v1/collections` and `GET /v1/stats` over HTTP. Asking for it returns the error; dropping it deletes its files. Restore it from a [backup](../operations/backups.md).

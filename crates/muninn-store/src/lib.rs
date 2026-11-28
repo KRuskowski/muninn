@@ -1,5 +1,9 @@
 //! Durable storage.
 //!
+//! A component of [muninn](https://crates.io/crates/muninn-db), an embedded
+//! vector database and full-text search engine. Applications normally
+//! depend on `muninn-db`, which re-exports this crate as `muninn::store`.
+//!
 //! Scope of this crate (see `docs/ARCHITECTURE.md`): the write-ahead log,
 //! memory-mapped immutable files exposed as [`muninn_core::Region`]s,
 //! the user-id to [`muninn_core::DocId`] map, document payload storage,

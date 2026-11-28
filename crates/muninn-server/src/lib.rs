@@ -3,7 +3,9 @@
 //! The server is an [`axum`] router over one [`muninn::Database`]; build
 //! it with [`router`] and run it with [`serve`], or use the `muninn`
 //! binary (`muninn serve --data DIR`). `docs/API.md` describes every
-//! endpoint and the security model.
+//! endpoint and the security model; the
+//! [user guide](https://kruskowski.github.io/muninn/) covers running and
+//! operating the server.
 //!
 //! ```no_run
 //! use std::sync::Arc;

@@ -1,5 +1,9 @@
 //! Vector indexes.
 //!
+//! A component of [muninn](https://crates.io/crates/muninn-db), an embedded
+//! vector database and full-text search engine. Applications normally
+//! depend on `muninn-db`, which re-exports this crate as `muninn::vector`.
+//!
 //! Every index implements [`VectorIndex`], so the engine can hold a mix of
 //! index kinds across segments and search them uniformly.
 //!
