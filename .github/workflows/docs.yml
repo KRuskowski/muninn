@@ -25,8 +25,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Components up front: rust-toolchain.toml asks for rustfmt and
+      # clippy, and installing them mid-build races with cargo.
       - uses: dtolnay/rust-toolchain@1.91.0
+        with:
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      # The Python samples need the muninn_db package (built from python/,
+      # without the release profile's link-time optimisation).
+      - name: Install the Python package
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+        run: |
+          python -m pip install ./python
+          python -c "import muninn_db; print(muninn_db.__file__)"
       - name: Install mdBook
         run: |
           url=https://github.com/rust-lang/mdBook/releases/download
@@ -37,6 +53,8 @@ jobs:
           tar -xzf mdbook.tar.gz -C "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Build the guide and run its samples
+        env:
+          MUNINN_REQUIRE_PYTHON: "1"
         run: scripts/check-docs.sh
       - name: Build the API documentation
         env:

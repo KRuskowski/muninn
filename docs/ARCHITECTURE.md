@@ -16,6 +16,7 @@ This document is the contract between workstreams. If you change a contract here
 | `muninn` | the engine: collections, segments, search, hybrid fusion | all above |
 | `muninn-server` (later) | HTTP API and the `muninn` CLI | muninn |
 | `muninn-bench` (later) | datasets, recall/QPS harness, comparisons | muninn |
+| `muninn-python` | the Python extension module `muninn_db._muninn` (PyPI `muninn-db`, built with maturin from `python/`, which holds the Python package, stubs and pytest suite); not published on crates.io | muninn |
 
 Index crates never depend on each other or on `muninn-store`. They read from a `Region` and write through `ContainerWriter`, both in core, so the store decides where bytes live and the indexes decide what they mean.
 

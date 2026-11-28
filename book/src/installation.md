@@ -11,7 +11,7 @@ muninn comes in four forms. Pick the one that matches how you want to use it:
 
 Supported platforms are Linux on x86-64 and ARM64 (AArch64), and Windows on x86-64. macOS is not supported at the moment.
 
-> **Note:** the prebuilt binaries, the Docker image and the crates.io and PyPI packages are published starting with the 1.0.0 release. Until then, [build from source](#building-from-source). Archive and image details below are those planned for 1.0.0 and are confirmed when the release workflow lands ([#34](https://github.com/KRuskowski/muninn/issues/34)); the Python package details when the Python bindings land ([#33](https://github.com/KRuskowski/muninn/issues/33)).
+> **Note:** the prebuilt binaries, the Docker image and the crates.io and PyPI packages are published starting with the 1.0.0 release. Until then, [build from source](#building-from-source). Archive and image details below are those planned for 1.0.0 and are confirmed when the release workflow lands ([#34](https://github.com/KRuskowski/muninn/issues/34)).
 
 ## Prebuilt binaries
 
@@ -51,10 +51,16 @@ It needs Rust 1.89 or newer. The library pulls in no async runtime and few depen
 
 ## Python package
 
-The Python bindings are published on PyPI as `muninn-db` and imported as `muninn_db`. Wheels are built for Python 3.9 and newer on the supported platforms, so no compiler is needed:
+The Python bindings are published on PyPI as `muninn-db` and imported as `muninn_db`. Wheels are built for Python 3.9 and newer on the supported platforms, so no compiler is needed; numpy (1.19 or newer) is the only dependency:
 
 ```sh
 pip install muninn-db
+```
+
+To build the package from a source checkout instead (it needs the Rust toolchain, as below), install the `python` directory:
+
+```sh
+pip install ./python
 ```
 
 Continue with [Getting started in Python](getting-started/python.md).
