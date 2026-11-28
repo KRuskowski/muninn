@@ -43,6 +43,10 @@ if m:
   s = s[:m.start()] + s[m.end():]
   s = re.sub(r"^## \d+\.\d+\.\d+ - \d{4}-\d{2}-\d{2}$", "## Unreleased", s,
              count=1, flags=re.M)
+# Drop every older released section, so that bumping to 1.0.0 is possible.
+m = re.search(r"^## \d+\.\d+\.\d+ - \d{4}-\d{2}-\d{2}$", s, re.M)
+if m:
+  s = s[:m.start()].rstrip("\n") + "\n"
 open(p, "w").write(s)
 PY
 }
@@ -50,6 +54,7 @@ PY
 repo=$scratch/repo
 copy "$repo"
 unrelease "$repo"
+cp "$repo/CHANGELOG.md" "$scratch/changelog.before"
 old=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' \
   "$repo/Cargo.toml")
 mkdir -p "$repo/python"
@@ -127,7 +132,7 @@ if [ "$(grep -m2 '^## ' "$repo/CHANGELOG.md" | tr '\n' '|')" = \
 else
   fail "CHANGELOG headings: $(grep -m3 '^## ' "$repo/CHANGELOG.md")"
 fi
-if diff <(sed '/^## /d; /^$/d' CHANGELOG.md) \
+if diff <(sed '/^## /d; /^$/d' "$scratch/changelog.before") \
   <(sed '/^## /d; /^$/d' "$repo/CHANGELOG.md") >/dev/null; then
   pass "CHANGELOG: only headings changed"
 else
@@ -306,6 +311,7 @@ fi
 exec "$real_cargo" "\$@"
 EOF
 out=$(cd "$repo" && PATH=$fake:$PATH PUBLISH_MIN_WAIT_SECONDS=1 \
+  CRATES_INDEX_URL=http://127.0.0.1:9 \
   scripts/publish-crates.sh 2>&1) || fail "publish-crates.sh failed: $out"
 if grep -q 'rate limit for new crates: waiting 1s' <<<"$out" &&
   [ "$(wc -l <"$scratch/publish-calls")" = 2 ]; then

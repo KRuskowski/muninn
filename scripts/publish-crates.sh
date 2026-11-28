@@ -47,9 +47,13 @@ index_path() {
   esac
 }
 
+# The crates.io sparse index; the release-script tests point it elsewhere
+# so that they don't depend on what is already published.
+INDEX_URL=${CRATES_INDEX_URL:-https://index.crates.io}
+
 # Whether version $2 of crate $1 is on crates.io.
 published() {
-  curl -fsS "https://index.crates.io/$(index_path "$1")" 2>/dev/null |
+  curl -fsS "$INDEX_URL/$(index_path "$1")" 2>/dev/null |
     jq -e --arg v "$2" 'select(.vers == $v)' >/dev/null
 }
 
