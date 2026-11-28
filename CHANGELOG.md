@@ -97,3 +97,4 @@ All notable changes to muninn are recorded here, written for people who use muni
 - The benchmark command (`bench_all.sh`) can download the GloVe and NYTimes datasets again; their host had started refusing its download requests.
 - Benchmark results from a dedicated machine are published (see the README and `crates/muninn-bench/results/2026-11-28-dedicated-vm/`): muninn answers vector searches faster than faiss, hnswlib and usearch on SIFT1M, GloVe-100 and NYTimes-256 at every accuracy level measured, and keyword searches 1.5-1.8 times as fast as tantivy.
 - The Rust library will be published on crates.io as `muninn-db` (the name `muninn` was taken); code keeps writing `use muninn::...`, and the command-line tool is still called `muninn`.
+- The server's extra allowed host names can be given in the environment variable `MUNINN_ALLOWED_HOSTS` (comma-separated), as an alternative to repeating `--allowed-host`.

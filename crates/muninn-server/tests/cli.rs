@@ -478,3 +478,50 @@ fn second_sigterm_stops_waiting_but_still_closes() {
   assert_eq!(v["collections"]["s"]["stats"]["memtable_docs"], 0, "{v}");
   assert_eq!(v["collections"]["s"]["stats"]["live_docs"], 1, "{v}");
 }
+
+/// `MUNINN_ALLOWED_HOSTS` adds comma-separated host names to the allowed
+/// list, as `--allowed-host` does: containers set it instead of repeating
+/// the whole command line.
+#[test]
+fn serve_reads_allowed_hosts_from_the_environment() {
+  use std::io::{BufRead, BufReader, Read};
+  use std::net::{SocketAddr, TcpStream};
+
+  let status = |addr: SocketAddr, host: &str| -> u16 {
+    let mut s = TcpStream::connect(addr).unwrap();
+    write!(
+      s,
+      "GET /v1/health HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut resp = String::new();
+    s.read_to_string(&mut resp).unwrap();
+    resp.split(' ').nth(1).unwrap().parse().unwrap()
+  };
+  let dir = TestDir::new("serve-env-hosts");
+  let data = dir.path().join("data");
+  let mut child = Command::new(env!("CARGO_BIN_EXE_muninn"))
+    .args(["serve", "--data", data.to_str().unwrap()])
+    .args(["--addr", "127.0.0.1:0", "--durability", "none"])
+    .env("MUNINN_ALLOWED_HOSTS", "db.internal, Search.Example:7700")
+    .env_remove("MUNINN_API_KEY")
+    .stderr(Stdio::piped())
+    .spawn()
+    .unwrap();
+  let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+  let addr: SocketAddr = loop {
+    let line = lines.next().expect("server exited early").unwrap();
+    if let Some((_, a)) = line.split_once("listening on http://") {
+      break a.trim().parse().unwrap();
+    }
+  };
+  let got = [
+    status(addr, "db.internal:7700"),
+    status(addr, "search.example"),
+    status(addr, "localhost"),
+    status(addr, "evil.example"),
+  ];
+  let _ = child.kill();
+  let _ = child.wait();
+  assert_eq!(got, [200, 200, 200, 403]);
+}

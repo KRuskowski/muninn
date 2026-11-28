@@ -127,10 +127,15 @@ pub struct ServeArgs {
   /// visible to other users.
   #[arg(long, env = "MUNINN_API_KEY", hide_env_values = true)]
   pub api_key: Option<String>,
-  /// Also accept this host name in Host and Origin headers (repeatable;
-  /// "*" accepts any). localhost, 127.0.0.1, ::1 and the --addr host are
-  /// always accepted.
-  #[arg(long, value_name = "HOST")]
+  /// Also accept this host name in Host and Origin headers (repeatable
+  /// or comma-separated; "*" accepts any). localhost, 127.0.0.1, ::1 and
+  /// the --addr host are always accepted.
+  #[arg(
+    long,
+    value_name = "HOST",
+    env = "MUNINN_ALLOWED_HOSTS",
+    value_delimiter = ','
+  )]
   pub allowed_host: Vec<String>,
   /// Largest request body, e.g. 1048576, 512KiB, 16MiB.
   #[arg(long, value_name = "SIZE", default_value = "16MiB",
