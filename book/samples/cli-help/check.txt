@@ -1,0 +1,9 @@
+Verify every file of a data directory or backup without changing anything. Exit code 0: no problems; 1: problems found; 2: the check could not run
+
+Usage: muninn check [OPTIONS] --data <DIR>
+
+Options:
+      --data <DIR>  Data directory or backup to verify
+      --json        Print the report as JSON
+  -v, --verbose     Also print notes (harmless findings) for collections without problems
+  -h, --help        Print help

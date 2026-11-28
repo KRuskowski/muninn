@@ -109,5 +109,8 @@ Options:
           
           [default: info]
 
+      --backup-dir <DIR>
+          Allow backups through POST /v1/backup, written into this directory (created if missing). Without it the endpoint is turned off
+
   -h, --help
           Print help (see a summary with '-h')

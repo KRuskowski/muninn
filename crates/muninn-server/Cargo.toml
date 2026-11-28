@@ -22,7 +22,11 @@ doc = false
 
 [dependencies]
 muninn.workspace = true
-axum = { version = "0.8", default-features = false }
+# matched-path: metrics label requests by route template (no extra
+# dependency).
+axum = { version = "0.8", default-features = false, features = [
+  "matched-path",
+] }
 clap = { version = "4.5", default-features = false, features = [
   "derive",
   "env",
