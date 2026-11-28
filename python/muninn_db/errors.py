@@ -11,6 +11,7 @@ built-in exception that fits, so code that catches `ValueError`,
     ├── CorruptionError
     ├── UnavailableError
     ├── DatabaseClosedError   (also ValueError)
+    ├── ForkedProcessError    (also RuntimeError)
     └── StorageError          (also OSError)
         └── DatabaseLockedError
 
@@ -25,6 +26,7 @@ __all__ = [
   "CorruptionError",
   "UnavailableError",
   "DatabaseClosedError",
+  "ForkedProcessError",
   "StorageError",
   "DatabaseLockedError",
 ]
@@ -51,6 +53,13 @@ class UnavailableError(MuninnError):
 
 class DatabaseClosedError(MuninnError, ValueError):
   """The database, or the collection's database, was closed."""
+
+class ForkedProcessError(MuninnError, RuntimeError):
+  """A Database (or Collection) used in a child process created with
+  fork. The child has a copy of the parent's objects but not its
+  background threads, so it cannot use them; open the database in the
+  child instead (after the parent closed it: one process at a time), or
+  start children with the "spawn" or "forkserver" method."""
 
 class StorageError(MuninnError, OSError):
   """An operating system I/O error; `errno` is set when known."""

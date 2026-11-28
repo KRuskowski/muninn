@@ -227,38 +227,71 @@ pub fn from_id<'py>(py: Python<'py>, id: &Id) -> PyResult<Bound<'py, PyAny>> {
   })
 }
 
-/// A list of ids: any iterable of ids, or a 1-D numpy integer array
-/// (read in place). A single `int` or `str` is one id.
+/// Refuses `bytes`, `bytearray` and `memoryview`, which Python would
+/// otherwise treat as sequences of small integers.
+fn refuse_bytes(obj: &Bound<'_, PyAny>, what: &str) -> PyResult<()> {
+  if obj.is_instance_of::<PyBytes>()
+    || obj.is_instance_of::<PyByteArray>()
+    || obj.is_instance_of::<PyMemoryView>()
+  {
+    return Err(type_error(format!(
+      "{what} cannot be bytes, bytearray or memoryview; use a list or a \
+       numpy array"
+    )));
+  }
+  Ok(())
+}
+
+/// Copies a 1-D numpy array of `T` out of its memory. Only a contiguous,
+/// aligned array is read in place; any other (a strided view, a field
+/// of a structured array, an unaligned buffer) is first copied by numpy
+/// into a contiguous, aligned array of the same type.
+fn copy_1d<T: numpy::Element + Copy>(
+  a: &Bound<'_, PyArray1<T>>,
+) -> PyResult<Vec<T>> {
+  if let Ok(s) = a.try_readonly()?.as_slice() {
+    return Ok(s.to_vec());
+  }
+  let c = require(a.as_any(), a.dtype().as_any())?;
+  let c = c.cast::<PyArray1<T>>()?;
+  Ok(c.try_readonly()?.as_slice()?.to_vec())
+}
+
+/// `numpy.require(obj, dtype, "CA")`: a C-contiguous, aligned array,
+/// the same object when it already is one.
+fn require<'py>(
+  obj: &Bound<'py, PyAny>,
+  dtype: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+  numpy(obj.py())?.call_method1("require", (obj, dtype, "CA"))
+}
+
+/// A list of ids: any iterable of ids, or a 1-D numpy integer array. A
+/// single `int` or `str` is one id.
 pub fn to_ids(obj: &Bound<'_, PyAny>) -> PyResult<Vec<Id>> {
   let py = obj.py();
   if obj.is_instance_of::<PyString>() || obj.is_instance_of::<PyInt>() {
     return Ok(vec![to_id(obj)?]);
   }
+  refuse_bytes(obj, "ids")?;
   if let Ok(a) = obj.cast::<PyArray1<u64>>() {
-    return Ok(
-      a.try_readonly()?
-        .as_array()
-        .iter()
-        .map(|&u| Id::U64(u))
-        .collect(),
-    );
+    return Ok(copy_1d(a)?.into_iter().map(Id::U64).collect());
   }
   if let Ok(a) = obj.cast::<PyArray1<i64>>() {
-    let r = a.try_readonly()?;
-    let mut out = Vec::with_capacity(r.len());
-    for &i in r.as_array().iter() {
-      let u = u64::try_from(i).map_err(|_| {
-        invalid(
-          py,
-          format!(
-            "document ids must be integers from 0 to 2**64-1 or strings, \
-             got {i}"
-          ),
-        )
-      })?;
-      out.push(Id::U64(u));
-    }
-    return Ok(out);
+    return copy_1d(a)?
+      .into_iter()
+      .map(|i| {
+        u64::try_from(i).map(Id::U64).map_err(|_| {
+          invalid(
+            py,
+            format!(
+              "document ids must be integers from 0 to 2**64-1 or strings, \
+               got {i}"
+            ),
+          )
+        })
+      })
+      .collect();
   }
   let mut out = Vec::with_capacity(obj.len().unwrap_or(0));
   for x in obj.try_iter().map_err(|_| {
@@ -269,19 +302,26 @@ pub fn to_ids(obj: &Bound<'_, PyAny>) -> PyResult<Vec<Id>> {
   Ok(out)
 }
 
-/// A vector: a 1-D float32 numpy array (copied straight from its
-/// memory), or anything numpy can turn into a 1-D array of numbers.
+/// A vector: a 1-D numpy array of numbers or a list of numbers.
 pub fn to_vector(obj: &Bound<'_, PyAny>) -> PyResult<Vec<f32>> {
   if let Ok(a) = obj.cast::<PyArray1<f32>>() {
-    let r = a.try_readonly()?;
-    if let Ok(s) = r.as_slice() {
-      return Ok(s.to_vec());
-    }
-    return Ok(r.as_array().iter().copied().collect());
+    return copy_1d(a);
   }
   if let Ok(l) = obj.cast::<PyList>() {
-    // The common case for plain Python input, without numpy.
-    if let Ok(v) = l.extract::<Vec<f32>>() {
+    // The common case for plain Python input, without numpy. Strings
+    // fail to convert and go on to the checks below; bools would
+    // convert, so they are refused here.
+    let mut v = Vec::with_capacity(l.len());
+    for x in l.iter() {
+      if x.is_instance_of::<PyBool>() {
+        return Err(type_error("a vector must hold numbers, not bools"));
+      }
+      match x.extract::<f32>() {
+        Ok(f) => v.push(f),
+        Err(_) => break,
+      }
+    }
+    if v.len() == l.len() {
       return Ok(v);
     }
   }
@@ -290,19 +330,34 @@ pub fn to_vector(obj: &Bound<'_, PyAny>) -> PyResult<Vec<f32>> {
   Ok(a.try_readonly()?.as_slice()?.to_vec())
 }
 
-/// `numpy.ascontiguousarray(obj, dtype=float32)`, checked to have
-/// `ndim` dimensions.
+/// `obj` as a C-contiguous, aligned float32 numpy array with `ndim`
+/// dimensions (the same object when it already is one). Refuses bytes,
+/// and arrays of anything but integers and floats (bools, strings,
+/// complex numbers, objects).
 pub fn as_f32_array<'py>(
   obj: &Bound<'py, PyAny>,
   ndim: usize,
   msg: &str,
 ) -> PyResult<Bound<'py, PyAny>> {
   let py = obj.py();
+  refuse_bytes(obj, "a vector")?;
+  // numpy reads bytes inside a list as rows of small integers.
+  if obj.is_instance_of::<PyList>() || obj.is_instance_of::<PyTuple>() {
+    for row in obj.try_iter()? {
+      refuse_bytes(&row?, "a vector")?;
+    }
+  }
   let np = numpy(py)?;
-  let f32_dtype = np.getattr("float32")?;
   let a = np
-    .call_method1("ascontiguousarray", (obj, f32_dtype))
+    .call_method1("asarray", (obj,))
     .map_err(|e| type_error(format!("{msg} ({e})")))?;
+  let kind: String = a.getattr("dtype")?.getattr("kind")?.extract()?;
+  if !matches!(kind.as_str(), "f" | "i" | "u") {
+    return Err(type_error(format!(
+      "{msg}; got an array of dtype {}",
+      a.getattr("dtype")?.str()?
+    )));
+  }
   let shape_ok = a
     .cast::<PyUntypedArray>()
     .map(|u| u.ndim() == ndim)
@@ -310,27 +365,67 @@ pub fn as_f32_array<'py>(
   if !shape_ok {
     return Err(invalid(py, msg.to_string()));
   }
-  Ok(a)
+  require(&a, &np.getattr("float32")?)
 }
 
-/// A C-contiguous float32 matrix: `(rows, dim, data)`. A float32
-/// C-contiguous numpy array is read in place; anything else goes
-/// through `numpy.ascontiguousarray` first.
+/// A float32 matrix: `(rows, dim, data)`. A C-contiguous, aligned
+/// float32 numpy array is read in place; anything else goes through
+/// [`as_f32_array`] first.
 pub fn with_matrix<R>(
   obj: &Bound<'_, PyAny>,
   what: &str,
   f: impl FnOnce(usize, usize, &[f32]) -> PyResult<R>,
 ) -> PyResult<R> {
-  let msg = format!("{what} must be a 2-D array of shape (n, dim)");
-  let converted;
-  let arr = match obj.cast::<PyArray2<f32>>() {
-    Ok(a) if a.is_c_contiguous() => a,
-    _ => {
-      converted = as_f32_array(obj, 2, &msg)?;
-      converted.cast::<PyArray2<f32>>()?
+  if let Ok(a) = obj.cast::<PyArray2<f32>>() {
+    // as_slice() also accepts Fortran order, which is not row by row.
+    if a.is_c_contiguous() {
+      let r = a.try_readonly()?;
+      if let Ok(s) = r.as_slice() {
+        return f(r.shape()[0], r.shape()[1], s);
+      }
     }
-  };
-  let r = arr.try_readonly()?;
-  let (rows, dim) = (r.shape()[0], r.shape()[1]);
-  f(rows, dim, r.as_slice()?)
+  }
+  let msg = format!("{what} must be a 2-D array of shape (n, dim)");
+  let converted = as_f32_array(obj, 2, &msg)?;
+  let r = converted.cast::<PyArray2<f32>>()?.try_readonly()?;
+  f(r.shape()[0], r.shape()[1], r.as_slice()?)
+}
+
+/// An integer argument (a Python `int` or a numpy integer, not a bool)
+/// from `min` to `max`: `TypeError` for another type,
+/// `InvalidArgumentError` when out of range.
+pub fn uint(
+  obj: &Bound<'_, PyAny>,
+  name: &str,
+  min: u64,
+  max: u64,
+) -> PyResult<u64> {
+  let is_int = !obj.is_instance_of::<PyBool>()
+    && (obj.is_instance_of::<PyInt>()
+      || (!obj.is_instance_of::<PyFloat>() && obj.hasattr("__index__")?));
+  if !is_int {
+    return Err(type_error(format!(
+      "{name} must be an integer, got {}",
+      obj.get_type().name()?
+    )));
+  }
+  match obj.extract::<u64>() {
+    Ok(u) if (min..=max).contains(&u) => Ok(u),
+    _ => Err(invalid(
+      obj.py(),
+      format!("{name} must be an integer from {min} to {max}, got {obj}"),
+    )),
+  }
+}
+
+/// [`uint`] as a `usize`.
+pub fn count(
+  obj: &Bound<'_, PyAny>,
+  name: &str,
+  min: u64,
+  max: u64,
+) -> PyResult<usize> {
+  let max = max.min(usize::MAX as u64);
+  // In range for usize by the line above.
+  Ok(uint(obj, name, min, max)? as usize)
 }

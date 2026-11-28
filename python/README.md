@@ -6,7 +6,7 @@ muninn is an embedded vector database and full-text search engine: it runs insid
 pip install muninn-db
 ```
 
-Wheels are available for Linux (x86-64 and ARM64) and Windows (x86-64), for Python 3.9 and later. numpy is the only dependency.
+From the 1.0.0 release on, wheels are published for Linux (x86-64 and ARM64) and Windows (x86-64), for Python 3.9 and later. numpy (1.19 or later) is the only dependency.
 
 ## Quick start
 
@@ -189,9 +189,13 @@ db.stats()       # {name: stats} for every collection
 
 Neither is needed for durability or for searches to see new documents; both happen automatically in the background.
 
-## Threads
+## Threads and processes
 
-A `Database` and its collections may be used from many threads at once. Searches and writes run without holding the GIL, so searches from several threads run in parallel, and concurrent writers share disk flushes.
+A `Database` and its collections may be used from many threads at once. Searches and writes run without holding the GIL, so searches from several threads run in parallel, and concurrent writers share disk flushes. Ctrl-C (`KeyboardInterrupt`) arrives when the running call returns; a call is never cut off halfway.
+
+Only one process at a time may open a database directory. A child process created with `fork` (the default start method of `multiprocessing` on Linux before Python 3.14) gets a copy of the parent's `Database` objects but not the background threads behind them, so it cannot use them: every call raises `ForkedProcessError`, and `close()` there only marks the copy closed, leaving the parent's database untouched. Open the database in the process that uses it, and start child processes with the `"spawn"` or `"forkserver"` method if they need to open it themselves (after the parent closed it).
+
+A collection keeps its database open: as long as a `Collection` is in use, the directory stays locked even if the `Database` object is gone. `collection.database` returns the database, for example to close it.
 
 ## Errors
 
@@ -205,10 +209,11 @@ Every error is a `muninn_db.MuninnError`; most also derive from the built-in exc
 | `CorruptionError` | | damaged files |
 | `UnavailableError` | | a collection that stopped accepting writes after a disk failure; reopening the database recovers it |
 | `DatabaseClosedError` | `ValueError` | using a closed database |
+| `ForkedProcessError` | `RuntimeError` | using a database in a child process created with `fork` (see above) |
 | `StorageError` | `OSError` | disk errors |
 | `DatabaseLockedError` | `StorageError` | the directory is open elsewhere |
 
-Wrong Python types raise `TypeError`.
+Wrong Python types raise `TypeError` (a float where an integer is expected, bytes where ids or vectors are expected); numbers out of range (`k=0`, a negative option) raise `InvalidArgumentError`.
 
 ## License
 

@@ -17,6 +17,11 @@ pub enum Failure {
   Engine(muninn::Error),
   /// The database (or the collection's database) was closed.
   Closed,
+  /// Used in a process forked from the one (`pid`) that opened it.
+  Forked {
+    /// The process that opened the database.
+    pid: u32,
+  },
 }
 
 impl From<muninn::Error> for Failure {
@@ -61,6 +66,19 @@ pub fn to_py(py: Python<'_>, f: Failure) -> PyErr {
     Failure::Engine(e) => e,
     Failure::Closed => {
       return raise(py, "DatabaseClosedError", "the database is closed".into());
+    }
+    Failure::Forked { pid } => {
+      return raise(
+        py,
+        "ForkedProcessError",
+        format!(
+          "this database was opened by process {pid}, and this process \
+           ({}) is a fork of it, which cannot use it: open the database \
+           in this process instead (one process at a time), or start \
+           child processes with the \"spawn\" or \"forkserver\" method",
+          std::process::id()
+        ),
+      );
     }
   };
   match e {

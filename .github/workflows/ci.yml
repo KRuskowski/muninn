@@ -45,8 +45,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Also tests the oldest numpy python/pyproject.toml allows.
           - os: ubuntu-24.04
             python: "3.9"
+            numpy: "1.19.5"
           - os: ubuntu-latest
             python: "3.13"
           - os: windows-latest
@@ -77,7 +79,11 @@ jobs:
           python -m pip install "maturin>=1.9.4,<2"
           cd python && python -m maturin build --release --out ../dist
       - name: Install the wheel
-        run: python -m pip install dist/*.whl pytest
+        run: |
+          pin=()
+          if [ -n "${{ matrix.numpy }}" ]; then pin=("numpy==${{ matrix.numpy }}"); fi
+          python -m pip install dist/*.whl pytest "${pin[@]}"
+          python -c "import numpy; print('numpy', numpy.__version__)"
       # From the repository root, so the installed package is tested and
       # not the source directory.
       - name: Run the tests

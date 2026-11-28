@@ -55,6 +55,9 @@ class Collection:
   """A collection of documents, searchable by vector, text or both."""
 
   @property
+  def database(self) -> "Database":
+    """The database this collection belongs to."""
+  @property
   def name(self) -> str:
     """The collection's name."""
   @property

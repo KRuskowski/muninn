@@ -37,8 +37,8 @@ class Options:
       deleted documents is rewritten (default 0.3).
     max_merge_docs: Background merges stay below this many documents
       (default 4 000 000).
-    wal_segment_size: Size of one write-ahead-log file in bytes
-      (default 64 MiB).
+    wal_segment_size: Size of one write-ahead-log file in bytes, at
+      least 65536 (default 64 MiB).
   """
 
   durability: Optional[str] = None

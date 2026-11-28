@@ -140,9 +140,9 @@ def test_with_payload_and_to_dict(filled):
 def test_search_argument_errors(filled):
   with pytest.raises(InvalidArgumentError, match="needs a vector"):
     filled.search()
-  with pytest.raises(InvalidArgumentError, match="k must be at least 1"):
+  with pytest.raises(InvalidArgumentError, match="k must be an integer from 1"):
     filled.search([1, 0, 0, 0], k=0)
-  with pytest.raises(InvalidArgumentError, match="k must be at least 1"):
+  with pytest.raises(InvalidArgumentError, match="k must be an integer from 1"):
     filled.search([1, 0, 0, 0], k=-5)
   with pytest.raises(InvalidArgumentError, match="dimensions"):
     filled.search([1, 0, 0])

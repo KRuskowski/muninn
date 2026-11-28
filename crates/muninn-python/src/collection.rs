@@ -13,23 +13,27 @@ use rayon::prelude::*;
 use serde_json::Value;
 
 use crate::convert::{
-  from_id, from_json, to_id, to_ids, to_json, to_vector, with_matrix,
+  count, from_id, from_json, to_id, to_ids, to_json, to_vector, with_matrix,
 };
-use crate::database::schema_obj;
+use crate::database::{Database, DbState, schema_obj};
 use crate::errors::{Failure, invalid, to_py, type_error};
 
-/// One collection handle, released by `Database.close()`.
+/// One collection handle, released by `Database.close()`. Holds the
+/// database state, so the database stays reachable (and closable, via
+/// `Collection.database`) while a collection is in use.
 pub struct CollState {
   name: String,
   handle: RwLock<Option<muninn::Collection>>,
+  db: Arc<DbState>,
 }
 
 impl CollState {
-  /// Wraps an engine handle.
-  pub fn new(c: muninn::Collection) -> Self {
+  /// Wraps an engine handle taken from `db`.
+  pub fn new(c: muninn::Collection, db: Arc<DbState>) -> Self {
     Self {
       name: c.name().to_string(),
       handle: RwLock::new(Some(c)),
+      db,
     }
   }
 
@@ -51,6 +55,7 @@ impl CollState {
     f: impl FnOnce(&muninn::Collection) -> muninn::Result<R> + Send,
   ) -> PyResult<R> {
     py.detach(|| {
+      self.db.check()?;
       let g = self.handle.read().unwrap_or_else(|e| e.into_inner());
       match g.as_ref() {
         Some(c) => f(c).map_err(Failure::Engine),
@@ -58,6 +63,20 @@ impl CollState {
       }
     })
     .map_err(|e| to_py(py, e))
+  }
+}
+
+impl Drop for CollState {
+  fn drop(&mut self) {
+    if self.db.forked() {
+      // Dropping would join the parent's (absent) worker thread.
+      let h = self
+        .handle
+        .get_mut()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+      std::mem::forget(h);
+    }
   }
 }
 
@@ -247,6 +266,9 @@ fn parse_fusion(obj: &Bound<'_, PyAny>) -> PyResult<Fusion> {
   }
 }
 
+/// Largest `k`, `ef`, `rerank` and `candidates` accepted.
+const MAX_COUNT: u64 = u32::MAX as u64;
+
 /// The options shared by `search` and `search_batch`, applied to a
 /// query.
 struct QueryOpts {
@@ -265,20 +287,25 @@ impl QueryOpts {
   #[allow(clippy::too_many_arguments)]
   fn parse(
     py: Python<'_>,
-    k: i64,
+    k: Option<&Bound<'_, PyAny>>,
     filter: Option<&Bound<'_, PyAny>>,
     ids: Option<&Bound<'_, PyAny>>,
     fusion: Option<&Bound<'_, PyAny>>,
     fields: Option<&Bound<'_, PyAny>>,
     with_payload: bool,
-    ef: Option<usize>,
-    rerank: Option<usize>,
-    candidates: Option<usize>,
+    ef: Option<&Bound<'_, PyAny>>,
+    rerank: Option<&Bound<'_, PyAny>>,
+    candidates: Option<&Bound<'_, PyAny>>,
   ) -> PyResult<Self> {
-    let k = usize::try_from(k)
-      .ok()
-      .filter(|&k| k >= 1)
-      .ok_or_else(|| invalid(py, format!("k must be at least 1, got {k}")))?;
+    let opt = |x: Option<&Bound<'_, PyAny>>, name: &str| {
+      x.filter(|x| !x.is_none())
+        .map(|x| count(x, name, 1, MAX_COUNT))
+        .transpose()
+    };
+    let k = opt(k, "k")?.unwrap_or(10);
+    let ef = opt(ef, "ef")?;
+    let rerank = opt(rerank, "rerank")?;
+    let candidates = opt(candidates, "candidates")?;
     let filter = match filter.filter(|f| !f.is_none()) {
       Some(f) => Some(
         Filter::from_json(&to_json(f, "filter")?)
@@ -518,6 +545,12 @@ impl Collection {
 
 #[pymethods]
 impl Collection {
+  /// The database this collection belongs to.
+  #[getter]
+  fn database(&self) -> Database {
+    Database::from_state(self.st.db.clone())
+  }
+
   /// The collection's name.
   #[getter]
   fn name(&self) -> &str {
@@ -551,8 +584,12 @@ impl Collection {
     vectors: Option<&Bound<'_, PyAny>>,
     texts: Option<&Bound<'_, PyAny>>,
     payloads: Option<&Bound<'_, PyAny>>,
-    batch_size: Option<usize>,
+    batch_size: Option<&Bound<'_, PyAny>>,
   ) -> PyResult<usize> {
+    let batch_size = batch_size
+      .filter(|b| !b.is_none())
+      .map(|b| count(b, "batch_size", 1, u64::MAX))
+      .transpose()?;
     let columnar = [ids, vectors, texts, payloads]
       .iter()
       .any(|x| x.is_some_and(|x| !x.is_none()));
@@ -581,9 +618,6 @@ impl Collection {
       }
       (None, false) => Vec::new(),
     };
-    if batch_size == Some(0) {
-      return Err(invalid(py, "batch_size must be at least 1"));
-    }
     let n = docs.len();
     if n == 0 {
       return Ok(0);
@@ -629,7 +663,7 @@ impl Collection {
   /// Searches by `vector`, by `text`, or by both (hybrid); returns up to
   /// `k` hits, best first.
   #[pyo3(signature = (
-    vector=None, text=None, *, k=10, filter=None, ids=None, fusion=None,
+    vector=None, text=None, *, k=None, filter=None, ids=None, fusion=None,
     fields=None, with_payload=false, ef=None, rerank=None, candidates=None
   ))]
   #[allow(clippy::too_many_arguments)]
@@ -638,15 +672,15 @@ impl Collection {
     py: Python<'py>,
     vector: Option<&Bound<'py, PyAny>>,
     text: Option<String>,
-    k: i64,
+    k: Option<&Bound<'py, PyAny>>,
     filter: Option<&Bound<'py, PyAny>>,
     ids: Option<&Bound<'py, PyAny>>,
     fusion: Option<&Bound<'py, PyAny>>,
     fields: Option<&Bound<'py, PyAny>>,
     with_payload: bool,
-    ef: Option<usize>,
-    rerank: Option<usize>,
-    candidates: Option<usize>,
+    ef: Option<&Bound<'py, PyAny>>,
+    rerank: Option<&Bound<'py, PyAny>>,
+    candidates: Option<&Bound<'py, PyAny>>,
   ) -> PyResult<Bound<'py, PyList>> {
     let vector = match vector.filter(|v| !v.is_none()) {
       Some(v) => Some(to_vector(v)?),
@@ -680,7 +714,7 @@ impl Collection {
   /// Runs one vector search per row of `vectors` (a `(n, dim)` array) in
   /// parallel; returns one list of hits per row.
   #[pyo3(signature = (
-    vectors, *, k=10, filter=None, ids=None, with_payload=false, ef=None,
+    vectors, *, k=None, filter=None, ids=None, with_payload=false, ef=None,
     rerank=None
   ))]
   #[allow(clippy::too_many_arguments)]
@@ -688,12 +722,12 @@ impl Collection {
     &self,
     py: Python<'py>,
     vectors: &Bound<'py, PyAny>,
-    k: i64,
+    k: Option<&Bound<'py, PyAny>>,
     filter: Option<&Bound<'py, PyAny>>,
     ids: Option<&Bound<'py, PyAny>>,
     with_payload: bool,
-    ef: Option<usize>,
-    rerank: Option<usize>,
+    ef: Option<&Bound<'py, PyAny>>,
+    rerank: Option<&Bound<'py, PyAny>>,
   ) -> PyResult<Bound<'py, PyList>> {
     let o = QueryOpts::parse(
       py,
@@ -707,21 +741,28 @@ impl Collection {
       rerank,
       None,
     )?;
-    // Copied while attached, so other threads cannot change the array
-    // while the searches read it.
-    let (rows, dim, data) = with_matrix(vectors, "vectors", |rows, dim, d| {
-      Ok((rows, dim, d.to_vec()))
+    // The queries are built (their vectors copied out of the array)
+    // while attached, so other threads cannot change the array while the
+    // searches read it.
+    let queries = with_matrix(vectors, "vectors", |rows, dim, d| {
+      if dim == 0 {
+        // Each fails with the collection's dimension in the message.
+        return Ok(
+          (0..rows)
+            .map(|_| o.apply(Query::vector(Vec::new())))
+            .collect(),
+        );
+      }
+      Ok(
+        d.chunks_exact(dim)
+          .map(|row| o.apply(Query::vector(row.to_vec())))
+          .collect::<Vec<_>>(),
+      )
     })?;
     let all = self.st.with(py, move |c| {
-      if dim == 0 {
-        // Fails with the collection's dimension in the message.
-        return (0..rows)
-          .map(|_| c.search(&o.apply(Query::vector(Vec::new()))))
-          .collect::<muninn::Result<Vec<_>>>();
-      }
-      data
-        .par_chunks(dim)
-        .map(|row| c.search(&o.apply(Query::vector(row.to_vec()))))
+      queries
+        .par_iter()
+        .map(|q| c.search(q))
         .collect::<muninn::Result<Vec<_>>>()
     })?;
     let out = PyList::empty(py);
