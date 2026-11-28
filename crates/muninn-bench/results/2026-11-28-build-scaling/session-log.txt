@@ -1,0 +1,121 @@
+14:48:59 start t16 muninn-new sift-128-euclidean rep1
+14:49:42 done  t16 muninn-new sift-128-euclidean rep1 rc=0   built in 17.6 s (graph 141.5 MB, max level 5, avg degree 22)
+14:49:42 start t16 muninn-base sift-128-euclidean rep1
+14:50:30 done  t16 muninn-base sift-128-euclidean rep1 rc=0   built in 21.8 s (graph 141.5 MB, max level 5, avg degree 22)
+14:50:30 start t16 hnswlib sift-128-euclidean rep1
+14:52:01 done  t16 hnswlib sift-128-euclidean rep1 rc=0   built in 27.6 s, file 660.6 MB
+14:52:01 start t16 faiss sift-128-euclidean rep1
+14:53:29 done  t16 faiss sift-128-euclidean rep1 rc=0   built in 28.1 s, file 656.3 MB
+14:53:29 start t16 muninn-new glove-100-angular rep1
+14:54:31 done  t16 muninn-new glove-100-angular rep1 rc=0   built in 29.9 s (graph 167.5 MB, max level 5, avg degree 26)
+14:54:31 start t16 muninn-base glove-100-angular rep1
+14:55:45 done  t16 muninn-base glove-100-angular rep1 rc=0   built in 41.9 s (graph 167.5 MB, max level 5, avg degree 27)
+14:55:45 start t16 hnswlib glove-100-angular rep1
+14:57:28 done  t16 hnswlib glove-100-angular rep1 rc=0   built in 37.8 s, file 649.2 MB
+14:57:28 start t16 faiss glove-100-angular rep1
+14:59:10 done  t16 faiss glove-100-angular rep1 rc=0   built in 35.1 s, file 644.2 MB
+14:59:10 start t16 muninn-new nytimes-256-angular rep1
+14:59:55 done  t16 muninn-new nytimes-256-angular rep1 rc=0   built in 9.8 s (graph 41.0 MB, max level 4, avg degree 28)
+14:59:55 start t16 muninn-base nytimes-256-angular rep1
+15:00:48 done  t16 muninn-base nytimes-256-angular rep1 rc=0   built in 16.3 s (graph 41.0 MB, max level 4, avg degree 28)
+15:00:48 start t16 hnswlib nytimes-256-angular rep1
+15:02:16 done  t16 hnswlib nytimes-256-angular rep1 rc=0   built in 12.0 s, file 340.0 MB
+15:02:16 start t16 faiss nytimes-256-angular rep1
+15:03:48 done  t16 faiss nytimes-256-angular rep1 rc=0   built in 12.8 s, file 338.8 MB
+15:03:48 start t16 muninn-new sift-128-euclidean rep2
+15:04:31 done  t16 muninn-new sift-128-euclidean rep2 rc=0   built in 17.7 s (graph 141.5 MB, max level 5, avg degree 22)
+15:04:31 start t16 muninn-base sift-128-euclidean rep2
+15:05:19 done  t16 muninn-base sift-128-euclidean rep2 rc=0   built in 22.3 s (graph 141.5 MB, max level 5, avg degree 22)
+15:05:19 start t16 hnswlib sift-128-euclidean rep2
+15:06:49 done  t16 hnswlib sift-128-euclidean rep2 rc=0   built in 27.5 s, file 660.6 MB
+15:06:49 start t16 faiss sift-128-euclidean rep2
+15:08:17 done  t16 faiss sift-128-euclidean rep2 rc=0   built in 28.0 s, file 656.3 MB
+15:08:17 start t16 muninn-new glove-100-angular rep2
+15:09:19 done  t16 muninn-new glove-100-angular rep2 rc=0   built in 29.8 s (graph 167.5 MB, max level 5, avg degree 27)
+15:09:19 start t16 muninn-base glove-100-angular rep2
+15:10:33 done  t16 muninn-base glove-100-angular rep2 rc=0   built in 41.7 s (graph 167.5 MB, max level 5, avg degree 26)
+15:10:33 start t16 hnswlib glove-100-angular rep2
+15:12:16 done  t16 hnswlib glove-100-angular rep2 rc=0   built in 37.9 s, file 649.2 MB
+15:12:16 start t16 faiss glove-100-angular rep2
+15:13:57 done  t16 faiss glove-100-angular rep2 rc=0   built in 35.1 s, file 644.2 MB
+15:13:57 start t16 muninn-new nytimes-256-angular rep2
+15:14:44 done  t16 muninn-new nytimes-256-angular rep2 rc=0   built in 9.8 s (graph 41.0 MB, max level 4, avg degree 28)
+15:14:44 start t16 muninn-base nytimes-256-angular rep2
+15:15:36 done  t16 muninn-base nytimes-256-angular rep2 rc=0   built in 16.4 s (graph 41.0 MB, max level 4, avg degree 28)
+15:15:36 start t16 hnswlib nytimes-256-angular rep2
+15:17:05 done  t16 hnswlib nytimes-256-angular rep2 rc=0   built in 12.0 s, file 340.0 MB
+15:17:05 start t16 faiss nytimes-256-angular rep2
+15:18:39 done  t16 faiss nytimes-256-angular rep2 rc=0   built in 12.7 s, file 338.8 MB
+15:18:39 start t16 muninn-new sift-128-euclidean rep3
+15:19:22 done  t16 muninn-new sift-128-euclidean rep3 rc=0   built in 17.7 s (graph 141.5 MB, max level 5, avg degree 22)
+15:19:22 start t16 muninn-base sift-128-euclidean rep3
+15:20:09 done  t16 muninn-base sift-128-euclidean rep3 rc=0   built in 21.7 s (graph 141.5 MB, max level 5, avg degree 22)
+15:20:09 start t16 hnswlib sift-128-euclidean rep3
+15:21:40 done  t16 hnswlib sift-128-euclidean rep3 rc=0   built in 27.6 s, file 660.6 MB
+15:21:40 start t16 faiss sift-128-euclidean rep3
+15:23:08 done  t16 faiss sift-128-euclidean rep3 rc=0   built in 28.1 s, file 656.3 MB
+15:23:08 start t16 muninn-new glove-100-angular rep3
+15:24:11 done  t16 muninn-new glove-100-angular rep3 rc=0   built in 29.9 s (graph 167.5 MB, max level 5, avg degree 27)
+15:24:11 start t16 muninn-base glove-100-angular rep3
+15:25:29 done  t16 muninn-base glove-100-angular rep3 rc=0   built in 45.2 s (graph 167.5 MB, max level 5, avg degree 26)
+15:25:29 start t16 hnswlib glove-100-angular rep3
+15:27:12 done  t16 hnswlib glove-100-angular rep3 rc=0   built in 37.9 s, file 649.2 MB
+15:27:12 start t16 faiss glove-100-angular rep3
+15:28:53 done  t16 faiss glove-100-angular rep3 rc=0   built in 35.0 s, file 644.2 MB
+15:28:53 start t16 muninn-new nytimes-256-angular rep3
+15:29:39 done  t16 muninn-new nytimes-256-angular rep3 rc=0   built in 9.8 s (graph 41.0 MB, max level 4, avg degree 28)
+15:29:39 start t16 muninn-base nytimes-256-angular rep3
+15:30:32 done  t16 muninn-base nytimes-256-angular rep3 rc=0   built in 16.5 s (graph 41.0 MB, max level 4, avg degree 28)
+15:30:32 start t16 hnswlib nytimes-256-angular rep3
+15:31:59 done  t16 hnswlib nytimes-256-angular rep3 rc=0   built in 12.0 s, file 340.0 MB
+15:31:59 start t16 faiss nytimes-256-angular rep3
+15:33:32 done  t16 faiss nytimes-256-angular rep3 rc=0   built in 12.7 s, file 338.8 MB
+15:33:32 start t4 muninn-new sift-128-euclidean rep1
+15:35:12 done  t4 muninn-new sift-128-euclidean rep1 rc=0   built in 65.0 s (graph 141.5 MB, max level 5, avg degree 22)
+15:35:13 start t4 muninn-base sift-128-euclidean rep1
+15:36:58 done  t4 muninn-base sift-128-euclidean rep1 rc=0   built in 69.9 s (graph 141.5 MB, max level 5, avg degree 22)
+15:36:58 start t4 hnswlib sift-128-euclidean rep1
+15:39:57 done  t4 hnswlib sift-128-euclidean rep1 rc=0   built in 100.7 s, file 660.6 MB
+15:39:57 start t4 faiss sift-128-euclidean rep1
+15:42:53 done  t4 faiss sift-128-euclidean rep1 rc=0   built in 101.2 s, file 656.3 MB
+15:42:53 start t4 muninn-new glove-100-angular rep1
+15:45:33 done  t4 muninn-new glove-100-angular rep1 rc=0   built in 113.5 s (graph 167.5 MB, max level 5, avg degree 26)
+15:45:33 start t4 muninn-base glove-100-angular rep1
+15:48:34 done  t4 muninn-base glove-100-angular rep1 rc=0   built in 135.0 s (graph 167.5 MB, max level 5, avg degree 26)
+15:48:34 start t4 hnswlib glove-100-angular rep1
+15:52:16 done  t4 hnswlib glove-100-angular rep1 rc=0   built in 140.2 s, file 649.2 MB
+15:52:16 start t4 faiss glove-100-angular rep1
+15:55:49 done  t4 faiss glove-100-angular rep1 rc=0   built in 130.1 s, file 644.2 MB
+15:55:49 start t4 muninn-new nytimes-256-angular rep1
+15:57:21 done  t4 muninn-new nytimes-256-angular rep1 rc=0   built in 37.6 s (graph 41.0 MB, max level 4, avg degree 28)
+15:57:21 start t4 muninn-base nytimes-256-angular rep1
+15:59:12 done  t4 muninn-base nytimes-256-angular rep1 rc=0   built in 56.1 s (graph 41.0 MB, max level 4, avg degree 28)
+15:59:12 start t4 hnswlib nytimes-256-angular rep1
+16:01:33 done  t4 hnswlib nytimes-256-angular rep1 rc=0   built in 43.7 s, file 340.0 MB
+16:01:33 start t4 faiss nytimes-256-angular rep1
+16:03:58 done  t4 faiss nytimes-256-angular rep1 rc=0   built in 42.4 s, file 338.8 MB
+16:03:58 start t4 muninn-new sift-128-euclidean rep2
+16:05:43 done  t4 muninn-new sift-128-euclidean rep2 rc=0   built in 68.7 s (graph 141.5 MB, max level 5, avg degree 22)
+16:05:43 start t4 muninn-base sift-128-euclidean rep2
+16:07:33 done  t4 muninn-base sift-128-euclidean rep2 rc=0   built in 72.9 s (graph 141.5 MB, max level 5, avg degree 22)
+16:07:33 start t4 hnswlib sift-128-euclidean rep2
+16:10:36 done  t4 hnswlib sift-128-euclidean rep2 rc=0   built in 103.6 s, file 660.6 MB
+16:10:36 start t4 faiss sift-128-euclidean rep2
+16:13:35 done  t4 faiss sift-128-euclidean rep2 rc=0   built in 103.0 s, file 656.3 MB
+16:13:35 start t4 muninn-new glove-100-angular rep2
+16:16:18 done  t4 muninn-new glove-100-angular rep2 rc=0   built in 115.6 s (graph 167.5 MB, max level 5, avg degree 27)
+16:16:18 start t4 muninn-base glove-100-angular rep2
+16:19:22 done  t4 muninn-base glove-100-angular rep2 rc=0   built in 137.0 s (graph 167.5 MB, max level 5, avg degree 27)
+16:19:22 start t4 hnswlib glove-100-angular rep2
+16:23:05 done  t4 hnswlib glove-100-angular rep2 rc=0   built in 140.8 s, file 649.2 MB
+16:23:05 start t4 faiss glove-100-angular rep2
+16:26:37 done  t4 faiss glove-100-angular rep2 rc=0   built in 129.4 s, file 644.2 MB
+16:26:37 start t4 muninn-new nytimes-256-angular rep2
+16:28:09 done  t4 muninn-new nytimes-256-angular rep2 rc=0   built in 37.5 s (graph 41.0 MB, max level 4, avg degree 28)
+16:28:09 start t4 muninn-base nytimes-256-angular rep2
+16:30:00 done  t4 muninn-base nytimes-256-angular rep2 rc=0   built in 56.2 s (graph 41.0 MB, max level 4, avg degree 28)
+16:30:00 start t4 hnswlib nytimes-256-angular rep2
+16:32:21 done  t4 hnswlib nytimes-256-angular rep2 rc=0   built in 43.4 s, file 340.0 MB
+16:32:21 start t4 faiss nytimes-256-angular rep2
+16:34:46 done  t4 faiss nytimes-256-angular rep2 rc=0   built in 43.8 s, file 338.8 MB
+16:34:46 SESSION DONE
