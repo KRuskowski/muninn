@@ -3,3 +3,8 @@
 .stage-result.json
 /book/build
 __pycache__/
+/fuzz/target
+/fuzz/work
+/fuzz/corpus
+/fuzz/artifacts
+/fuzz/coverage

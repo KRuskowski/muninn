@@ -1,0 +1,144 @@
+# Fuzz targets for every parser of untrusted bytes. Not part of the main
+# workspace: it needs nightly and libFuzzer. See docs/FUZZING.md.
+[package]
+name = "muninn-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+arbitrary = { version = "1", features = ["derive"] }
+axum = { version = "0.8", default-features = false }
+http-body = "1"
+libfuzzer-sys = "0.4"
+muninn = { path = "../crates/muninn", package = "muninn-db" }
+muninn-core = { path = "../crates/muninn-core" }
+muninn-filter = { path = "../crates/muninn-filter" }
+muninn-server = { path = "../crates/muninn-server" }
+muninn-store = { path = "../crates/muninn-store" }
+muninn-text = { path = "../crates/muninn-text" }
+muninn-vector = { path = "../crates/muninn-vector" }
+serde_json = "1"
+tokio = { version = "1.40", features = ["rt"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+
+# Its own workspace, so the main workspace never builds it.
+[workspace]
+
+[profile.release]
+debug = 1
+# Arithmetic on values read from a file must be checked, not wrap.
+overflow-checks = true
+debug-assertions = true
+
+[[example]]
+name = "seeds"
+path = "examples/seeds.rs"
+
+[[bin]]
+name = "container"
+path = "fuzz_targets/container.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "flat"
+path = "fuzz_targets/flat.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hnsw"
+path = "fuzz_targets/hnsw.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "text"
+path = "fuzz_targets/text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "payload"
+path = "fuzz_targets/payload.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "idmap"
+path = "fuzz_targets/idmap.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "filter_index"
+path = "fuzz_targets/filter_index.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "manifest"
+path = "fuzz_targets/manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tombstone"
+path = "fuzz_targets/tombstone.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wal"
+path = "fuzz_targets/wal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "engine_files"
+path = "fuzz_targets/engine_files.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "engine_wal"
+path = "fuzz_targets/engine_wal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "filter_json"
+path = "fuzz_targets/filter_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "schema_json"
+path = "fuzz_targets/schema_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "server"
+path = "fuzz_targets/server.rs"
+test = false
+doc = false
+bench = false
