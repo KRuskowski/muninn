@@ -6,9 +6,9 @@ The `muninn` command runs the HTTP server or works on a data directory directly.
 {{#include ../../samples/cli-help/muninn.txt}}
 ```
 
-`import`, `search`, `stats` and `compact` open the data directory themselves, so they cannot run while a server (or another program) has the same directory open; they fail with an "already open" error. All commands exit with status 0 on success and 1 on an error (with the message on standard error), and 2 when the command line itself is wrong.
+`import`, `search`, `stats`, `compact`, `restore` and `check` open the data directory themselves, so they cannot run while a server (or another program) has the same directory open; they fail with an "already open" error. `backup` asks the running server instead. All commands exit with status 0 on success and 1 on an error (with the message on standard error), and 2 when the command line itself is wrong; `check` exits with 1 when it finds problems and 2 when it cannot run.
 
-The options `--data`, `--durability`, `--sync-interval-ms`, `--memtable-max-docs` and `--no-auto-compact` are shared by every command; see [Configuration](configuration.md).
+The options `--data`, `--durability`, `--sync-interval-ms`, `--memtable-max-docs` and `--no-auto-compact` are shared by `serve`, `import`, `search`, `stats` and `compact`; see [Configuration](configuration.md).
 
 ## muninn serve
 
@@ -45,3 +45,27 @@ The output is the same JSON as the HTTP search response. See [Getting started on
 ```text
 {{#include ../../samples/cli-help/compact.txt}}
 ```
+
+## muninn backup
+
+```text
+{{#include ../../samples/cli-help/backup.txt}}
+```
+
+See [Backups and restore](../operations/backups.md).
+
+## muninn restore
+
+```text
+{{#include ../../samples/cli-help/restore.txt}}
+```
+
+See [Restoring](../operations/backups.md#restoring).
+
+## muninn check
+
+```text
+{{#include ../../samples/cli-help/check.txt}}
+```
+
+See [Checking data on disk](../operations/backups.md#checking-data-on-disk).

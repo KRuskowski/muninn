@@ -108,7 +108,7 @@ curl -sS -X POST -H "$J" localhost:7700/v1/collections/docs/search \
   -d '{"vector": [0.1, 0.2, 0.3], "text": "hello", "filter": {"eq": {"lang": "en"}}, "with_payload": true}'
 ```
 
-The server listens on 127.0.0.1 only; before exposing it, read [Running the server](https://kruskowski.github.io/muninn/operations/server.html). More: [Getting started with the HTTP server](https://kruskowski.github.io/muninn/getting-started/http.html), [on the command line](https://kruskowski.github.io/muninn/getting-started/cli.html), [in Python](https://kruskowski.github.io/muninn/getting-started/python.html), and the [HTTP API reference](docs/API.md).
+The server listens on 127.0.0.1 only; before exposing it, read [Running the server](https://kruskowski.github.io/muninn/operations/server.html). More: [Getting started with the HTTP server](https://kruskowski.github.io/muninn/getting-started/http.html), [on the command line](https://kruskowski.github.io/muninn/getting-started/cli.html), [in Python](https://kruskowski.github.io/muninn/getting-started/python.html), and the [HTTP API reference](docs/API.md). In production: [Backups and restore](https://kruskowski.github.io/muninn/operations/backups.html) (consistent backups of a running server, `muninn check`) and [Monitoring](https://kruskowski.github.io/muninn/operations/monitoring.html) (Prometheus `/metrics`).
 
 ## Performance
 

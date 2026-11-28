@@ -1,0 +1,4 @@
+muninn_backups_total{result="ok"} 2
+muninn_backups_total{result="error"} 0
+muninn_collection_documents{collection="notes"} 2
+muninn_collection_segments{collection="notes"} 0

@@ -8,11 +8,11 @@ Every interface reports the same kinds of error, with a message that says exactl
 |---|---|---|---|---|
 | `invalid_argument` | 400 | `InvalidArgument`, `DimensionMismatch` | `InvalidArgumentError` | malformed JSON, unknown keys, a vector of the wrong dimension, an invalid schema or filter, an undeclared text or filterable field |
 | `unauthenticated` | 401 | | | an API key is set and the request lacks it or has a wrong one |
-| `forbidden` | 403 | | | the `Host` or `Origin` header names a host that is not allowed |
+| `forbidden` | 403 | | | the `Host` or `Origin` header names a host that is not allowed; a backup while backups through the server are off, or into a path outside `--backup-dir` |
 | `not_found` | 404 | `NotFound` | `NotFoundError` | unknown collection, document or route |
 | `method_not_allowed` | 405 | | | the route exists, but not with this method |
 | `request_timeout` | 408 | | | the body did not arrive within `--body-timeout`, or a bulk import paused longer than `--bulk-idle-timeout` |
-| `already_exists` | 409 | `AlreadyExists` | `AlreadyExistsError` | creating a collection whose name is taken |
+| `already_exists` | 409 | `AlreadyExists` | `AlreadyExistsError` | creating a collection whose name is taken; a backup or restore into a directory that is not empty |
 | `payload_too_large` | 413 | | | the body exceeds `--body-limit`, or a bulk line exceeds `--bulk-line-limit` |
 | `unsupported_media_type` | 415 | | | a body without `Content-Type: application/json` |
 | `internal` | 500 | `Io`, `Corrupt`, `Unsupported` | `StorageError`, `CorruptionError`, `UnsupportedError` | disk errors, damaged files, data written by a newer muninn, a collection that could not be opened |

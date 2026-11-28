@@ -5,8 +5,9 @@
 #
 # Checks that the image's default command refuses to start without an
 # API key, then starts it with an API key and an extra allowed host and
-# checks: the reported version; that the API key and
-# the Host check are enforced; that the non-root user can write to the
+# checks: the reported version; that the API key and the Host check
+# are enforced (also on /metrics); that backups over HTTP are off by
+# default; that the non-root user can write to the
 # /data volume and the data survives a restart; and that `docker stop`
 # shuts the server down cleanly. PLATFORM (e.g. linux/arm64) runs a
 # foreign image under emulation (QEMU binfmt), which is slow but works.
@@ -81,6 +82,15 @@ json=(-H 'Content-Type: application/json')
   = 200 ] || fail "MUNINN_ALLOWED_HOSTS was not applied"
 [ "$(status "${auth[@]}" -H 'Host: evil.test' "$base/v1/collections")" \
   = 403 ] || fail "a request for another host was not refused"
+
+# Optional features are off by default: backups over HTTP need
+# --backup-dir. Metrics are guarded like every endpoint.
+[ "$(status "${auth[@]}" "${json[@]}" -X POST -d '{"path": "smoke"}' \
+  "$base/v1/backup")" = 403 ] || fail "backups over HTTP are on by default"
+[ "$(status "$base/metrics")" = 401 ] ||
+  fail "/metrics answered without the API key"
+metrics=$(curl -fsS "${auth[@]}" "$base/metrics")
+grep -q '^# TYPE muninn_' <<<"$metrics" || fail "no muninn metrics: $metrics"
 
 # Writes go to the volume as the non-root user and survive a restart.
 [ "$(status "${auth[@]}" "${json[@]}" -X PUT \

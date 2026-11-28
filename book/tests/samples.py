@@ -4,8 +4,9 @@
 The guide includes its commands and their output from book/samples/, so
 what this script checks is exactly what readers see:
 
-- http/, security/: shell commands (mostly curl) run in order against a
-  real `muninn serve` on a free port; `00-serve.sh` starts the server.
+- http/, security/, ops/: shell commands (mostly curl) run in order
+  against a real `muninn serve` on a free port; `00-serve.sh` starts the
+  server.
 - cli/: `muninn` commands run in order in a fresh directory.
 - filters/: each `NN-*.json` filter is used in a search of the products
   in `products.jsonl`; the matching ids must equal `NN-*.ids`.
@@ -393,6 +394,7 @@ def main():
     "http": lambda: shell_suite("http", env, a.bless),
     "security": lambda: shell_suite("security", env, a.bless),
     "cli": lambda: shell_suite("cli", env, a.bless),
+    "ops": lambda: shell_suite("ops", env, a.bless),
     "filters": lambda: filters_suite(env, a.bless),
     "rust": lambda: rust_suite(bin_dir, env, a.bless),
     "python": lambda: python_suite(env, a.bless, a.require_python),
