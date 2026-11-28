@@ -21,10 +21,10 @@ Every file is written under a temporary name, put on disk and then renamed, so a
 
 ## Rules
 
-- **One program at a time.** The `LOCK` file stops a second program from opening the same directory; it gets an "already open" error. Stop the server before using `muninn import`, `search`, `stats` or `compact` on its directory.
+- **One program at a time.** The `LOCK` file stops a second program from opening the same directory; it gets an "already open" error. Stop the server before using `muninn import`, `search`, `stats`, `compact`, `check` or `restore` on its directory (`muninn backup` asks the running server instead).
 - **Use a local disk.** muninn relies on memory-mapped files, file locks and fsync behaving as on a local file system (ext4, XFS, NTFS and the like). Network file systems (NFS, SMB) often do not, and are not supported.
 - **Do not change files by hand.** Do not delete, edit or copy individual files of a collection. To remove a collection, drop it (`DELETE /v1/collections/{name}`, `Database::drop_collection`). If you need the disk space back, compact.
-- **Do not copy it while it is open** and call that a backup: the copy can mix files from before and after a flush. See [Backups and restore](backups.md).
+- **Do not copy it while it is open** and call that a backup: the copy can mix files from before and after a flush. Use `muninn backup`, which is consistent also while the database runs; see [Backups and restore](backups.md).
 
 Files muninn no longer needs are deleted as soon as the change that replaced them is safely on disk: right after a merge for merged-away segments, right after a flush for the log. On Windows, a file that a running search is still reading cannot be deleted; it goes at the next flush, merge or restart instead.
 

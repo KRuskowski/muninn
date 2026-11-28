@@ -2,7 +2,7 @@
 
 ## Database options
 
-These apply to every collection of a database. In Rust they are the fields of `muninn::Options` (with builder methods for the common ones); the command line and the server take the first ones as flags; in Python they are keyword arguments of `Database` (planned, see [#33](https://github.com/KRuskowski/muninn/issues/33)).
+These apply to every collection of a database. In Rust they are the fields of `muninn::Options` (with builder methods for the common ones); the command line and the server take the first ones as flags; in Python they are keyword arguments of `Database` (or fields of `muninn_db.Options`); a value out of range raises `InvalidArgumentError`.
 
 | Rust `Options` | command line | Python | default | meaning |
 |---|---|---|---|---|
@@ -41,12 +41,12 @@ Everything else is per collection and fixed in its [schema](../concepts/schema.m
 
 ## Server options
 
-`muninn serve` adds the address, the API key, the allowed host names, request limits, timeouts, the number of network threads and the log level; see [the command-line reference](cli.md#muninn-serve) for the full list with defaults, and [Running the server](../operations/server.md) for what they protect against.
+`muninn serve` adds the address, the API key, the allowed host names, request limits, timeouts, the number of network threads, the log level and the directory backups through the server may be written to (`--backup-dir`); see [the command-line reference](cli.md#muninn-serve) for the full list with defaults, and [Running the server](../operations/server.md) for what they protect against.
 
 ## Environment variables
 
 | variable | used by | meaning |
 |---|---|---|
-| `MUNINN_API_KEY` | `muninn serve` | the API key every request must send (`Authorization: Bearer <key>`); same as `--api-key`, but not visible in the process list |
+| `MUNINN_API_KEY` | `muninn serve`, `muninn backup` | the API key every request must send (`Authorization: Bearer <key>`), and the key `muninn backup` sends to a running server; same as `--api-key`, but not visible in the process list |
 | `MUNINN_ISA` | everything | limits the processor instructions used for vector comparisons to `scalar`, `avx2`, `avx512` or `neon`, for troubleshooting and comparisons; by default the fastest available is used |
 | `RAYON_NUM_THREADS` | everything | threads used for searches and index builds; default one per CPU core |

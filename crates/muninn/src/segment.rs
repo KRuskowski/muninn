@@ -93,6 +93,8 @@ pub(crate) struct Segment {
   pub stored: PayloadStore,
   pub ids: FrozenIdMap,
   pub pindex: Option<FrozenIndex>,
+  /// Bytes of the segment's files on disk (tombstones not included).
+  pub bytes: u64,
   /// The manifest entry, without tombstones (tracked by the engine).
   pub entry: SegmentEntry,
 }
@@ -496,6 +498,10 @@ impl Segment {
       }
       Some(p)
     };
+    let mut bytes = 0;
+    for name in entry.files.values() {
+      bytes += std::fs::metadata(dir.join(name))?.len();
+    }
     let mut entry = entry.clone();
     entry.tombstones = None;
     Ok(Segment {
@@ -506,6 +512,7 @@ impl Segment {
       stored,
       ids,
       pindex,
+      bytes,
       entry,
     })
   }

@@ -28,9 +28,14 @@ Options:
           Do not merge on-disk segments in the background
 
       --addr <ADDR>
-          Address to listen on. Keep 127.0.0.1 unless the port is protected by a firewall, and then also set an API key
+          Address to listen on. Keep 127.0.0.1 unless the port is protected by a firewall. Any other address needs an API key (or --insecure-no-auth)
           
           [default: 127.0.0.1:7700]
+
+      --insecure-no-auth
+          Listen on a non-loopback address without an API key. Anyone who can reach the port can then read and change all data
+          
+          [env: MUNINN_INSECURE_NO_AUTH]
 
       --api-key <API_KEY>
           Require "Authorization: Bearer KEY" on every request except /v1/health. Prefer the environment variable: command lines are visible to other users
@@ -38,7 +43,9 @@ Options:
           [env: MUNINN_API_KEY]
 
       --allowed-host <HOST>
-          Also accept this host name in Host and Origin headers (repeatable; "*" accepts any). localhost, 127.0.0.1, ::1 and the --addr host are always accepted
+          Also accept this host name in Host and Origin headers (repeatable or comma-separated; "*" accepts any). localhost, 127.0.0.1, ::1 and the --addr host are always accepted
+          
+          [env: MUNINN_ALLOWED_HOSTS]
 
       --body-limit <SIZE>
           Largest request body, e.g. 1048576, 512KiB, 16MiB
@@ -108,6 +115,9 @@ Options:
           - debug: Also every request
           
           [default: info]
+
+      --backup-dir <DIR>
+          Allow backups through POST /v1/backup, written into this directory (created if missing). Without it the endpoint is turned off
 
   -h, --help
           Print help (see a summary with '-h')

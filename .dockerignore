@@ -1,0 +1,9 @@
+# Keep the build context small; the prebuilt stage needs dist/docker.
+.git
+target
+dist/*
+!dist/docker
+**/*.rs.bk
+python/dist
+**/__pycache__
+**/.venv

@@ -81,8 +81,13 @@ fn coded_build_recall_with_outliers() {
           "{outliers} outliers x{mag} {metric:?} ef {ef}: bulk {rb:.4} \
            chunked {rc:.4}"
         );
+        // With many huge outliers under Dot, recall is around 0.7 for
+        // both builds and varies between parallel builds by several
+        // points; the collapse this test guards against costs far more
+        // (0.26 vs 0.99 before codes were clipped).
+        let margin = if outliers > 1 { 0.1 } else { 0.03 };
         assert!(
-          rb >= rc - 0.03,
+          rb >= rc - margin,
           "{outliers} outliers x{mag} {metric:?} ef {ef}: bulk {rb:.4} \
            vs chunked {rc:.4}"
         );

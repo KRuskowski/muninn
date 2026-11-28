@@ -1,12 +1,12 @@
 # Getting started in Python
 
-> **To be checked when the Python package lands.** The Python bindings are being written in [#33](https://github.com/KRuskowski/muninn/issues/33). This chapter follows their planned API, and its samples have not been run yet: the guide's test script runs them automatically as soon as `muninn_db` is installed. Names and details may still change.
-
-Install the package (published on PyPI as `muninn-db`, imported as `muninn_db`):
+Install the package (published on PyPI as `muninn-db` from the 1.0.0 release on, imported as `muninn_db`; until then, [build it from source](../installation.md#python-package)):
 
 ```sh
 pip install muninn-db
 ```
+
+Every sample on this page is run by muninn's test suite, and the output shown is what it printed. The package's own README (`python/README.md`) documents every method and argument.
 
 ## Open a database and create a collection
 
@@ -50,8 +50,12 @@ Vectors can be numpy arrays. For many documents, pass columns instead of dicts: 
 {{#include ../../samples/python/numpy_columns.py:batch}}
 ```
 
-The bindings release Python's global interpreter lock while they search and write, so searches from several Python threads run in parallel.
+A float32 array is read directly from its memory; other arrays and lists are converted first. Every `upsert` call is atomic unless you pass `batch_size`, which makes each batch of that many documents atomic instead.
+
+## Threads and processes
+
+The bindings release Python's global interpreter lock while they search and write, so searches from several Python threads run in parallel. A database directory can be open in one process at a time. A child process created with `fork` cannot use the parent's `Database` (it raises `ForkedProcessError`); open the database in the process that uses it, and start child processes with the `"spawn"` or `"forkserver"` method if they need it.
 
 ## Errors
 
-Failures raise exceptions derived from `muninn_db.MuninnError`, for example for a vector of the wrong dimension or a filter on an undeclared field. Their messages are the same as the [HTTP API's](../reference/errors.md).
+Failures raise exceptions derived from `muninn_db.MuninnError`, most also from the built-in exception that fits: `InvalidArgumentError` (a `ValueError`) for a vector of the wrong dimension or a filter on an undeclared field, `NotFoundError` (a `LookupError`) for an unknown collection, `AlreadyExistsError`, `CorruptionError`, `UnsupportedError` for data written by a newer muninn, `UnavailableError`, `DatabaseClosedError`, `ForkedProcessError`, and `StorageError` (an `OSError`) with `DatabaseLockedError` for a directory open elsewhere. Wrong Python types raise `TypeError`. The messages are the same as the [HTTP API's](../reference/errors.md).
