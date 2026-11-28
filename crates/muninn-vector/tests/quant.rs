@@ -55,19 +55,19 @@ fn check_hnsw(dim: usize, metric: Metric, q: Quantization, min: f64) {
   let spread = if q == Quantization::Binary { 1.0 } else { 0.35 };
   let d = data_with(dim, spread);
   let oracle = FlatIndex::from_vectors(dim, metric, &d.data).unwrap();
-  let params = HnswParams::default().with_quantization(q);
+  let params = HnswParams::default().quantization(q);
   let idx = HnswIndex::build(dim, metric, params, &d.data).unwrap();
   let stats = idx.stats();
   assert!(stats.code_bytes > 0);
   let mut line =
     format!("hnsw {q:?} {metric:?} dim {dim} spread {spread} recall@{K}:");
   for rerank in [K, 2 * K, 4 * K, 8 * K, 16 * K] {
-    let p = SearchParams::new(K).with_ef(64).with_rerank(rerank);
+    let p = SearchParams::new(K).ef(64).rerank(rerank);
     line +=
       &format!(" rerank={rerank}:{:.4}", mean_recall(&d, &oracle, &idx, p));
   }
   // Default re-rank depth.
-  let r = mean_recall(&d, &oracle, &idx, SearchParams::new(K).with_ef(64));
+  let r = mean_recall(&d, &oracle, &idx, SearchParams::new(K).ef(64));
   println!("{line} default:{r:.4} codes {} B", stats.code_bytes);
   assert!(r >= min, "{q:?} {metric:?} recall {r}");
 
@@ -113,7 +113,7 @@ fn hnsw_binary_l2_recall_with_rerank() {
 #[test]
 fn quantised_hnsw_filtered_search_returns_only_passing() {
   let d = data(64);
-  let params = HnswParams::default().with_quantization(Quantization::Sq8);
+  let params = HnswParams::default().quantization(Quantization::Sq8);
   let idx = HnswIndex::build(64, Metric::L2, params, &d.data).unwrap();
   let oracle = FlatIndex::from_vectors(64, Metric::L2, &d.data).unwrap();
   for fraction in [0.3, 0.05, 0.005] {
@@ -176,8 +176,8 @@ fn quantised_index_grows_one_insert_at_a_time() {
   let c = Clusters::new(32, 16, 0.35, 40);
   let data = c.sample(3000, 41);
   let params = HnswParams::default()
-    .with_quantization(Quantization::Sq8)
-    .with_ef_construction(64);
+    .quantization(Quantization::Sq8)
+    .ef_construction(64);
   let mut idx = HnswIndex::new(32, Metric::L2, params).unwrap();
   let mut flat = FlatIndex::new(32, Metric::L2);
   flat.quantize(Quantization::Sq8);
@@ -234,7 +234,7 @@ fn sq8_index_keeps_recall_with_outliers() {
       assert!(exact >= outliers && exact <= outliers + n / 100, "{exact}");
       let flat = FlatIndex::from_vectors(dim, metric, &d).unwrap();
       for ef in [32, 64] {
-        let sp = SearchParams::new(10).with_ef(ef);
+        let sp = SearchParams::new(10).ef(ef);
         let (mut rq, mut rf) = (0.0, 0.0);
         for q in qs.chunks_exact(dim) {
           let t = flat.search(q, &sp, None).unwrap();
@@ -251,7 +251,7 @@ fn sq8_index_keeps_recall_with_outliers() {
         );
       }
       if metric == Metric::L2 {
-        let sp = SearchParams::new(1).with_ef(256);
+        let sp = SearchParams::new(1).ef(256);
         for &row in rows.iter().take(40) {
           let q: Vec<f32> = d[row * dim..(row + 1) * dim]
             .iter()
@@ -336,7 +336,7 @@ fn old_min_max_sq8_file_is_refitted_on_open() {
   for j in 0..dim {
     d[17 * dim + j] = if j % 2 == 0 { 1e4 } else { -1e4 };
   }
-  let p = HnswParams::default().with_quantization(Quantization::Sq8);
+  let p = HnswParams::default().quantization(Quantization::Sq8);
   let idx = HnswIndex::build(dim, Metric::L2, p, &d).unwrap();
   let buf = idx.write_to(AlignedBuf::new()).unwrap();
   let t = sections(buf.as_slice());
@@ -397,7 +397,7 @@ fn old_min_max_sq8_file_is_refitted_on_open() {
   let flat = FlatIndex::from_vectors(dim, Metric::L2, &d).unwrap();
   let qs = c.sample(100, 77);
   let rec = |ix: &HnswIndex, fl: &FlatIndex| {
-    let sp = SearchParams::new(10).with_ef(64);
+    let sp = SearchParams::new(10).ef(64);
     let mut r = 0.0;
     for q in qs.chunks_exact(dim) {
       let t = fl.search(q, &sp, None).unwrap();
@@ -431,7 +431,7 @@ fn bad_sq8_sections_are_rejected() {
   for j in 0..dim {
     d[17 * dim + j] = 1e4;
   }
-  let p = HnswParams::default().with_quantization(Quantization::Sq8);
+  let p = HnswParams::default().quantization(Quantization::Sq8);
   let idx = HnswIndex::build(dim, Metric::L2, p, &d).unwrap();
   assert_eq!(idx.stats().exact_rows, 1);
   let buf = idx.write_to(AlignedBuf::new()).unwrap();
@@ -494,7 +494,7 @@ fn sparse_data_keeps_sq8_codes() {
       idx.stats().exact_rows
     );
     let flat = FlatIndex::from_vectors(dim, Metric::L2, &d).unwrap();
-    let sp = SearchParams::new(10).with_ef(64);
+    let sp = SearchParams::new(10).ef(64);
     let (mut rq, mut rf) = (0.0, 0.0);
     for q in qs.chunks_exact(dim) {
       let t = flat.search(q, &sp, None).unwrap();

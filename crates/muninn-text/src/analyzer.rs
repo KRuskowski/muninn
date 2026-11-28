@@ -34,6 +34,7 @@ use crate::porter;
 
 /// Which stemmer an analyzer applies.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum StemmerChoice {
   /// No stemming.
   #[default]
@@ -47,6 +48,7 @@ pub enum StemmerChoice {
 
 /// Analysis settings. Stored in the index file.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct AnalyzerConfig {
   /// Fold Latin diacritics to base letters and drop combining marks.
   pub fold_diacritics: bool,
@@ -72,6 +74,30 @@ impl Default for AnalyzerConfig {
 }
 
 impl AnalyzerConfig {
+  /// Sets [`AnalyzerConfig::fold_diacritics`].
+  pub fn fold_diacritics(mut self, on: bool) -> Self {
+    self.fold_diacritics = on;
+    self
+  }
+
+  /// Sets [`AnalyzerConfig::english_stop_words`].
+  pub fn english_stop_words(mut self, on: bool) -> Self {
+    self.english_stop_words = on;
+    self
+  }
+
+  /// Sets [`AnalyzerConfig::stemmer`].
+  pub fn stemmer(mut self, stemmer: StemmerChoice) -> Self {
+    self.stemmer = stemmer;
+    self
+  }
+
+  /// Sets [`AnalyzerConfig::max_token_bytes`].
+  pub fn max_token_bytes(mut self, n: u16) -> Self {
+    self.max_token_bytes = n;
+    self
+  }
+
   /// English: diacritic folding, stop words and Porter stemming.
   pub fn english() -> Self {
     Self {

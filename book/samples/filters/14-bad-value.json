@@ -1,0 +1,1 @@
+{"and": [{"eq": {"category": "lighting"}}, {"range": {"price": {"gte": "10"}}}]}

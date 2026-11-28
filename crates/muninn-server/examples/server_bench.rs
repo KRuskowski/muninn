@@ -258,9 +258,9 @@ async fn http_load(
 
 fn schema(dim: usize) -> Schema {
   Schema::vector(VectorField::hnsw(dim, Metric::Cosine))
-    .with_text_fields(["body"])
-    .with_filterable(FieldSpec::keyword("lang"))
-    .with_filterable(FieldSpec::integer("n"))
+    .text_fields(["body"])
+    .filterable(FieldSpec::keyword("lang"))
+    .filterable(FieldSpec::integer("n"))
 }
 
 fn main() {

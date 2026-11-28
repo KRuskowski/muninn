@@ -22,6 +22,7 @@ use crate::scalar;
 ///   the integer kernels when present.
 /// - `Scalar`: always available.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum Isa {
   /// Portable Rust, see [`crate::scalar`].
   Scalar,
@@ -34,8 +35,10 @@ pub enum Isa {
 }
 
 impl Isa {
-  /// Every instruction set, lowest first.
-  pub const ALL: [Isa; 4] = [Isa::Scalar, Isa::Neon, Isa::Avx2, Isa::Avx512];
+  /// Every instruction set, lowest first. A slice rather than an array,
+  /// so that adding an instruction set does not change its type.
+  pub const ALL: &'static [Isa] =
+    &[Isa::Scalar, Isa::Neon, Isa::Avx2, Isa::Avx512];
 
   /// Short lowercase name, as accepted by `MUNINN_ISA`.
   pub fn name(self) -> &'static str {
@@ -51,7 +54,8 @@ impl Isa {
   pub fn parse(name: &str) -> Option<Isa> {
     let name = name.trim();
     Isa::ALL
-      .into_iter()
+      .iter()
+      .copied()
       .find(|isa| isa.name().eq_ignore_ascii_case(name))
   }
 
@@ -179,7 +183,8 @@ pub(crate) fn select(
   supported: impl Fn(Isa) -> bool,
 ) -> Isa {
   Isa::ALL
-    .into_iter()
+    .iter()
+    .copied()
     .rev()
     .filter(|&isa| requested.is_none_or(|cap| isa <= cap))
     .find(|&isa| isa == Isa::Scalar || supported(isa))

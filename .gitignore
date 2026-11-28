@@ -1,6 +1,7 @@
 /target
 **/*.rs.bk
 .stage-result.json
+/book/build
 # Python bindings: maturin develop output and caches.
 __pycache__/
 .pytest_cache/

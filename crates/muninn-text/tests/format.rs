@@ -8,8 +8,8 @@ use common::{Reference, Rng, assert_same, random_query, zipf_corpus};
 use muninn_core::container::{Container, ContainerWriter, tag};
 use muninn_core::{AlignedBuf, BitSet, DocId, Error, Region};
 use muninn_text::{
-  Analyzer, AnalyzerConfig, CorpusStats, DELETED, FORMAT_VERSION, KIND,
-  MemTextIndex, MergeInput, Stemmer, TextIndex, TextSearcher,
+  Analyzer, AnalyzerConfig, CorpusStats, DELETED, MemTextIndex, MergeInput,
+  Stemmer, TEXT_KIND, TEXT_VERSION, TextIndex, TextSearcher,
 };
 
 fn mem_from(docs: &[(DocId, String)], analyzer: &Analyzer) -> MemTextIndex {
@@ -105,16 +105,22 @@ fn rejects_wrong_kind_version_and_truncation() {
   other.section(tag("meta"), b"x").unwrap();
   let other = other.finish().unwrap();
   assert!(TextIndex::open(Region::new(other)).is_err());
+  // A newer version is a file from a newer muninn, not damage.
   let mut v2 = buf.clone();
-  v2.as_mut_slice()[16..20]
-    .copy_from_slice(&(FORMAT_VERSION + 1).to_le_bytes());
+  v2.as_mut_slice()[16..20].copy_from_slice(&(TEXT_VERSION + 1).to_le_bytes());
   assert!(matches!(
     TextIndex::open(Region::new(v2)),
+    Err(Error::Unsupported(_))
+  ));
+  let mut v0 = buf.clone();
+  v0.as_mut_slice()[16..20].copy_from_slice(&0u32.to_le_bytes());
+  assert!(matches!(
+    TextIndex::open(Region::new(v0)),
     Err(Error::Corrupt(_))
   ));
   // A container of the right kind with sections missing.
   let mut empty =
-    ContainerWriter::new(AlignedBuf::new(), KIND, FORMAT_VERSION).unwrap();
+    ContainerWriter::new(AlignedBuf::new(), TEXT_KIND, TEXT_VERSION).unwrap();
   empty.section(tag("norms"), b"").unwrap();
   let empty = empty.finish().unwrap();
   assert!(TextIndex::open(Region::new(empty)).is_err());
@@ -483,7 +489,7 @@ fn reads_format_1_files() {
   }];
   let merged =
     TextIndex::merge(&input, v1.num_docs(), AlignedBuf::new()).unwrap();
-  assert_eq!(&merged.as_slice()[16..20], &FORMAT_VERSION.to_le_bytes());
+  assert_eq!(&merged.as_slice()[16..20], &TEXT_VERSION.to_le_bytes());
   assert_eq!(merged.as_slice(), bytes_of(&mem).as_slice());
 }
 

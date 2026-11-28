@@ -1,0 +1,34 @@
+Merge a collection's on-disk parts into one, dropping deleted data
+
+Usage: muninn compact [OPTIONS] --data <DIR> --collection <COLLECTION>
+
+Options:
+      --data <DIR>
+          Data directory (created if missing)
+
+      --durability <DURABILITY>
+          When writes are acknowledged
+
+          Possible values:
+          - each:  On disk before the write returns (safest)
+          - batch: On disk within --sync-interval-ms of returning
+          - none:  Left to the operating system (survives process crashes only)
+          
+          [default: each]
+
+      --sync-interval-ms <MS>
+          Longest delay before a write is on disk with --durability batch
+          
+          [default: 10]
+
+      --memtable-max-docs <N>
+          Documents kept in memory per collection before they are written to an on-disk segment (default 50000)
+
+      --no-auto-compact
+          Do not merge on-disk segments in the background
+
+      --collection <COLLECTION>
+          Collection to compact
+
+  -h, --help
+          Print help (see a summary with '-h')

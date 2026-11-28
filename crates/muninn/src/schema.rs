@@ -9,7 +9,14 @@ use serde_json::{Value, json};
 const SCHEMA_FORMAT: u64 = 1;
 
 /// What a collection stores and how it is indexed. Fixed at creation.
+///
+/// Build one with [`Schema::vector`] or [`Schema::text`] and the `with_*`
+/// methods, or parse it with [`Schema::from_json`]. New settings may be
+/// added in minor versions (with defaults that keep today's behaviour),
+/// so the struct cannot be built with a struct literal outside this
+/// crate; its fields can still be read and assigned.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Schema {
   /// The vector field, if documents carry vectors.
   pub vector: Option<VectorField>,
@@ -47,7 +54,7 @@ impl Schema {
   }
 
   /// Adds text fields.
-  pub fn with_text_fields<S: Into<String>>(
+  pub fn text_fields<S: Into<String>>(
     mut self,
     fields: impl IntoIterator<Item = S>,
   ) -> Self {
@@ -56,13 +63,13 @@ impl Schema {
   }
 
   /// Sets the analyzer.
-  pub fn with_analyzer(mut self, analyzer: AnalyzerConfig) -> Self {
+  pub fn analyzer(mut self, analyzer: AnalyzerConfig) -> Self {
     self.analyzer = analyzer;
     self
   }
 
   /// Declares a filterable payload field.
-  pub fn with_filterable(mut self, field: FieldSpec) -> Self {
+  pub fn filterable(mut self, field: FieldSpec) -> Self {
     self.filterable.push(field);
     self
   }
@@ -123,9 +130,25 @@ impl Schema {
       }
     }
     self.filter_schema()?;
-    if let StemmerChoice::Custom(name) = &self.analyzer.stemmer {
+    match &self.analyzer.stemmer {
+      StemmerChoice::None | StemmerChoice::PorterEnglish => {}
+      StemmerChoice::Custom(name) => {
+        return Err(Error::invalid(format!(
+          "custom stemmer {name:?} cannot be stored in a schema"
+        )));
+      }
+      other => {
+        return Err(Error::invalid(format!(
+          "stemmer {other:?} cannot be stored in a schema"
+        )));
+      }
+    }
+    if let Some(v) = &self.vector
+      && quant_name(v.quantization).is_none()
+    {
       return Err(Error::invalid(format!(
-        "custom stemmer {name:?} cannot be stored in a schema"
+        "quantization {:?} cannot be stored in a schema",
+        v.quantization
       )));
     }
     muninn_text::Analyzer::new(self.analyzer.clone())?;
@@ -164,7 +187,8 @@ impl Schema {
         "dim": v.dim,
         "metric": metric_name(v.metric),
         "index": index,
-        "quantization": quant_name(v.quantization),
+        // Unknown kinds are rejected by validate().
+        "quantization": quant_name(v.quantization).unwrap_or("unsupported"),
       })
     });
     let a = &self.analyzer;
@@ -172,7 +196,7 @@ impl Schema {
       StemmerChoice::None => "none",
       StemmerChoice::PorterEnglish => "porter_english",
       // Rejected by validate().
-      StemmerChoice::Custom(_) => "custom",
+      _ => "unsupported",
     };
     json!({
       "format": SCHEMA_FORMAT,
@@ -263,7 +287,15 @@ impl Schema {
   /// Parses the schema stored in a manifest; any problem means the file
   /// is damaged.
   pub(crate) fn from_stored(v: &Value) -> Result<Self> {
-    if v.get("format").and_then(Value::as_u64) != Some(SCHEMA_FORMAT) {
+    let format = v.get("format").and_then(Value::as_u64);
+    if let Some(f) = format.filter(|&f| f > SCHEMA_FORMAT) {
+      return Err(Error::newer_format(
+        "schema",
+        u32::try_from(f).unwrap_or(u32::MAX),
+        SCHEMA_FORMAT as u32,
+      ));
+    }
+    if format != Some(SCHEMA_FORMAT) {
       return Err(Error::corrupt("schema: bad format version"));
     }
     Self::from_json(v).map_err(|e| match e {
@@ -454,11 +486,12 @@ fn metric_name(m: Metric) -> &'static str {
   }
 }
 
-fn quant_name(q: Quantization) -> &'static str {
+fn quant_name(q: Quantization) -> Option<&'static str> {
   match q {
-    Quantization::None => "none",
-    Quantization::Sq8 => "sq8",
-    Quantization::Binary => "binary",
+    Quantization::None => Some("none"),
+    Quantization::Sq8 => Some("sq8"),
+    Quantization::Binary => Some("binary"),
+    _ => None,
   }
 }
 
@@ -472,7 +505,16 @@ fn parse_quant(s: &str) -> Option<Quantization> {
 }
 
 /// The vector field of a schema.
+///
+/// ```
+/// use muninn::{IndexKind, Metric, Quantization, VectorField};
+/// let f = VectorField::hnsw(384, Metric::Cosine)
+///   .index(IndexKind::hnsw(32, 400))
+///   .quantization(Quantization::Sq8);
+/// # let _ = f;
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct VectorField {
   /// Dimensions of every vector.
   pub dim: usize,
@@ -511,19 +553,30 @@ impl VectorField {
   }
 
   /// Sets the quantisation.
-  pub fn with_quantization(mut self, q: Quantization) -> Self {
+  pub fn quantization(mut self, q: Quantization) -> Self {
     self.quantization = q;
+    self
+  }
+
+  /// Sets the index kind, for example HNSW with other parameters.
+  pub fn index(mut self, index: IndexKind) -> Self {
+    self.index = index;
     self
   }
 }
 
-/// How segment vectors are indexed.
+/// How segment vectors are indexed. More kinds may be added in minor
+/// versions, so a `match` needs a catch-all arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum IndexKind {
   /// Exact scan. Best below roughly 50 000 vectors per collection.
   Flat,
   /// HNSW graph: approximate, fast at any size. Segments smaller than
-  /// [`crate::Options::hnsw_min_docs`] are still scanned exactly.
+  /// [`crate::Options::hnsw_min_docs`] are still scanned exactly. Build
+  /// it with [`IndexKind::hnsw`]; more parameters may be added, so
+  /// patterns need `..`.
+  #[non_exhaustive]
   Hnsw {
     /// Neighbours per node (level 0 keeps `2 * m`).
     m: usize,
@@ -532,8 +585,18 @@ pub enum IndexKind {
   },
 }
 
+impl IndexKind {
+  /// HNSW with `m` neighbours per node and candidate-list size
+  /// `ef_construction` during construction (the defaults are 16 and
+  /// 200, see [`VectorField::hnsw`]).
+  pub fn hnsw(m: usize, ef_construction: usize) -> Self {
+    Self::Hnsw { m, ef_construction }
+  }
+}
+
 /// A payload field declared for filtering.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FieldSpec {
   /// Dot-separated path into the payload, e.g. `"meta.lang"`.
   pub name: String,
@@ -542,6 +605,14 @@ pub struct FieldSpec {
 }
 
 impl FieldSpec {
+  /// A field of `kind` at path `name`.
+  pub fn new(name: impl Into<String>, kind: FieldKind) -> Self {
+    Self {
+      name: name.into(),
+      kind,
+    }
+  }
+
   /// A keyword (exact string match) field.
   pub fn keyword(name: impl Into<String>) -> Self {
     Self {
@@ -575,8 +646,10 @@ impl FieldSpec {
   }
 }
 
-/// Value type of a [`FieldSpec`].
+/// Value type of a [`FieldSpec`]. More types may be added in minor
+/// versions, so a `match` needs a catch-all arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FieldKind {
   /// Strings matched exactly.
   Keyword,
@@ -625,15 +698,14 @@ mod tests {
   #[test]
   fn json_round_trip() {
     let s = Schema::vector(
-      VectorField::hnsw(64, Metric::Cosine)
-        .with_quantization(Quantization::Sq8),
+      VectorField::hnsw(64, Metric::Cosine).quantization(Quantization::Sq8),
     )
-    .with_text_fields(["title", "body"])
-    .with_analyzer(AnalyzerConfig::english())
-    .with_filterable(FieldSpec::keyword("lang"))
-    .with_filterable(FieldSpec::integer("year"))
-    .with_filterable(FieldSpec::float("price"))
-    .with_filterable(FieldSpec::boolean("meta.ok"));
+    .text_fields(["title", "body"])
+    .analyzer(AnalyzerConfig::english())
+    .filterable(FieldSpec::keyword("lang"))
+    .filterable(FieldSpec::integer("year"))
+    .filterable(FieldSpec::float("price"))
+    .filterable(FieldSpec::boolean("meta.ok"));
     s.validate().unwrap();
     assert_eq!(Schema::from_json(&s.to_json()).unwrap(), s);
     let t = Schema::text(["a"]);
@@ -668,7 +740,7 @@ mod tests {
     assert_eq!(
       s,
       Schema::vector(VectorField::hnsw(3, Metric::Cosine))
-        .with_text_fields(["title"])
+        .text_fields(["title"])
     );
     // The stored form needs its format version.
     assert!(matches!(

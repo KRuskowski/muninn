@@ -13,9 +13,9 @@ use crate::value::key_f64;
 use crate::{FieldType, Schema};
 
 /// Container kind of a frozen payload index.
-pub(crate) const KIND: [u8; 8] = tag("pindex");
+pub const PINDEX_KIND: [u8; 8] = tag("pindex");
 /// Format version; bump on any change.
-pub(crate) const VERSION: u32 = 1;
+pub const PINDEX_VERSION: u32 = 1;
 /// `u64`s per field record in the `fields` section.
 pub(crate) const RECORD: usize = 12;
 /// Entries per chunk when streaming numeric columns.
@@ -142,7 +142,7 @@ pub(crate) fn write_index<W: Write>(
   if doc_count > u32::MAX as usize {
     return Err(Error::invalid("too many documents for one index"));
   }
-  let mut w = ContainerWriter::new(out, KIND, VERSION)?;
+  let mut w = ContainerWriter::new(out, PINDEX_KIND, PINDEX_VERSION)?;
   let mut table: Vec<u64> = Vec::with_capacity(schema.len() * RECORD);
   let mut names: Vec<u8> = Vec::new();
   for (i, def) in schema.fields().iter().enumerate() {

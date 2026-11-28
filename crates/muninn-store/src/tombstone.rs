@@ -31,6 +31,7 @@ pub const TOMBSTONE_VERSION: u32 = 1;
 
 /// A tombstone file's contents.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Tombstones {
   /// The segment the deletes belong to.
   pub segment_id: u64,
@@ -88,9 +89,26 @@ pub fn write_tombstones(
 
 /// Reads and fully verifies a tombstone file.
 pub fn read_tombstones(path: &Path) -> Result<Tombstones> {
-  let c =
-    Container::open_kind(map_file(path)?, TOMBSTONE_KIND, TOMBSTONE_VERSION)?;
+  // The checksum is checked before the version, so that a damaged version
+  // field is reported as damage, not as a file from a newer muninn.
+  let c = Container::open(map_file(path)?)?;
+  if c.kind() != TOMBSTONE_KIND {
+    return Err(Error::corrupt("not a tombstone file"));
+  }
   c.verify_checksum()?;
+  if c.version() > TOMBSTONE_VERSION {
+    return Err(Error::newer_format(
+      "tombstone",
+      c.version(),
+      TOMBSTONE_VERSION,
+    ));
+  }
+  if c.version() != TOMBSTONE_VERSION {
+    return Err(Error::corrupt(format!(
+      "tombstone format version {} is not supported",
+      c.version()
+    )));
+  }
   let meta_r = c.section(tag("meta"))?;
   let meta = meta_r.cast::<u64>()?;
   if meta.len() != 4 {
@@ -117,8 +135,10 @@ pub fn read_tombstones(path: &Path) -> Result<Tombstones> {
 }
 
 /// The newest valid tombstone file of `segment_id` in `dir`, with its file
-/// name. Unreadable or corrupt versions are skipped in favour of older
-/// ones; a file whose contents disagree with its name counts as corrupt.
+/// name. Corrupt versions are skipped in favour of older ones (a file whose
+/// contents disagree with its name counts as corrupt); I/O errors and
+/// files from a newer muninn ([`Error::Unsupported`]) are returned, since
+/// falling back past them could bring deleted documents back.
 pub fn latest_tombstones(
   dir: &Path,
   segment_id: u64,
@@ -138,7 +158,8 @@ pub fn latest_tombstones(
       Ok(t) if t.version == v && t.segment_id == segment_id => {
         return Ok(Some((name, t)));
       }
-      _ => continue,
+      Ok(_) | Err(Error::Corrupt(_)) => continue,
+      Err(e) => return Err(e),
     }
   }
   Ok(None)

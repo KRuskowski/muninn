@@ -1,5 +1,9 @@
 //! Durable storage.
 //!
+//! A component of [muninn](https://crates.io/crates/muninn-db), an embedded
+//! vector database and full-text search engine. Applications normally
+//! depend on `muninn-db`, which re-exports this crate as `muninn::store`.
+//!
 //! Scope of this crate (see `docs/ARCHITECTURE.md`): the write-ahead log,
 //! memory-mapped immutable files exposed as [`muninn_core::Region`]s,
 //! the user-id to [`muninn_core::DocId`] map, document payload storage,
@@ -21,6 +25,10 @@
 //! [`fs`] and [`advise`]); on Windows a memory-mapped file cannot be
 //! deleted until it is unmapped, so [`ManifestStore::gc`] skips files that
 //! are still in use there.
+
+// Every public item is documented. A warning locally; CI and
+// scripts/check.sh run clippy with `-D warnings`, which makes it an error.
+#![warn(missing_docs)]
 
 pub mod fs;
 mod hash;
