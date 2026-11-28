@@ -364,13 +364,31 @@ jobs:
       (needs.meta.outputs.python == 'false' ||
        (needs.wheels.result == 'success' && needs.sdist.result == 'success'))
     runs-on: ubuntu-24.04
+    # Docker Hub credentials (secret DOCKERHUB_TOKEN, variable
+    # DOCKERHUB_USERNAME) live in this environment, limited to v* tags.
+    # Without them the image goes to ghcr.io only.
+    environment: dockerhub
     permissions:
       contents: read
       packages: write
     env:
       VERSION: ${{ needs.meta.outputs.version }}
+      GHCR_TAGS: ${{ needs.meta.outputs.docker_tags }}
+      DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Image tags (ghcr.io, plus Docker Hub when configured)
+        id: tags
+        shell: bash
+        run: |
+          set -euo pipefail
+          tags=$GHCR_TAGS
+          if [ -n "$DOCKERHUB_USERNAME" ]; then
+            hub=docker.io/${DOCKERHUB_USERNAME,,}/muninn
+            tags+=,$(sed "s#ghcr\.io/[^/,]*/muninn#$hub#g" <<<"$GHCR_TAGS")
+          fi
+          echo "tags=$tags" >>"$GITHUB_OUTPUT"
+          echo "pushing: $tags"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: binary-*-linux-gnu
@@ -383,13 +401,18 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - if: env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           build-args: BINARY=prebuilt
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ needs.meta.outputs.docker_tags }}
+          tags: ${{ steps.tags.outputs.tags }}
           labels: |
             org.opencontainers.image.title=muninn
             org.opencontainers.image.description=Embedded vector database and full-text search engine (HTTP server)

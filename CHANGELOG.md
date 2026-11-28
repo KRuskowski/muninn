@@ -4,6 +4,8 @@ All notable changes to muninn are recorded here, written for people who use muni
 
 ## Unreleased
 
+- The Docker image is also published on Docker Hub as `kruskowski/muninn` (the same image as `ghcr.io/kruskowski/muninn`), from 1.0.1 on.
+
 ## 1.0.1 - 2026-11-28
 
 - The Python package is published on PyPI as `muninn-vectordb`: install it with `pip install muninn-vectordb`, and keep writing `import muninn_db`. PyPI refused the name `muninn-db` as too similar to an existing project, so 1.0.0 did not reach PyPI; 1.0.1 is the first version there. Nothing else changes: the Rust crate is still `muninn-db` on crates.io, and the downloads and Docker image are as in 1.0.0.
