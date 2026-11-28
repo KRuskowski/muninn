@@ -59,7 +59,7 @@ requires = ["maturin>=1.5,<2"]
 build-backend = "maturin"
 
 [project]
-name = "muninn-db"
+name = "muninn-vectordb"
 version = "0.0.0"
 
 [tool.maturin]
@@ -180,7 +180,7 @@ first=$(first_item 1.0.0 "$repo/CHANGELOG.md")
 expect_line "$scratch/notes" "$first"
 expect_line "$scratch/notes" "## Install"
 if grep -q 'cargo add muninn-db' "$scratch/notes" &&
-  grep -q 'pip install muninn-db' "$scratch/notes"; then
+  grep -q 'pip install muninn-vectordb' "$scratch/notes"; then
   pass "release notes: crates.io and PyPI instructions"
 else
   fail "release notes lack crates.io or PyPI instructions"

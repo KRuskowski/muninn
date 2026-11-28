@@ -4,6 +4,10 @@ All notable changes to muninn are recorded here, written for people who use muni
 
 ## Unreleased
 
+## 1.0.1 - 2026-11-28
+
+- The Python package is published on PyPI as `muninn-vectordb`: install it with `pip install muninn-vectordb`, and keep writing `import muninn_db`. PyPI refused the name `muninn-db` as too similar to an existing project, so 1.0.0 did not reach PyPI; 1.0.1 is the first version there. Nothing else changes: the Rust crate is still `muninn-db` on crates.io, and the downloads and Docker image are as in 1.0.0.
+
 ## 1.0.0 - 2026-11-28
 
 The first release of muninn, an embedded vector database and full-text search engine. It runs inside your program (Rust or Python), or as a small HTTP server with a command-line tool.
@@ -13,7 +17,7 @@ The first release of muninn, an embedded vector database and full-text search en
 - **Fast.** On a dedicated 16-CPU cloud server, muninn answers more vector searches per second than faiss, hnswlib and usearch on SIFT1M, GloVe-100 and NYTimes-256 at every accuracy level we measured, builds its index faster than all of them, and answers keyword searches 1.5 to 1.8 times as fast as tantivy on one million MS MARCO passages. Every number can be reproduced with one command; see the README and `crates/muninn-bench/results/`.
 - **Vector, keyword and hybrid search in one database.** Documents combine a vector, any number of text fields and a JSON payload, and one search can ask for similar vectors, matching words, or both, with filters on payload fields.
 - **Durable.** Every confirmed write survives a crash according to the durability setting you choose, every batch is all-or-nothing, and damaged files are reported instead of silently losing data.
-- **Ready to run.** Downloads for Linux (x86-64 and ARM64) and Windows, a Docker image, `cargo add muninn-db` and `pip install muninn-db`, a user guide at <https://kruskowski.github.io/muninn/>, and a compatibility promise for all 1.x versions.
+- **Ready to run.** Downloads for Linux (x86-64 and ARM64) and Windows, a Docker image, `cargo add muninn-db` and `pip install muninn-vectordb`, a user guide at <https://kruskowski.github.io/muninn/>, and a compatibility promise for all 1.x versions.
 
 ### Searching
 
@@ -50,14 +54,14 @@ The first release of muninn, an embedded vector database and full-text search en
 
 ### Python
 
-- `pip install muninn-db`, then `import muninn_db`: open a database, create collections, add documents one by one or in bulk straight from numpy arrays, and run vector, keyword and hybrid searches with filters, also many at once in parallel. Searches and writes release the GIL. Type hints are included. Wheels for Linux (x86-64, ARM64) and Windows, Python 3.9 and later.
+- `pip install muninn-vectordb`, then `import muninn_db`: open a database, create collections, add documents one by one or in bulk straight from numpy arrays, and run vector, keyword and hybrid searches with filters, also many at once in parallel. Searches and writes release the GIL. Type hints are included. Wheels for Linux (x86-64, ARM64) and Windows, Python 3.9 and later.
 
 ### Installing
 
 - Downloads of the `muninn` program for Linux x86-64 and ARM64 (glibc 2.28 or newer, about 2018 on) and Windows x86-64, with SHA-256 checksums.
 - Docker image `ghcr.io/kruskowski/muninn` for x86-64 and ARM64, running as an unprivileged user with data in a volume (`docs/DOCKER.md`).
 - Rust: `cargo add muninn-db` (imported as `muninn`). The library comes with example programs (`cargo run -p muninn-db --example quickstart`).
-- Python: `pip install muninn-db`.
+- Python: `pip install muninn-vectordb`.
 
 ### Compatibility
 

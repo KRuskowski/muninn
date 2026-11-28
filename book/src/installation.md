@@ -58,10 +58,10 @@ It needs Rust 1.89 or newer. The library pulls in no async runtime and few depen
 
 ## Python package
 
-The Python bindings are published on PyPI as `muninn-db` and imported as `muninn_db`. Wheels are built for Python 3.9 and newer on the supported platforms, so no compiler is needed; numpy (1.19 or newer) is the only dependency:
+The Python bindings are published on PyPI as `muninn-vectordb` and imported as `muninn_db`. Wheels are built for Python 3.9 and newer on the supported platforms, so no compiler is needed; numpy (1.19 or newer) is the only dependency:
 
 ```sh
-pip install muninn-db
+pip install muninn-vectordb
 ```
 
 To build the package from a source checkout instead (it needs the Rust toolchain, as below), install the `python` directory:

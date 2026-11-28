@@ -14,7 +14,7 @@ Supported platforms: Linux (x86-64, ARM64) and Windows (x86-64).
 |---|---|
 | the `muninn` server and command-line tool | a binary from [GitHub releases](https://github.com/KRuskowski/muninn/releases), or Docker: `ghcr.io/kruskowski/muninn` (see [docs/DOCKER.md](docs/DOCKER.md)) |
 | Rust | `cargo add muninn-db` (imported as `muninn`) |
-| Python | `pip install muninn-db` (imported as `muninn_db`) |
+| Python | `pip install muninn-vectordb` (imported as `muninn_db`) |
 
 Binaries, the Docker image and the crates.io and PyPI packages are published starting with the 1.0.0 release; until then, build from source (below). Details: [Installation](https://kruskowski.github.io/muninn/installation.html).
 

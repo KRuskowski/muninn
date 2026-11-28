@@ -1,4 +1,4 @@
-//! Python bindings for muninn, published on PyPI as `muninn-db` and
+//! Python bindings for muninn, published on PyPI as `muninn-vectordb` and
 //! imported as `muninn_db`.
 //!
 //! This crate builds the extension module `muninn_db._muninn`; the

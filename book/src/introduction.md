@@ -24,7 +24,7 @@ muninn is a single-node database for one machine's disk. It does not replicate, 
 - **Hybrid search** that combines both in one query, by rank (reciprocal-rank fusion) or by a weighted blend of scores.
 - **Filters** on payload fields: exact values, lists of values, number ranges, presence, nested fields, combined with and, or and not.
 - **Durability**: every write goes to a write-ahead log first. You choose whether a write is confirmed once it is on disk, or a few milliseconds before, or when the operating system has it. Every batch of writes is all-or-nothing.
-- **Three ways in**: a Rust library (`muninn-db` on crates.io), an HTTP/JSON server and command-line tool (`muninn`), and Python bindings (`muninn-db` on PyPI).
+- **Three ways in**: a Rust library (`muninn-db` on crates.io), an HTTP/JSON server and command-line tool (`muninn`), and Python bindings (`muninn-vectordb` on PyPI).
 - **Platforms**: Linux on x86-64 and ARM64, and Windows on x86-64.
 
 ## How fast

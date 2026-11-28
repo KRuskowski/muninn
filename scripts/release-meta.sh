@@ -158,7 +158,7 @@ fi
     printf ' `muninn`) or `cargo install muninn-server` (the `muninn`'
     printf ' command).\n'
     if [ "$python" = true ]; then
-      printf -- '- Python: `pip install muninn-db`.\n'
+      printf -- '- Python: `pip install muninn-vectordb`.\n'
     fi
   else
     printf -- '- This is a pre-release: it is not published on crates.io'

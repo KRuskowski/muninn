@@ -1,9 +1,9 @@
 # Getting started in Python
 
-Install the package (published on PyPI as `muninn-db` from the 1.0.0 release on, imported as `muninn_db`; until then, [build it from source](../installation.md#python-package)):
+Install the package (published on PyPI as `muninn-vectordb` from the 1.0.1 release on, imported as `muninn_db`; until then, [build it from source](../installation.md#python-package)):
 
 ```sh
-pip install muninn-db
+pip install muninn-vectordb
 ```
 
 Every sample on this page is run by muninn's test suite, and the output shown is what it printed. The package's own README (`python/README.md`) documents every method and argument.
