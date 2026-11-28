@@ -862,26 +862,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "muninn"
-version = "0.1.0"
-dependencies = [
- "muninn-core",
- "muninn-filter",
- "muninn-simd",
- "muninn-store",
- "muninn-text",
- "muninn-vector",
- "rayon",
- "serde_json",
-]
-
-[[package]]
 name = "muninn-bench"
 version = "0.1.0"
 dependencies = [
  "clap",
- "muninn",
  "muninn-core",
+ "muninn-db",
  "muninn-simd",
  "muninn-store",
  "muninn-text",
@@ -895,6 +881,20 @@ dependencies = [
 [[package]]
 name = "muninn-core"
 version = "0.1.0"
+
+[[package]]
+name = "muninn-db"
+version = "0.1.0"
+dependencies = [
+ "muninn-core",
+ "muninn-filter",
+ "muninn-simd",
+ "muninn-store",
+ "muninn-text",
+ "muninn-vector",
+ "rayon",
+ "serde_json",
+]
 
 [[package]]
 name = "muninn-filter"
@@ -915,7 +915,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
- "muninn",
+ "muninn-db",
  "rayon",
  "serde",
  "serde_json",

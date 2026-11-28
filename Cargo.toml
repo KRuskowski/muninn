@@ -7,17 +7,20 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
 repository = "https://github.com/KRuskowski/muninn"
+homepage = "https://github.com/KRuskowski/muninn"
 license = "MIT"
 
 [workspace.dependencies]
-muninn-core = { path = "crates/muninn-core" }
-muninn-simd = { path = "crates/muninn-simd" }
-muninn-vector = { path = "crates/muninn-vector" }
-muninn-text = { path = "crates/muninn-text" }
-muninn-store = { path = "crates/muninn-store" }
-muninn-filter = { path = "crates/muninn-filter" }
-muninn = { path = "crates/muninn" }
-muninn-server = { path = "crates/muninn-server" }
+muninn-core = { path = "crates/muninn-core", version = "0.1.0" }
+muninn-simd = { path = "crates/muninn-simd", version = "0.1.0" }
+muninn-vector = { path = "crates/muninn-vector", version = "0.1.0" }
+muninn-text = { path = "crates/muninn-text", version = "0.1.0" }
+muninn-store = { path = "crates/muninn-store", version = "0.1.0" }
+muninn-filter = { path = "crates/muninn-filter", version = "0.1.0" }
+# Published as `muninn-db` (the name `muninn` is taken on crates.io); the
+# library is still imported as `muninn`.
+muninn = { path = "crates/muninn", version = "0.1.0", package = "muninn-db" }
+muninn-server = { path = "crates/muninn-server", version = "0.1.0" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

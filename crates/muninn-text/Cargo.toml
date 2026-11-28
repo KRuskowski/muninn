@@ -6,6 +6,9 @@ edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
+homepage.workspace = true
+keywords = ["bm25", "full-text-search", "inverted-index", "search"]
+categories = ["text-processing", "database-implementations"]
 
 [dependencies]
 muninn-core.workspace = true

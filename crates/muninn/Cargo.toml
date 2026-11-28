@@ -1,11 +1,19 @@
 [package]
-name = "muninn"
+name = "muninn-db"
 description = "Embedded vector database and full-text search engine."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
+homepage.workspace = true
+keywords = ["vector-database", "search-engine", "hnsw", "bm25", "embedded"]
+categories = ["database-implementations", "science", "text-processing"]
+readme = "../../README.md"
+
+[lib]
+# Imported as `muninn` although the package is `muninn-db`.
+name = "muninn"
 
 [dependencies]
 muninn-core.workspace = true
