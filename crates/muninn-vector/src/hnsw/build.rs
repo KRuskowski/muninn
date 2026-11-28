@@ -449,15 +449,22 @@ impl Builder<'_> {
   }
 
   /// After [`Builder::adopt_older`] gave nodes of `pending` (sorted)
-  /// parents with smaller ids (or the root): settles the nodes in id
-  /// order, so a parent is settled before its children. A node whose
-  /// parent is in the tree joins it; any other (no candidate could take
-  /// it, so no parent, or a parent that did not join) has its parent
-  /// cleared, so that a protected edge always belongs to the tree, and is
-  /// anchored on the spot with [`Builder::anchor_one`], where every node
-  /// before it is settled, exactly as in the serial pass. Its children
-  /// then still find their parent in the tree. `failed` lists the nodes
-  /// `adopt_older` could not place, sorted, with the candidates it
+  /// parents with smaller ids (or the root), admits them to the tree in
+  /// two passes, each in id order so that a parent is settled before its
+  /// children:
+  ///
+  /// 1. every node whose parent is in the tree joins it;
+  /// 2. every node still left joins if its parent joined in the
+  ///    meantime; one that no candidate could take (no parent) is
+  ///    anchored on the spot with [`Builder::anchor_one`], among all
+  ///    nodes in the tree by then, after which its children join.
+  ///
+  /// Anchoring the parentless nodes during the first pass instead failed
+  /// now and then: for a low id, the only tree nodes were the root and
+  /// the oldest nodes, whose lists could be full of protected edges to
+  /// children that pass had not reached yet. After the first pass nearly
+  /// every node is in the tree, so there is room. `failed` lists the
+  /// nodes `adopt_older` could not place, sorted, with the candidates it
   /// ranked, so their searches are not repeated here (a few thousand on
   /// GloVe-100: 1.5 s serially).
   fn confirm_parents(
@@ -468,33 +475,41 @@ impl Builder<'_> {
     unanchored: &mut BitSet,
   ) {
     let n = self.data.len() / self.dim;
+    let parent_in_tree = |x: DocId, unanchored: &BitSet| {
+      let p = self.prot[x as usize].load(Relaxed);
+      p != NONE && (p < x || p == root) && !unanchored.contains(p)
+    };
+    for &x in pending {
+      if x != root && unanchored.contains(x) && parent_in_tree(x, unanchored) {
+        unanchored.remove(x);
+      }
+    }
     let mut failed = failed.iter().peekable();
     for &x in pending {
       // `failed` is sorted like `pending`.
       while failed.next_if(|f| f.x < x).is_some() {}
-      if let Some(f) = failed.next_if(|f| f.x == x) {
-        if unanchored.contains(x) {
-          self.anchor_one(x, &f.near, Some(&f.found), unanchored);
-        }
-        continue;
-      }
+      let tried = failed.next_if(|f| f.x == x);
       if x == root || !unanchored.contains(x) {
         continue;
       }
-      let p = self.prot[x as usize].load(Relaxed);
-      if p != NONE && (p < x || p == root) && !unanchored.contains(p) {
+      if parent_in_tree(x, unanchored) {
         unanchored.remove(x);
         continue;
       }
       self.prot[x as usize].store(NONE, Relaxed);
-      let mut out = Vec::new();
-      if let Some((rec, cap)) = self.view.record(x, 0) {
-        read_record(rec, cap, n, &mut out);
+      match tried {
+        Some(f) => self.anchor_one(x, &f.near, Some(&f.found), unanchored),
+        None => {
+          let mut out = Vec::new();
+          if let Some((rec, cap)) = self.view.record(x, 0) {
+            read_record(rec, cap, n, &mut out);
+          }
+          let mut near = self.d_pairs(x, out.into_iter().filter(|&e| e != x));
+          Self::sort_cands(&mut near);
+          let near: Vec<DocId> = near.into_iter().map(|c| c.0).collect();
+          self.anchor_one(x, &near, None, unanchored);
+        }
       }
-      let mut near = self.d_pairs(x, out.into_iter().filter(|&e| e != x));
-      Self::sort_cands(&mut near);
-      let near: Vec<DocId> = near.into_iter().map(|c| c.0).collect();
-      self.anchor_one(x, &near, None, unanchored);
     }
   }
 
@@ -802,6 +817,36 @@ mod tests {
       assert!(ids.contains(&2));
       for (x, p) in [(1, 0), (3, 2), (4, 3), (5, 1)] {
         assert_eq!(b.prot[x].load(Relaxed), p, "node {x}");
+      }
+    });
+  }
+
+  /// A parentless node with a low id must find room although the oldest
+  /// tree nodes are full of protected edges to children that are not
+  /// admitted yet. Here the root 0 holds four protected children (its
+  /// whole list) and node 1 has no parent: anchoring it before admitting
+  /// them found no tree node with a free slot.
+  #[test]
+  fn parentless_low_ids_find_room_among_admitted_nodes() {
+    let p = HnswParams::default().m(2);
+    let mut idx = HnswIndex::new(1, Metric::L2, p).unwrap();
+    idx.append(&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0]).unwrap();
+    idx.with_builder(1, 1, |b| {
+      b.set_merged(0, 0, &[2, 3, 4, 5], 4);
+      for x in [2, 3, 4, 5] {
+        b.prot[x].store(0, Relaxed);
+      }
+      let pending = [1, 2, 3, 4, 5];
+      let mut unanchored = BitSet::new(6);
+      for x in pending {
+        unanchored.insert(x);
+      }
+      b.confirm_parents(0, &pending, &[], &mut unanchored);
+      assert_eq!(unanchored.count(), 0);
+      let p1 = b.prot[1].load(Relaxed);
+      assert!([2, 3, 4, 5].contains(&p1), "parent of 1: {p1}");
+      for x in [2, 3, 4, 5] {
+        assert_eq!(b.prot[x].load(Relaxed), 0, "node {x}");
       }
     });
   }
