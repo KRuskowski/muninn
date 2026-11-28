@@ -385,7 +385,8 @@ jobs:
           tags=$GHCR_TAGS
           if [ -n "$DOCKERHUB_USERNAME" ]; then
             hub=docker.io/${DOCKERHUB_USERNAME,,}/muninn
-            tags+=,$(sed "s#ghcr\.io/[^/,]*/muninn#$hub#g" <<<"$GHCR_TAGS")
+            ghcr=${GHCR_TAGS%%:*}  # ghcr.io/<owner>/muninn
+            tags+=,${GHCR_TAGS//"$ghcr"/$hub}
           fi
           echo "tags=$tags" >>"$GITHUB_OUTPUT"
           echo "pushing: $tags"
