@@ -3,8 +3,9 @@
 #
 # usage: scripts/docker-smoke.sh IMAGE VERSION [PLATFORM]
 #
-# Starts the image with its default command, an API key and an extra
-# allowed host, then checks: the reported version; that the API key and
+# Checks that the image's default command refuses to start without an
+# API key, then starts it with an API key and an extra allowed host and
+# checks: the reported version; that the API key and
 # the Host check are enforced; that the non-root user can write to the
 # /data volume and the data survives a restart; and that `docker stop`
 # shuts the server down cleanly. PLATFORM (e.g. linux/arm64) runs a
@@ -50,6 +51,15 @@ user=$(docker image inspect -f '{{.Config.User}}' "$image")
 case $user in
   "" | root | 0 | 0:*) fail "the image runs as root (User '$user')" ;;
 esac
+
+# Without an API key the default command (listening on 0.0.0.0) must
+# refuse to start.
+docker run --name "$name" "${platform[@]}" -v "$name:/data" "$image" \
+  >/dev/null 2>&1 && fail "the server started without an API key"
+logs=$(docker logs "$name" 2>&1)
+grep -q 'refusing to listen on 0.0.0.0:7700 without an API key' <<<"$logs" ||
+  fail "no clear error without an API key: $logs"
+docker rm "$name" >/dev/null
 
 docker run -d --name "$name" "${platform[@]}" -p "127.0.0.1:$port:7700" \
   -v "$name:/data" -e MUNINN_API_KEY=$key \

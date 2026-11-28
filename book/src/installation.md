@@ -35,11 +35,12 @@ The Linux binaries need glibc 2.28 or newer (Debian 10, Ubuntu 20.04, RHEL 8 and
 The image `ghcr.io/kruskowski/muninn` (Linux x86-64 and ARM64; tags `X.Y.Z`, `X.Y` and `latest`) runs the server as an unprivileged user, with its data in the volume `/data`, listening on port 7700:
 
 ```sh
+export MUNINN_API_KEY=$(openssl rand -hex 32)   # keep it somewhere safe
 docker run -d --name muninn -p 127.0.0.1:7700:7700 -v muninn-data:/data \
-  ghcr.io/kruskowski/muninn:1.0.0
+  -e MUNINN_API_KEY ghcr.io/kruskowski/muninn:1.0.0
 ```
 
-Publishing the port on `127.0.0.1` keeps it local to the host, which is what the server is designed for. Before you make it reachable from other machines or containers, read [Running the server](operations/server.md): set an API key with `-e MUNINN_API_KEY` and allow the host names clients use with `-e MUNINN_ALLOWED_HOSTS=name1,name2`. Every setting, Docker Compose and Kubernetes examples, and how to stop and upgrade the container are in [docs/DOCKER.md](https://github.com/KRuskowski/muninn/blob/main/docs/DOCKER.md).
+The image needs the API key: inside the container the server listens on all interfaces, and it refuses to do that without a key. Publishing the port on `127.0.0.1` keeps it local to the host, which is what the server is designed for. Before you make it reachable from other machines or containers, read [Running the server](operations/server.md), and allow the host names clients use with `-e MUNINN_ALLOWED_HOSTS=name1,name2`. Every setting, Docker Compose and Kubernetes examples, and how to stop and upgrade the container are in [docs/DOCKER.md](https://github.com/KRuskowski/muninn/blob/main/docs/DOCKER.md).
 
 ## Rust library
 

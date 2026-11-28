@@ -37,20 +37,22 @@ The server keeps its data in the volume `muninn-data`, so it survives removing a
 - It runs as the unprivileged user 65532 (`nonroot`), never as root.
 - `/data` is a volume, owned by that user, where the database lives.
 - The server listens on port 7700 on all interfaces of the container.
-- The default command is `muninn serve --data /data --addr 0.0.0.0:7700`.
+- The default command is `muninn serve --data /data --addr 0.0.0.0:7700`. Because that address is not a loopback address, the server only starts with an API key (`MUNINN_API_KEY`); without one it exits with an error saying so. To run without a key on a port that is protected in another way, set `MUNINN_INSECURE_NO_AUTH=1`.
+- Optional features stay off unless you turn them on: for example, backups over HTTP need `--backup-dir`.
 
 ## Settings
 
 | environment variable | effect |
 |---|---|
-| `MUNINN_API_KEY` | requires `Authorization: Bearer <key>` on every request except `GET /v1/health`. Set it whenever anything besides you can reach the port. |
-| `MUNINN_ALLOWED_HOSTS` | comma-separated host names clients may use to reach the server, in addition to `localhost`, `127.0.0.1` and `::1` (see below). `*` accepts any name; only use it together with an API key. |
+| `MUNINN_API_KEY` | required by the default command: every request except `GET /v1/health` must carry `Authorization: Bearer <key>`. |
+| `MUNINN_INSECURE_NO_AUTH` | `1` starts the server without an API key. Anyone who can reach the port can then read and change all data, so only use it when something else (a private network, a reverse proxy with authentication) protects the port. |
+| `MUNINN_ALLOWED_HOSTS` | comma-separated host names clients may use to reach the server, in addition to `localhost`, `127.0.0.1` and `::1` (see below); IPv6 addresses in brackets, e.g. `[fd00::1]`. `--allowed-host` on the command line replaces it. `*` accepts any name; only use it together with an API key. |
 | `MUNINN_ISA` | limits which processor features vector comparisons use (`scalar`, `avx2`, `avx512`, `neon`), for troubleshooting. |
 
 Any other option of `muninn serve` (see `muninn serve --help` or [API.md](API.md)) is set by giving the whole command after the image name:
 
 ```sh
-docker run -d -p 127.0.0.1:7700:7700 -v muninn-data:/data \
+docker run -d -p 127.0.0.1:7700:7700 -v muninn-data:/data -e MUNINN_API_KEY \
   ghcr.io/kruskowski/muninn:1.0.0 \
   serve --data /data --addr 0.0.0.0:7700 --durability batch --body-limit 64MiB
 ```
@@ -106,7 +108,7 @@ A bind mount (`-v /srv/muninn:/data`) must be writable by user 65532, or run the
 
 ```sh
 docker run -d --user "$(id -u):$(id -g)" -v /srv/muninn:/data -p 127.0.0.1:7700:7700 \
-  ghcr.io/kruskowski/muninn:1.0.0
+  -e MUNINN_API_KEY ghcr.io/kruskowski/muninn:1.0.0
 ```
 
 ## Command-line tools

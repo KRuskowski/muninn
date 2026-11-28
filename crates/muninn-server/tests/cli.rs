@@ -525,3 +525,65 @@ fn serve_reads_allowed_hosts_from_the_environment() {
   let _ = child.wait();
   assert_eq!(got, [200, 200, 200, 403]);
 }
+
+/// `muninn serve` refuses a non-loopback address without an API key,
+/// unless `--insecure-no-auth` (or `MUNINN_INSECURE_NO_AUTH`) says so.
+#[test]
+fn serve_needs_an_api_key_on_a_public_address() {
+  use std::io::{BufRead, BufReader};
+
+  let dir = TestDir::new("serve-public");
+  let data = dir.path().join("data");
+  let serve = |env: &[(&str, &str)], extra: &[&str]| {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_muninn"));
+    cmd
+      .args(["serve", "--data", data.to_str().unwrap()])
+      .args(["--addr", "0.0.0.0:0", "--durability", "none"])
+      .args(extra)
+      .env_remove("MUNINN_API_KEY")
+      .env_remove("MUNINN_INSECURE_NO_AUTH")
+      .stderr(Stdio::piped());
+    for (k, v) in env {
+      cmd.env(k, v);
+    }
+    let mut child = cmd.spawn().unwrap();
+    // Starts (the listening line), or exits with its error.
+    let mut log = String::new();
+    for line in BufReader::new(child.stderr.take().unwrap()).lines() {
+      let line = line.unwrap();
+      log += &line;
+      log += "\n";
+      if line.contains("listening on http://") {
+        let _ = child.kill();
+        break;
+      }
+    }
+    let status = child.wait().unwrap();
+    (log.contains("listening on http://"), status.success(), log)
+  };
+
+  let (started, ok, log) = serve(&[], &[]);
+  assert!(!started && !ok, "{log}");
+  assert!(log.contains("refusing to listen on 0.0.0.0:0"), "{log}");
+  assert!(log.contains("MUNINN_API_KEY"), "{log}");
+  // An empty key is no key.
+  let (started, _, log) = serve(&[("MUNINN_API_KEY", "")], &[]);
+  assert!(!started, "{log}");
+
+  let (started, _, log) = serve(&[("MUNINN_API_KEY", "k3y")], &[]);
+  assert!(started, "{log}");
+  assert!(!log.contains("without an API key"), "{log}");
+  for (env, extra) in [
+    (&[("MUNINN_INSECURE_NO_AUTH", "1")][..], &[][..]),
+    (&[][..], &["--insecure-no-auth"][..]),
+  ] {
+    let (started, _, log) = serve(env, extra);
+    assert!(started, "{log}");
+    assert!(
+      log.contains("without an API key (--insecure-no-auth)"),
+      "{log}"
+    );
+  }
+  let (started, _, log) = serve(&[("MUNINN_INSECURE_NO_AUTH", "false")], &[]);
+  assert!(!started, "{log}");
+}
