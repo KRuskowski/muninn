@@ -54,4 +54,4 @@ MUNINN_SOAK_SECS=3600 cargo test -p muninn-db --release --test soak -- --ignored
 
 ## Scale test
 
-See `crates/muninn-bench/results/` for runs with collections of 10 million vectors and more, including runs where the data does not fit in memory.
+`crates/muninn-bench/examples/scale.rs` builds a collection of many millions of synthetic vectors through the engine and measures ingest, disk, memory, recall and queries per second; its `query` step can run in a memory-limited cgroup to measure a collection that does not fit in memory. Results for 10 million vectors, and for the fuzzing and soak runs before 1.0, are in `crates/muninn-bench/results/2026-11-28-hardening/REPORT.md`.

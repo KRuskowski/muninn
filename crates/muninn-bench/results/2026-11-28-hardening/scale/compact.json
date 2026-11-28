@@ -1,0 +1,12 @@
+{
+  "compact_seconds": 1314.719715245,
+  "dir_bytes": 7305031135,
+  "dir_bytes_before": 7443559359,
+  "peak_rss_bytes": 17227993088,
+  "segments": [
+    {
+      "docs": 10000000,
+      "index": "hnsw"
+    }
+  ]
+}
