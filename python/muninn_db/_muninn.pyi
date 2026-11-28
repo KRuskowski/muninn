@@ -1,0 +1,173 @@
+"""Type stubs for the extension module muninn_db._muninn."""
+
+import os
+import pathlib
+from typing import (
+  Any,
+  Dict,
+  Iterable,
+  List,
+  Mapping,
+  Optional,
+  Sequence,
+  Union,
+)
+
+import numpy as np
+import numpy.typing as npt
+
+from .options import Options, Rrf, Weighted
+from .schema import Schema
+
+__version__: str
+
+Id = Union[int, str]
+"""A document id: an integer from 0 to 2**64-1, or a string."""
+
+Ids = Union[Id, Iterable[Id], npt.NDArray[np.integer]]
+Vector = Union[npt.ArrayLike, Sequence[float]]
+Json = Any
+"""A JSON-like value: dict (str keys), list, tuple, str, int, float,
+bool, None, or numpy values."""
+
+class Hit:
+  """One search result."""
+
+  @property
+  def id(self) -> Id:
+    """The document id."""
+  @property
+  def score(self) -> float:
+    """The final score, higher is better."""
+  @property
+  def vector_score(self) -> Optional[float]:
+    """The vector similarity, if the vector part found the document."""
+  @property
+  def text_score(self) -> Optional[float]:
+    """The BM25 score, if the text part found the document."""
+  @property
+  def payload(self) -> Optional[Json]:
+    """The stored payload, with `with_payload=True`."""
+  def to_dict(self) -> Dict[str, Any]:
+    """The hit as a dict with the keys of the HTTP API's hits."""
+
+class Collection:
+  """A collection of documents, searchable by vector, text or both."""
+
+  @property
+  def name(self) -> str:
+    """The collection's name."""
+  @property
+  def schema(self) -> Schema:
+    """The collection's schema."""
+  def upsert(
+    self,
+    documents: Optional[
+      Union[Mapping[str, Any], Iterable[Mapping[str, Any]]]
+    ] = None,
+    *,
+    ids: Optional[Ids] = None,
+    vectors: Optional[npt.ArrayLike] = None,
+    texts: Optional[
+      Union[
+        Mapping[str, Sequence[Optional[str]]],
+        Sequence[Optional[Mapping[str, str]]],
+      ]
+    ] = None,
+    payloads: Optional[Sequence[Json]] = None,
+    batch_size: Optional[int] = None,
+  ) -> int:
+    """Adds or replaces documents; returns how many were written.
+
+    Pass `documents` (dicts with the keys `id`, `vector`, `text`,
+    `payload`) or columns: `ids` plus any of `vectors` (shape
+    `(n, dim)`), `texts` and `payloads`. All-or-nothing, or per
+    `batch_size` documents when given.
+    """
+  def delete(self, ids: Ids) -> int:
+    """Deletes documents; returns how many of the ids existed."""
+  def get(self, id: Id) -> Optional[Dict[str, Any]]:
+    """The document (`id`, `vector`, `text`, `payload`) or None."""
+  def search(
+    self,
+    vector: Optional[Vector] = None,
+    text: Optional[str] = None,
+    *,
+    k: int = 10,
+    filter: Optional[Mapping[str, Any]] = None,
+    ids: Optional[Ids] = None,
+    fusion: Optional[Union[str, Mapping[str, Any], Rrf, Weighted]] = None,
+    fields: Optional[Union[str, Sequence[str]]] = None,
+    with_payload: bool = False,
+    ef: Optional[int] = None,
+    rerank: Optional[int] = None,
+    candidates: Optional[int] = None,
+  ) -> List[Hit]:
+    """Vector, keyword or hybrid search; up to `k` hits, best first."""
+  def search_batch(
+    self,
+    vectors: npt.ArrayLike,
+    *,
+    k: int = 10,
+    filter: Optional[Mapping[str, Any]] = None,
+    ids: Optional[Ids] = None,
+    with_payload: bool = False,
+    ef: Optional[int] = None,
+    rerank: Optional[int] = None,
+  ) -> List[List[Hit]]:
+    """One vector search per row of `vectors`, run in parallel."""
+  def flush(self) -> None:
+    """Writes in-memory documents to disk; not needed for durability."""
+  def compact(self) -> None:
+    """Merges all on-disk parts, dropping deleted documents."""
+  def stats(self) -> Dict[str, Any]:
+    """Sizes and counters (the HTTP API's `stats` object)."""
+  def __len__(self) -> int:
+    """The number of documents that can be found."""
+
+class Database:
+  """An open muninn database: a directory of collections."""
+
+  def __init__(
+    self,
+    path: Union[str, os.PathLike[str]],
+    options: Optional[Union[Options, Mapping[str, Any]]] = None,
+    **kwargs: Any,
+  ) -> None: ...
+  @classmethod
+  def open(
+    cls,
+    path: Union[str, os.PathLike[str]],
+    options: Optional[Union[Options, Mapping[str, Any]]] = None,
+    **kwargs: Any,
+  ) -> "Database":
+    """Opens (creating if needed) the database in `path`."""
+  @property
+  def path(self) -> pathlib.Path:
+    """The database directory."""
+  @property
+  def closed(self) -> bool:
+    """Whether `close()` was called."""
+  def create_collection(
+    self, name: str, schema: Union[Schema, Mapping[str, Any]]
+  ) -> Collection:
+    """Creates a collection; raises AlreadyExistsError if it exists."""
+  def collection(self, name: str) -> Collection:
+    """The existing collection `name`; raises NotFoundError."""
+  def get_or_create_collection(
+    self, name: str, schema: Union[Schema, Mapping[str, Any]]
+  ) -> Collection:
+    """The collection `name`, created with `schema` if missing."""
+  def list_collections(self) -> List[str]:
+    """Names of all collections, sorted."""
+  def drop_collection(self, name: str) -> None:
+    """Deletes a collection and its files."""
+  def open_failures(self) -> Dict[str, str]:
+    """Collections that could not be opened, as `{name: reason}`."""
+  def stats(self) -> Dict[str, Dict[str, Any]]:
+    """Statistics of every collection, as `{name: stats}`."""
+  def close(self) -> None:
+    """Releases the database and its directory."""
+  def __contains__(self, name: str) -> bool: ...
+  def __enter__(self) -> "Database": ...
+  def __exit__(self, *args: object) -> None: ...

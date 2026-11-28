@@ -1,3 +1,8 @@
 /target
 **/*.rs.bk
 .stage-result.json
+# Python bindings: maturin develop output and caches.
+__pycache__/
+.pytest_cache/
+/python/muninn_db/*.so
+/python/muninn_db/*.pyd
