@@ -31,6 +31,7 @@ pub const TOMBSTONE_VERSION: u32 = 1;
 
 /// A tombstone file's contents.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Tombstones {
   /// The segment the deletes belong to.
   pub segment_id: u64,

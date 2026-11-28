@@ -69,6 +69,7 @@ fn parse_manifest_name(name: &str) -> Option<u64> {
 
 /// One live segment.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SegmentEntry {
   /// Unique, never reused segment id.
   pub id: u64,
@@ -87,6 +88,7 @@ pub struct SegmentEntry {
 
 /// A collection's manifest.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Manifest {
   /// Set by [`ManifestStore::commit`]; strictly increasing.
   pub generation: u64,
@@ -112,6 +114,20 @@ fn check_file_name(name: &str) -> Result<()> {
     )));
   }
   Ok(())
+}
+
+impl SegmentEntry {
+  /// Segment `id` holding `doc_count` docs, with no files, tombstones or
+  /// metadata yet.
+  pub fn new(id: u64, doc_count: u64) -> Self {
+    Self {
+      id,
+      doc_count,
+      files: BTreeMap::new(),
+      tombstones: None,
+      meta: serde_json::Value::Null,
+    }
+  }
 }
 
 impl Manifest {
@@ -165,9 +181,33 @@ impl Manifest {
   }
 
   /// Parses and fully verifies the on-disk container format.
+  ///
+  /// A manifest with an intact checksum but a format version above
+  /// [`MANIFEST_VERSION`] was written by a newer muninn: that is
+  /// [`Error::Unsupported`], never [`Error::Corrupt`], so that
+  /// [`ManifestStore::open`] refuses the collection instead of falling
+  /// back to an older generation (and letting garbage collection delete
+  /// the newer one's files).
   pub fn decode(region: Region) -> Result<Self> {
-    let c = Container::open_kind(region, MANIFEST_KIND, MANIFEST_VERSION)?;
+    let c = Container::open(region)?;
+    if c.kind() != MANIFEST_KIND {
+      return Err(Error::corrupt("not a manifest file"));
+    }
     c.verify_checksum()?;
+    if c.version() > MANIFEST_VERSION {
+      return Err(Error::newer_format(
+        "manifest",
+        c.version(),
+        MANIFEST_VERSION,
+      ));
+    }
+    if c.version() != MANIFEST_VERSION {
+      return Err(Error::corrupt(format!(
+        "manifest format version {} is not supported (expected \
+         {MANIFEST_VERSION})",
+        c.version()
+      )));
+    }
     let json = c.section(tag("json"))?;
     let m: Manifest = serde_json::from_slice(json.bytes())
       .map_err(|e| Error::corrupt(format!("manifest JSON: {e}")))?;
@@ -237,8 +277,10 @@ impl ManifestStore {
   ///
   /// Errors: an I/O error reading a manifest is returned as is (it may be
   /// transient, and skipping the newest manifest because of it would
-  /// silently roll the collection back); manifest files that are all
-  /// corrupt are an [`Error::Corrupt`], never an empty collection.
+  /// silently roll the collection back), and so is an
+  /// [`Error::Unsupported`] manifest written by a newer muninn (falling
+  /// back would discard that version's changes); manifest files that are
+  /// all corrupt are an [`Error::Corrupt`], never an empty collection.
   pub fn open(dir: &Path) -> Result<(ManifestStore, Option<Manifest>)> {
     let mut found: Vec<u64> = Vec::new();
     for e in std::fs::read_dir(dir)? {

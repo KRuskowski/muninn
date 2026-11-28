@@ -16,6 +16,7 @@ pub const MAX_FIELDS: usize = 4096;
 
 /// The type of a filterable field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum FieldType {
   /// Exact-match strings (`eq`, `in`, `exists`).
   Keyword,

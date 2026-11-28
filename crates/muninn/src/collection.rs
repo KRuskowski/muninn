@@ -694,11 +694,10 @@ impl Core {
       err_gen: 0,
       shutdown: false,
     };
-    let wal_opts = WalOptions {
-      durability: opts.durability,
-      segment_size: opts.wal_segment_size,
-      min_next_lsn: cp + 1,
-    };
+    let wal_opts = WalOptions::default()
+      .durability(opts.durability)
+      .segment_size(opts.wal_segment_size)
+      .min_next_lsn(cp + 1);
     let (wal, rec) =
       Wal::recover(&dir.join(WAL_DIR), wal_opts, cp + 1, |lsn, payload| {
         apply_record(&schema, &current, &mut st, payload)?;

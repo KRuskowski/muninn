@@ -1,0 +1,5275 @@
+{
+  "collections": {
+    "articles": {
+      "queries": [
+        {
+          "hits": [
+            {
+              "id": "art-223",
+              "payload": {
+                "lang": "de",
+                "meta": {
+                  "ok": false,
+                  "rev": 0
+                },
+                "price": 5.75,
+                "tags": [],
+                "year": 2023
+              },
+              "score": 0.682861328125,
+              "text_score": null,
+              "vector_score": 0.682861328125
+            },
+            {
+              "id": "art-368",
+              "payload": {
+                "lang": "fr",
+                "meta": {
+                  "ok": true,
+                  "rev": 0
+                },
+                "price": 2.0,
+                "tags": [
+                  "b",
+                  "a"
+                ],
+                "year": 2018
+              },
+              "score": 0.6244710683822632,
+              "text_score": null,
+              "vector_score": 0.6244710683822632
+            },
+            {
+              "id": "art-225",
+              "payload": {
+                "lang": "en",
+                "meta": {
+                  "ok": false,
+                  "rev": 0
+                },
+                "price": 6.25,
+                "tags": [
+                  "a",
+                  "a"
+                ],
+                "year": 2000
+              },
+              "score": 0.608944296836853,
+              "text_score": null,
+              "vector_score": 0.608944296836853
+            },
+            {
+              "id": "art-184",
+              "payload": {
+                "lang": "de",
+                "meta": {
+                  "ok": true,
+                  "rev": 0
+                },
+                "price": 6.0,
+                "tags": [
+                  "b"
+                ],
+                "year": 2009
+              },
+              "score": 0.5906429290771484,
+              "text_score": null,
+              "vector_score": 0.5906429290771484
+            },
+            {
+              "id": "art-3",
+              "payload": {
+                "lang": "en",
+                "meta": {
+                  "ok": false,
+                  "rev": 0
+                },
+                "price": 0.75,
+                "tags": [
+                  "a"
+                ],
+                "year": 2003
+              },
+              "score": 0.5636970400810242,
+              "text_score": null,
+              "vector_score": 0.5636970400810242
+            },
+            {
+              "id": "art-332",
+              "payload": {
+                "lang": "fr",
+                "meta": {
+                  "ok": true,
+                  "rev": 0
+                },
+                "price": 3.0,
+                "tags": [
+                  "c",
+                  "a"
+                ],
+                "year": 2007
+              },
+              "score": 0.5592243671417236,
+              "text_score": null,
+              "vector_score": 0.5592243671417236
+            },
+            {
+              "id": "art-357",
+              "payload": {
+                "lang": "en",
+                "meta": {
+                  "ok": false,
+                  "rev": 0
+                },
+                "price": 9.25,
+                "tags": [
+                  "a"
+                ],
+                "year": 2007
+              },
+              "score": 0.53351891040802,
+              "text_score": null,
+              "vector_score": 0.53351891040802
+            },
+            {
+              "id": "art-349",
+              "payload": {
+                "lang": "de",
+                "meta": {
+                  "ok": false,
+                  "rev": 0
+                },
+                "price": 7.25,
+                "tags": [
+                  "c"
+                ],
+                "year": 2024
+              },
+              "score": 0.5251091718673706,
+              "text_score": null,
+              "vector_score": 0.5251091718673706
+            },
+            {
+              "id": "art-168",
+              "payload": {
+                "lang": "en",
+                "meta": {
+                  "ok": true,
+                  "rev": 0
+                },
+                "price": 2.0,
+                "tags": [
+                  "c",
+                  "b"
+                ],
+                "year": 2018
+              },
+              "score": 0.5222051739692688,
+              "text_score": null,
+              "vector_score": 0.5222051739692688
+            },
+            {
+              "id": "art-116",
+              "payload": {
+                "lang": "fr",
+                "meta": {
+                  "ok": true,
+                  "rev": 0
+                },
+                "price": 9.0,
+                "tags": [
+                  "a"
+                ],
+                "year": 2016
+              },
+              "score": 0.5054781436920166,
+              "text_score": null,
+              "vector_score": 0.5054781436920166
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "k": 10,
+            "rerank": 1000,
+            "strict": true,
+            "vector": [
+              0.6875,
+              0.4375,
+              -0.15625,
+              0.90625,
+              -0.6875,
+              -0.71875,
+              0.71875,
+              0.15625,
+              0.90625,
+              0.3125,
+              0.25,
+              0.03125,
+              -0.375,
+              -0.625,
+              -0.375,
+              0.5
+            ],
+            "with_payload": true
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": "art-223",
+              "score": 0.682861328125,
+              "text_score": null,
+              "vector_score": 0.682861328125
+            },
+            {
+              "id": "art-368",
+              "score": 0.6244710683822632,
+              "text_score": null,
+              "vector_score": 0.6244710683822632
+            },
+            {
+              "id": "art-225",
+              "score": 0.608944296836853,
+              "text_score": null,
+              "vector_score": 0.608944296836853
+            },
+            {
+              "id": "art-184",
+              "score": 0.5906429290771484,
+              "text_score": null,
+              "vector_score": 0.5906429290771484
+            },
+            {
+              "id": "art-3",
+              "score": 0.5636970400810242,
+              "text_score": null,
+              "vector_score": 0.5636970400810242
+            },
+            {
+              "id": "art-332",
+              "score": 0.5592243671417236,
+              "text_score": null,
+              "vector_score": 0.5592243671417236
+            },
+            {
+              "id": "art-357",
+              "score": 0.53351891040802,
+              "text_score": null,
+              "vector_score": 0.53351891040802
+            },
+            {
+              "id": "art-349",
+              "score": 0.5251091718673706,
+              "text_score": null,
+              "vector_score": 0.5251091718673706
+            },
+            {
+              "id": "art-168",
+              "score": 0.5222051739692688,
+              "text_score": null,
+              "vector_score": 0.5222051739692688
+            },
+            {
+              "id": "art-116",
+              "score": 0.5054781436920166,
+              "text_score": null,
+              "vector_score": 0.5054781436920166
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": false,
+            "vector": [
+              0.6875,
+              0.4375,
+              -0.15625,
+              0.90625,
+              -0.6875,
+              -0.71875,
+              0.71875,
+              0.15625,
+              0.90625,
+              0.3125,
+              0.25,
+              0.03125,
+              -0.375,
+              -0.625,
+              -0.375,
+              0.5
+            ]
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": "art-344",
+              "score": 0.6828988194465637,
+              "text_score": null,
+              "vector_score": 0.6828988194465637
+            },
+            {
+              "id": "art-148",
+              "score": 0.6391990780830383,
+              "text_score": null,
+              "vector_score": 0.6391990780830383
+            },
+            {
+              "id": "art-39",
+              "score": 0.6121096014976501,
+              "text_score": null,
+              "vector_score": 0.6121096014976501
+            },
+            {
+              "id": "art-49",
+              "score": 0.5926519632339478,
+              "text_score": null,
+              "vector_score": 0.5926519632339478
+            },
+            {
+              "id": "art-85",
+              "score": 0.5709954500198364,
+              "text_score": null,
+              "vector_score": 0.5709954500198364
+            },
+            {
+              "id": "art-164",
+              "score": 0.5380361676216125,
+              "text_score": null,
+              "vector_score": 0.5380361676216125
+            },
+            {
+              "id": "art-101",
+              "score": 0.5333442687988281,
+              "text_score": null,
+              "vector_score": 0.5333442687988281
+            },
+            {
+              "id": "art-83",
+              "score": 0.5226360559463501,
+              "text_score": null,
+              "vector_score": 0.5226360559463501
+            },
+            {
+              "id": "art-375",
+              "score": 0.511223316192627,
+              "text_score": null,
+              "vector_score": 0.511223316192627
+            },
+            {
+              "id": "art-236",
+              "score": 0.4967062473297119,
+              "text_score": null,
+              "vector_score": 0.4967062473297119
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "k": 10,
+            "rerank": 1000,
+            "strict": true,
+            "vector": [
+              -0.15625,
+              -0.0625,
+              -0.96875,
+              -0.125,
+              1.0,
+              0.5625,
+              -0.21875,
+              -0.34375,
+              0.8125,
+              -0.625,
+              -0.9375,
+              -0.90625,
+              -0.75,
+              0.8125,
+              -0.09375,
+              -0.0625
+            ],
+            "with_payload": false
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": "art-344",
+              "score": 0.6828988194465637,
+              "text_score": null,
+              "vector_score": 0.6828988194465637
+            },
+            {
+              "id": "art-148",
+              "score": 0.6391990780830383,
+              "text_score": null,
+              "vector_score": 0.6391990780830383
+            },
+            {
+              "id": "art-39",
+              "score": 0.6121096014976501,
+              "text_score": null,
+              "vector_score": 0.6121096014976501
+            },
+            {
+              "id": "art-49",
+              "score": 0.5926519632339478,
+              "text_score": null,
+              "vector_score": 0.5926519632339478
+            },
+            {
+              "id": "art-85",
+              "score": 0.5709954500198364,
+              "text_score": null,
+              "vector_score": 0.5709954500198364
+            },
+            {
+              "id": "art-164",
+              "score": 0.5380361676216125,
+              "text_score": null,
+              "vector_score": 0.5380361676216125
+            },
+            {
+              "id": "art-101",
+              "score": 0.5333442687988281,
+              "text_score": null,
+              "vector_score": 0.5333442687988281
+            },
+            {
+              "id": "art-83",
+              "score": 0.5226360559463501,
+              "text_score": null,
+              "vector_score": 0.5226360559463501
+            },
+            {
+              "id": "art-375",
+              "score": 0.511223316192627,
+              "text_score": null,
+              "vector_score": 0.511223316192627
+            },
+            {
+              "id": "art-236",
+              "score": 0.4967062473297119,
+              "text_score": null,
+              "vector_score": 0.4967062473297119
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": false,
+            "vector": [
+              -0.15625,
+              -0.0625,
+              -0.96875,
+              -0.125,
+              1.0,
+              0.5625,
+              -0.21875,
+              -0.34375,
+              0.8125,
+              -0.625,
+              -0.9375,
+              -0.90625,
+              -0.75,
+              0.8125,
+              -0.09375,
+              -0.0625
+            ]
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": "art-396",
+              "score": 0.6217052340507507,
+              "text_score": null,
+              "vector_score": 0.6217052340507507
+            },
+            {
+              "id": "art-346",
+              "score": 0.5361148118972778,
+              "text_score": null,
+              "vector_score": 0.5361148118972778
+            },
+            {
+              "id": "art-276",
+              "score": 0.5288630723953247,
+              "text_score": null,
+              "vector_score": 0.5288630723953247
+            },
+            {
+              "id": "art-269",
+              "score": 0.5117288827896118,
+              "text_score": null,
+              "vector_score": 0.5117288827896118
+            },
+            {
+              "id": "art-119",
+              "score": 0.48017942905426025,
+              "text_score": null,
+              "vector_score": 0.48017942905426025
+            },
+            {
+              "id": "art-51",
+              "score": 0.4793473482131958,
+              "text_score": null,
+              "vector_score": 0.4793473482131958
+            },
+            {
+              "id": "art-289",
+              "score": 0.4774850606918335,
+              "text_score": null,
+              "vector_score": 0.4774850606918335
+            },
+            {
+              "id": "art-33",
+              "score": 0.477237343788147,
+              "text_score": null,
+              "vector_score": 0.477237343788147
+            },
+            {
+              "id": "art-38",
+              "score": 0.47564804553985596,
+              "text_score": null,
+              "vector_score": 0.47564804553985596
+            },
+            {
+              "id": "art-73",
+              "score": 0.45876598358154297,
+              "text_score": null,
+              "vector_score": 0.45876598358154297
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "k": 10,
+            "rerank": 1000,
+            "strict": true,
+            "vector": [
+              -0.9375,
+              0.0625,
+              0.6875,
+              -0.90625,
+              -0.96875,
+              -0.0625,
+              0.75,
+              -0.25,
+              0.78125,
+              0.875,
+              -0.1875,
+              0.125,
+              -0.25,
+              -0.34375,
+              -0.78125,
+              -0.21875
+            ],
+            "with_payload": false
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": "art-396",
+              "score": 0.6217052340507507,
+              "text_score": null,
+              "vector_score": 0.6217052340507507
+            },
+            {
+              "id": "art-346",
+              "score": 0.5361148118972778,
+              "text_score": null,
+              "vector_score": 0.5361148118972778
+            },
+            {
+              "id": "art-276",
+              "score": 0.5288630723953247,
+              "text_score": null,
+              "vector_score": 0.5288630723953247
+            },
+            {
+              "id": "art-269",
+              "score": 0.5117288827896118,
+              "text_score": null,
+              "vector_score": 0.5117288827896118
+            },
+            {
+              "id": "art-119",
+              "score": 0.48017942905426025,
+              "text_score": null,
+              "vector_score": 0.48017942905426025
+            },
+            {
+              "id": "art-51",
+              "score": 0.4793473482131958,
+              "text_score": null,
+              "vector_score": 0.4793473482131958
+            },
+            {
+              "id": "art-289",
+              "score": 0.4774850606918335,
+              "text_score": null,
+              "vector_score": 0.4774850606918335
+            },
+            {
+              "id": "art-33",
+              "score": 0.477237343788147,
+              "text_score": null,
+              "vector_score": 0.477237343788147
+            },
+            {
+              "id": "art-38",
+              "score": 0.47564804553985596,
+              "text_score": null,
+              "vector_score": 0.47564804553985596
+            },
+            {
+              "id": "art-73",
+              "score": 0.45876598358154297,
+              "text_score": null,
+              "vector_score": 0.45876598358154297
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": false,
+            "vector": [
+              -0.9375,
+              0.0625,
+              0.6875,
+              -0.90625,
+              -0.96875,
+              -0.0625,
+              0.75,
+              -0.25,
+              0.78125,
+              0.875,
+              -0.1875,
+              0.125,
+              -0.25,
+              -0.34375,
+              -0.78125,
+              -0.21875
+            ]
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": "art-238",
+              "score": 3.7644619941711426,
+              "text_score": 3.7644619941711426,
+              "vector_score": null
+            },
+            {
+              "id": "art-68",
+              "score": 3.733713150024414,
+              "text_score": 3.733713150024414,
+              "vector_score": null
+            },
+            {
+              "id": "art-235",
+              "score": 3.733713150024414,
+              "text_score": 3.733713150024414,
+              "vector_score": null
+            },
+            {
+              "id": "art-48",
+              "score": 3.5987119674682617,
+              "text_score": 3.5987119674682617,
+              "vector_score": null
+            },
+            {
+              "id": "art-63",
+              "score": 3.4819905757904053,
+              "text_score": 3.4819905757904053,
+              "vector_score": null
+            },
+            {
+              "id": "art-49",
+              "score": 3.4731645584106445,
+              "text_score": 3.4731645584106445,
+              "vector_score": null
+            },
+            {
+              "id": "art-138",
+              "score": 3.4731645584106445,
+              "text_score": 3.4731645584106445,
+              "vector_score": null
+            },
+            {
+              "id": "art-188",
+              "score": 3.4731645584106445,
+              "text_score": 3.4731645584106445,
+              "vector_score": null
+            },
+            {
+              "id": "art-357",
+              "score": 3.4731645584106445,
+              "text_score": 3.4731645584106445,
+              "vector_score": null
+            },
+            {
+              "id": "art-103",
+              "score": 3.455822467803955,
+              "text_score": 3.455822467803955,
+              "vector_score": null
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": true,
+            "text": "raven memory"
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": "art-175",
+              "score": 3.4836792945861816,
+              "text_score": 3.4836792945861816,
+              "vector_score": null
+            },
+            {
+              "id": "art-97",
+              "score": 3.214108943939209,
+              "text_score": 3.214108943939209,
+              "vector_score": null
+            },
+            {
+              "id": "art-149",
+              "score": 3.214108943939209,
+              "text_score": 3.214108943939209,
+              "vector_score": null
+            },
+            {
+              "id": "art-86",
+              "score": 2.759643793106079,
+              "text_score": 2.759643793106079,
+              "vector_score": null
+            },
+            {
+              "id": "art-134",
+              "score": 2.759643793106079,
+              "text_score": 2.759643793106079,
+              "vector_score": null
+            },
+            {
+              "id": "art-186",
+              "score": 2.759643793106079,
+              "text_score": 2.759643793106079,
+              "vector_score": null
+            },
+            {
+              "id": "art-196",
+              "score": 2.759643793106079,
+              "text_score": 2.759643793106079,
+              "vector_score": null
+            },
+            {
+              "id": "art-217",
+              "score": 2.759643793106079,
+              "text_score": 2.759643793106079,
+              "vector_score": null
+            },
+            {
+              "id": "art-219",
+              "score": 2.759643793106079,
+              "text_score": 2.759643793106079,
+              "vector_score": null
+            },
+            {
+              "id": "art-269",
+              "score": 2.759643793106079,
+              "text_score": 2.759643793106079,
+              "vector_score": null
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": true,
+            "text": "the running wolves"
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": "art-84",
+              "score": 5.447334289550781,
+              "text_score": 5.447334289550781,
+              "vector_score": null
+            },
+            {
+              "id": "art-121",
+              "score": 4.836977958679199,
+              "text_score": 4.836977958679199,
+              "vector_score": null
+            },
+            {
+              "id": "art-317",
+              "score": 4.774442195892334,
+              "text_score": 4.774442195892334,
+              "vector_score": null
+            },
+            {
+              "id": "art-240",
+              "score": 4.376167297363281,
+              "text_score": 4.376167297363281,
+              "vector_score": null
+            },
+            {
+              "id": "art-319",
+              "score": 4.362281322479248,
+              "text_score": 4.362281322479248,
+              "vector_score": null
+            },
+            {
+              "id": "art-283",
+              "score": 4.298687934875488,
+              "text_score": 4.298687934875488,
+              "vector_score": null
+            },
+            {
+              "id": "art-145",
+              "score": 4.051966190338135,
+              "text_score": 4.051966190338135,
+              "vector_score": null
+            },
+            {
+              "id": "art-51",
+              "score": 3.9754109382629395,
+              "text_score": 3.9754109382629395,
+              "vector_score": null
+            },
+            {
+              "id": "art-57",
+              "score": 3.881340742111206,
+              "text_score": 3.881340742111206,
+              "vector_score": null
+            },
+            {
+              "id": "art-127",
+              "score": 3.848578453063965,
+              "text_score": 3.848578453063965,
+              "vector_score": null
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": true,
+            "text": "cafe uber 東京"
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": "art-24",
+              "score": 0.5615823268890381,
+              "text_score": null,
+              "vector_score": 0.5615823268890381
+            },
+            {
+              "id": "art-178",
+              "score": 0.518238365650177,
+              "text_score": null,
+              "vector_score": 0.518238365650177
+            },
+            {
+              "id": "art-38",
+              "score": 0.4976288080215454,
+              "text_score": null,
+              "vector_score": 0.4976288080215454
+            },
+            {
+              "id": "art-212",
+              "score": 0.47312313318252563,
+              "text_score": null,
+              "vector_score": 0.47312313318252563
+            },
+            {
+              "id": "art-216",
+              "score": 0.47136276960372925,
+              "text_score": null,
+              "vector_score": 0.47136276960372925
+            },
+            {
+              "id": "art-310",
+              "score": 0.45616400241851807,
+              "text_score": null,
+              "vector_score": 0.45616400241851807
+            },
+            {
+              "id": "art-234",
+              "score": 0.4191584587097168,
+              "text_score": null,
+              "vector_score": 0.4191584587097168
+            },
+            {
+              "id": "art-194",
+              "score": 0.4127581715583801,
+              "text_score": null,
+              "vector_score": 0.4127581715583801
+            },
+            {
+              "id": "art-138",
+              "score": 0.4117690324783325,
+              "text_score": null,
+              "vector_score": 0.4117690324783325
+            },
+            {
+              "id": "art-240",
+              "score": 0.3954120874404907,
+              "text_score": null,
+              "vector_score": 0.3954120874404907
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "filter": {
+              "or": [
+                {
+                  "and": [
+                    {
+                      "eq": {
+                        "lang": "en"
+                      }
+                    },
+                    {
+                      "range": {
+                        "year": {
+                          "gte": 2010
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "and": [
+                    {
+                      "eq": {
+                        "meta.ok": true
+                      }
+                    },
+                    {
+                      "not": {
+                        "in": {
+                          "tags": [
+                            "a"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            "k": 10,
+            "rerank": 1000,
+            "strict": true,
+            "vector": [
+              -0.5,
+              -0.65625,
+              0.71875,
+              -0.15625,
+              0.4375,
+              -0.6875,
+              -0.71875,
+              0.84375,
+              -0.21875,
+              0.625,
+              -0.15625,
+              -0.3125,
+              0.75,
+              0.15625,
+              0.5,
+              -0.09375
+            ]
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": "art-389",
+              "score": 3.7934155464172363,
+              "text_score": 3.7934155464172363,
+              "vector_score": null
+            },
+            {
+              "id": "art-88",
+              "score": 3.3623526096343994,
+              "text_score": 3.3623526096343994,
+              "vector_score": null
+            },
+            {
+              "id": "art-127",
+              "score": 3.3623526096343994,
+              "text_score": 3.3623526096343994,
+              "vector_score": null
+            },
+            {
+              "id": "art-139",
+              "score": 3.3623526096343994,
+              "text_score": 3.3623526096343994,
+              "vector_score": null
+            },
+            {
+              "id": "art-251",
+              "score": 3.3623526096343994,
+              "text_score": 3.3623526096343994,
+              "vector_score": null
+            },
+            {
+              "id": "art-69",
+              "score": 3.168706178665161,
+              "text_score": 3.168706178665161,
+              "vector_score": null
+            },
+            {
+              "id": "art-346",
+              "score": 3.168706178665161,
+              "text_score": 3.168706178665161,
+              "vector_score": null
+            },
+            {
+              "id": "art-142",
+              "score": 2.8869261741638184,
+              "text_score": 2.8869261741638184,
+              "vector_score": null
+            },
+            {
+              "id": "art-222",
+              "score": 2.8869261741638184,
+              "text_score": 2.8869261741638184,
+              "vector_score": null
+            },
+            {
+              "id": "art-258",
+              "score": 2.8869261741638184,
+              "text_score": 2.8869261741638184,
+              "vector_score": null
+            }
+          ],
+          "query": {
+            "fields": [
+              "title"
+            ],
+            "filter": {
+              "range": {
+                "price": {
+                  "gte": 1.5,
+                  "lte": 7.25
+                }
+              }
+            },
+            "k": 10,
+            "strict": true,
+            "text": "storm ship"
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": "art-38",
+              "payload": {
+                "lang": "fr",
+                "meta": {
+                  "ok": true,
+                  "rev": 0
+                },
+                "price": 9.5,
+                "tags": [],
+                "year": 2013
+              },
+              "score": 0.02964426949620247,
+              "text_score": 3.3107564449310303,
+              "vector_score": 0.4976288080215454
+            },
+            {
+              "id": "art-212",
+              "payload": {
+                "lang": "fr",
+                "meta": {
+                  "ok": true,
+                  "rev": 0
+                },
+                "price": 3.0,
+                "tags": [],
+                "year": 2012
+              },
+              "score": 0.025987006723880768,
+              "text_score": 2.842625617980957,
+              "vector_score": 0.47312313318252563
+            },
+            {
+              "id": "art-234",
+              "payload": {
+                "lang": "en",
+                "meta": {
+                  "ok": true,
+                  "rev": 0
+                },
+                "price": 8.5,
+                "tags": [],
+                "year": 2009
+              },
+              "score": 0.024444444105029106,
+              "text_score": 2.842625617980957,
+              "vector_score": 0.4191584587097168
+            },
+            {
+              "id": "art-373",
+              "payload": {
+                "lang": "de",
+                "meta": {
+                  "ok": false,
+                  "rev": 0
+                },
+                "price": 3.25,
+                "tags": [
+                  "a",
+                  "b"
+                ],
+                "year": 2023
+              },
+              "score": 0.02426900528371334,
+              "text_score": 3.3107564449310303,
+              "vector_score": 0.36026686429977417
+            },
+            {
+              "id": "art-35",
+              "payload": {
+                "lang": "fr",
+                "meta": {
+                  "ok": false,
+                  "rev": 0
+                },
+                "price": 8.75,
+                "tags": [
+                  "a"
+                ],
+                "year": 2010
+              },
+              "score": 0.024243313819169998,
+              "text_score": 2.842625617980957,
+              "vector_score": 0.3917210102081299
+            },
+            {
+              "id": "art-364",
+              "payload": {
+                "lang": "de",
+                "meta": {
+                  "ok": true,
+                  "rev": 0
+                },
+                "price": 1.0,
+                "tags": [],
+                "year": 2014
+              },
+              "score": 0.02243107743561268,
+              "text_score": 2.842625617980957,
+              "vector_score": 0.38670647144317627
+            },
+            {
+              "id": "art-24",
+              "payload": {
+                "lang": "en",
+                "meta": {
+                  "ok": true,
+                  "rev": 0
+                },
+                "price": 6.0,
+                "tags": [
+                  "b"
+                ],
+                "year": 2024
+              },
+              "score": 0.016393441706895828,
+              "text_score": null,
+              "vector_score": 0.5615823268890381
+            },
+            {
+              "id": "art-193",
+              "payload": {
+                "lang": "de",
+                "meta": {
+                  "ok": false,
+                  "rev": 0
+                },
+                "price": 8.25,
+                "tags": [
+                  "c",
+                  "b"
+                ],
+                "year": 2018
+              },
+              "score": 0.016393441706895828,
+              "text_score": 4.419036388397217,
+              "vector_score": null
+            },
+            {
+              "id": "art-157",
+              "payload": {
+                "lang": "de",
+                "meta": {
+                  "ok": false,
+                  "rev": 0
+                },
+                "price": 9.25,
+                "tags": [],
+                "year": 2007
+              },
+              "score": 0.016129031777381897,
+              "text_score": 4.242959499359131,
+              "vector_score": null
+            },
+            {
+              "id": "art-307",
+              "payload": {
+                "lang": "de",
+                "meta": {
+                  "ok": false,
+                  "rev": 0
+                },
+                "price": 6.75,
+                "tags": [],
+                "year": 2007
+              },
+              "score": 0.016129031777381897,
+              "text_score": null,
+              "vector_score": 0.5495615005493164
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "k": 10,
+            "rerank": 1000,
+            "strict": true,
+            "text": "saga of the north",
+            "vector": [
+              -0.5,
+              -0.65625,
+              0.71875,
+              -0.15625,
+              0.4375,
+              -0.6875,
+              -0.71875,
+              0.84375,
+              -0.21875,
+              0.625,
+              -0.15625,
+              -0.3125,
+              0.75,
+              0.15625,
+              0.5,
+              -0.09375
+            ],
+            "with_payload": true
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": "art-24",
+              "score": 0.699999988079071,
+              "text_score": null,
+              "vector_score": 0.5615823268890381
+            },
+            {
+              "id": "art-216",
+              "score": 0.6111519932746887,
+              "text_score": 1.871131181716919,
+              "vector_score": 0.47136276960372925
+            },
+            {
+              "id": "art-102",
+              "score": 0.5635403394699097,
+              "text_score": 2.4261043071746826,
+              "vector_score": 0.39153748750686646
+            },
+            {
+              "id": "art-234",
+              "score": 0.46909621357917786,
+              "text_score": null,
+              "vector_score": 0.4191584587097168
+            },
+            {
+              "id": "art-138",
+              "score": 0.45711618661880493,
+              "text_score": null,
+              "vector_score": 0.4117690324783325
+            },
+            {
+              "id": "art-171",
+              "score": 0.4456474483013153,
+              "text_score": 2.0296742916107178,
+              "vector_score": 0.35486316680908203
+            },
+            {
+              "id": "art-240",
+              "score": 0.43059760332107544,
+              "text_score": null,
+              "vector_score": 0.3954120874404907
+            },
+            {
+              "id": "art-330",
+              "score": 0.4120980501174927,
+              "text_score": null,
+              "vector_score": 0.38400137424468994
+            },
+            {
+              "id": "art-45",
+              "score": 0.3415331244468689,
+              "text_score": 2.1765410900115967,
+              "vector_score": 0.27729129791259766
+            },
+            {
+              "id": "art-84",
+              "score": 0.33066311478614807,
+              "text_score": null,
+              "vector_score": 0.3337714672088623
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "fusion": {
+              "weighted": {
+                "text": 0.3,
+                "vector": 0.7
+              }
+            },
+            "ids": [
+              "art-0",
+              "art-3",
+              "art-6",
+              "art-9",
+              "art-12",
+              "art-15",
+              "art-18",
+              "art-21",
+              "art-24",
+              "art-27",
+              "art-30",
+              "art-33",
+              "art-36",
+              "art-39",
+              "art-42",
+              "art-45",
+              "art-48",
+              "art-51",
+              "art-54",
+              "art-57",
+              "art-60",
+              "art-63",
+              "art-66",
+              "art-69",
+              "art-72",
+              "art-75",
+              "art-78",
+              "art-81",
+              "art-84",
+              "art-87",
+              "art-90",
+              "art-93",
+              "art-96",
+              "art-99",
+              "art-102",
+              "art-105",
+              "art-108",
+              "art-111",
+              "art-114",
+              "art-117",
+              "art-120",
+              "art-123",
+              "art-126",
+              "art-129",
+              "art-132",
+              "art-135",
+              "art-138",
+              "art-141",
+              "art-144",
+              "art-147",
+              "art-150",
+              "art-153",
+              "art-156",
+              "art-159",
+              "art-162",
+              "art-165",
+              "art-168",
+              "art-171",
+              "art-174",
+              "art-177",
+              "art-180",
+              "art-183",
+              "art-186",
+              "art-189",
+              "art-192",
+              "art-195",
+              "art-198",
+              "art-201",
+              "art-204",
+              "art-207",
+              "art-210",
+              "art-213",
+              "art-216",
+              "art-219",
+              "art-222",
+              "art-225",
+              "art-228",
+              "art-231",
+              "art-234",
+              "art-237",
+              "art-240",
+              "art-243",
+              "art-246",
+              "art-249",
+              "art-252",
+              "art-255",
+              "art-258",
+              "art-261",
+              "art-264",
+              "art-267",
+              "art-270",
+              "art-273",
+              "art-276",
+              "art-279",
+              "art-282",
+              "art-285",
+              "art-288",
+              "art-291",
+              "art-294",
+              "art-297",
+              "art-300",
+              "art-303",
+              "art-306",
+              "art-309",
+              "art-312",
+              "art-315",
+              "art-318",
+              "art-321",
+              "art-324",
+              "art-327",
+              "art-330",
+              "art-333",
+              "art-336",
+              "art-339",
+              "art-342",
+              "art-345",
+              "art-348",
+              "art-351",
+              "art-354",
+              "art-357",
+              "art-360",
+              "art-363",
+              "art-366",
+              "art-369",
+              "art-372",
+              "art-375",
+              "art-378",
+              "art-381",
+              "art-384",
+              "art-387",
+              "art-390",
+              "art-393",
+              "art-396",
+              "art-399"
+            ],
+            "k": 10,
+            "rerank": 1000,
+            "strict": true,
+            "text": "silver searched",
+            "vector": [
+              -0.5,
+              -0.65625,
+              0.71875,
+              -0.15625,
+              0.4375,
+              -0.6875,
+              -0.71875,
+              0.84375,
+              -0.21875,
+              0.625,
+              -0.15625,
+              -0.3125,
+              0.75,
+              0.15625,
+              0.5,
+              -0.09375
+            ]
+          }
+        }
+      ],
+      "schema": {
+        "analyzer": {
+          "english_stop_words": true,
+          "fold_diacritics": true,
+          "max_token_bytes": 255,
+          "stemmer": "porter_english"
+        },
+        "filterable": [
+          {
+            "kind": "keyword",
+            "name": "lang"
+          },
+          {
+            "kind": "integer",
+            "name": "year"
+          },
+          {
+            "kind": "float",
+            "name": "price"
+          },
+          {
+            "kind": "bool",
+            "name": "meta.ok"
+          },
+          {
+            "kind": "keyword",
+            "name": "tags"
+          }
+        ],
+        "format": 1,
+        "text_fields": [
+          "title",
+          "body"
+        ],
+        "vector": {
+          "dim": 16,
+          "index": {
+            "ef_construction": 64,
+            "kind": "hnsw",
+            "m": 8
+          },
+          "metric": "cosine",
+          "quantization": "sq8"
+        }
+      },
+      "stats": {
+        "deleted_docs": 37,
+        "live_docs": 378,
+        "memtable_docs": 55,
+        "segments": [
+          {
+            "deleted": 29,
+            "docs": 200,
+            "vector_index": "hnsw"
+          },
+          {
+            "deleted": 7,
+            "docs": 160,
+            "vector_index": "hnsw"
+          }
+        ]
+      }
+    },
+    "binary_dot": {
+      "queries": [
+        {
+          "hits": [
+            {
+              "id": 51,
+              "payload": {
+                "n": 51
+              },
+              "score": 4.9501953125,
+              "text_score": null,
+              "vector_score": 4.9501953125
+            },
+            {
+              "id": 138,
+              "payload": {
+                "n": 138
+              },
+              "score": 4.3310546875,
+              "text_score": null,
+              "vector_score": 4.3310546875
+            },
+            {
+              "id": 13,
+              "payload": {
+                "n": 13
+              },
+              "score": 4.2705078125,
+              "text_score": null,
+              "vector_score": 4.2705078125
+            },
+            {
+              "id": 111,
+              "payload": {
+                "n": 111
+              },
+              "score": 3.5087890625,
+              "text_score": null,
+              "vector_score": 3.5087890625
+            },
+            {
+              "id": 11,
+              "payload": {
+                "n": 11
+              },
+              "score": 3.3154296875,
+              "text_score": null,
+              "vector_score": 3.3154296875
+            },
+            {
+              "id": 81,
+              "payload": {
+                "n": 81
+              },
+              "score": 3.1474609375,
+              "text_score": null,
+              "vector_score": 3.1474609375
+            },
+            {
+              "id": 91,
+              "payload": {
+                "n": 91
+              },
+              "score": 3.041015625,
+              "text_score": null,
+              "vector_score": 3.041015625
+            },
+            {
+              "id": 158,
+              "payload": {
+                "n": 158
+              },
+              "score": 2.94140625,
+              "text_score": null,
+              "vector_score": 2.94140625
+            },
+            {
+              "id": 135,
+              "payload": {
+                "n": 135
+              },
+              "score": 2.9345703125,
+              "text_score": null,
+              "vector_score": 2.9345703125
+            },
+            {
+              "id": 140,
+              "payload": {
+                "n": 140
+              },
+              "score": 2.884765625,
+              "text_score": null,
+              "vector_score": 2.884765625
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "k": 10,
+            "rerank": 1000,
+            "strict": true,
+            "vector": [
+              -0.53125,
+              -0.6875,
+              -0.59375,
+              0.8125,
+              0.4375,
+              -0.1875,
+              -0.84375,
+              -0.3125,
+              0.65625,
+              0.28125,
+              -0.03125,
+              0.125,
+              -0.75,
+              0.28125,
+              -0.78125,
+              0.625,
+              0.0,
+              0.15625,
+              -0.5,
+              0.09375,
+              -0.78125,
+              0.1875,
+              -0.53125,
+              -0.53125,
+              -0.875,
+              0.46875,
+              -0.28125,
+              0.53125,
+              0.5,
+              -0.5,
+              0.28125,
+              0.0
+            ],
+            "with_payload": true
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 51,
+              "score": 4.9501953125,
+              "text_score": null,
+              "vector_score": 4.9501953125
+            },
+            {
+              "id": 138,
+              "score": 4.3310546875,
+              "text_score": null,
+              "vector_score": 4.3310546875
+            },
+            {
+              "id": 13,
+              "score": 4.2705078125,
+              "text_score": null,
+              "vector_score": 4.2705078125
+            },
+            {
+              "id": 111,
+              "score": 3.5087890625,
+              "text_score": null,
+              "vector_score": 3.5087890625
+            },
+            {
+              "id": 11,
+              "score": 3.3154296875,
+              "text_score": null,
+              "vector_score": 3.3154296875
+            },
+            {
+              "id": 81,
+              "score": 3.1474609375,
+              "text_score": null,
+              "vector_score": 3.1474609375
+            },
+            {
+              "id": 91,
+              "score": 3.041015625,
+              "text_score": null,
+              "vector_score": 3.041015625
+            },
+            {
+              "id": 158,
+              "score": 2.94140625,
+              "text_score": null,
+              "vector_score": 2.94140625
+            },
+            {
+              "id": 135,
+              "score": 2.9345703125,
+              "text_score": null,
+              "vector_score": 2.9345703125
+            },
+            {
+              "id": 140,
+              "score": 2.884765625,
+              "text_score": null,
+              "vector_score": 2.884765625
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": false,
+            "vector": [
+              -0.53125,
+              -0.6875,
+              -0.59375,
+              0.8125,
+              0.4375,
+              -0.1875,
+              -0.84375,
+              -0.3125,
+              0.65625,
+              0.28125,
+              -0.03125,
+              0.125,
+              -0.75,
+              0.28125,
+              -0.78125,
+              0.625,
+              0.0,
+              0.15625,
+              -0.5,
+              0.09375,
+              -0.78125,
+              0.1875,
+              -0.53125,
+              -0.53125,
+              -0.875,
+              0.46875,
+              -0.28125,
+              0.53125,
+              0.5,
+              -0.5,
+              0.28125,
+              0.0
+            ]
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 36,
+              "score": 4.8935546875,
+              "text_score": null,
+              "vector_score": 4.8935546875
+            },
+            {
+              "id": 143,
+              "score": 3.9521484375,
+              "text_score": null,
+              "vector_score": 3.9521484375
+            },
+            {
+              "id": 69,
+              "score": 3.5458984375,
+              "text_score": null,
+              "vector_score": 3.5458984375
+            },
+            {
+              "id": 126,
+              "score": 3.4638671875,
+              "text_score": null,
+              "vector_score": 3.4638671875
+            },
+            {
+              "id": 65,
+              "score": 3.4140625,
+              "text_score": null,
+              "vector_score": 3.4140625
+            },
+            {
+              "id": 63,
+              "score": 3.2763671875,
+              "text_score": null,
+              "vector_score": 3.2763671875
+            },
+            {
+              "id": 70,
+              "score": 3.216796875,
+              "text_score": null,
+              "vector_score": 3.216796875
+            },
+            {
+              "id": 2,
+              "score": 3.208984375,
+              "text_score": null,
+              "vector_score": 3.208984375
+            },
+            {
+              "id": 33,
+              "score": 3.1650390625,
+              "text_score": null,
+              "vector_score": 3.1650390625
+            },
+            {
+              "id": 120,
+              "score": 3.0654296875,
+              "text_score": null,
+              "vector_score": 3.0654296875
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "k": 10,
+            "rerank": 1000,
+            "strict": true,
+            "vector": [
+              0.40625,
+              -0.78125,
+              -0.78125,
+              -0.5,
+              0.71875,
+              0.5,
+              0.8125,
+              -1.0,
+              0.4375,
+              0.09375,
+              -0.75,
+              0.65625,
+              -0.25,
+              -0.53125,
+              0.78125,
+              0.15625,
+              0.75,
+              -0.4375,
+              -0.09375,
+              0.90625,
+              0.4375,
+              -0.40625,
+              0.875,
+              -0.96875,
+              0.0,
+              0.5625,
+              -0.75,
+              -0.53125,
+              0.59375,
+              0.65625,
+              -0.9375,
+              -0.1875
+            ],
+            "with_payload": false
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 36,
+              "score": 4.8935546875,
+              "text_score": null,
+              "vector_score": 4.8935546875
+            },
+            {
+              "id": 143,
+              "score": 3.9521484375,
+              "text_score": null,
+              "vector_score": 3.9521484375
+            },
+            {
+              "id": 69,
+              "score": 3.5458984375,
+              "text_score": null,
+              "vector_score": 3.5458984375
+            },
+            {
+              "id": 126,
+              "score": 3.4638671875,
+              "text_score": null,
+              "vector_score": 3.4638671875
+            },
+            {
+              "id": 65,
+              "score": 3.4140625,
+              "text_score": null,
+              "vector_score": 3.4140625
+            },
+            {
+              "id": 63,
+              "score": 3.2763671875,
+              "text_score": null,
+              "vector_score": 3.2763671875
+            },
+            {
+              "id": 70,
+              "score": 3.216796875,
+              "text_score": null,
+              "vector_score": 3.216796875
+            },
+            {
+              "id": 2,
+              "score": 3.208984375,
+              "text_score": null,
+              "vector_score": 3.208984375
+            },
+            {
+              "id": 33,
+              "score": 3.1650390625,
+              "text_score": null,
+              "vector_score": 3.1650390625
+            },
+            {
+              "id": 120,
+              "score": 3.0654296875,
+              "text_score": null,
+              "vector_score": 3.0654296875
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": false,
+            "vector": [
+              0.40625,
+              -0.78125,
+              -0.78125,
+              -0.5,
+              0.71875,
+              0.5,
+              0.8125,
+              -1.0,
+              0.4375,
+              0.09375,
+              -0.75,
+              0.65625,
+              -0.25,
+              -0.53125,
+              0.78125,
+              0.15625,
+              0.75,
+              -0.4375,
+              -0.09375,
+              0.90625,
+              0.4375,
+              -0.40625,
+              0.875,
+              -0.96875,
+              0.0,
+              0.5625,
+              -0.75,
+              -0.53125,
+              0.59375,
+              0.65625,
+              -0.9375,
+              -0.1875
+            ]
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 13,
+              "score": 6.283203125,
+              "text_score": null,
+              "vector_score": 6.283203125
+            },
+            {
+              "id": 23,
+              "score": 5.9072265625,
+              "text_score": null,
+              "vector_score": 5.9072265625
+            },
+            {
+              "id": 71,
+              "score": 5.62109375,
+              "text_score": null,
+              "vector_score": 5.62109375
+            },
+            {
+              "id": 4,
+              "score": 5.4345703125,
+              "text_score": null,
+              "vector_score": 5.4345703125
+            },
+            {
+              "id": 112,
+              "score": 4.85546875,
+              "text_score": null,
+              "vector_score": 4.85546875
+            },
+            {
+              "id": 100,
+              "score": 4.5419921875,
+              "text_score": null,
+              "vector_score": 4.5419921875
+            },
+            {
+              "id": 149,
+              "score": 4.3203125,
+              "text_score": null,
+              "vector_score": 4.3203125
+            },
+            {
+              "id": 135,
+              "score": 4.240234375,
+              "text_score": null,
+              "vector_score": 4.240234375
+            },
+            {
+              "id": 47,
+              "score": 3.5419921875,
+              "text_score": null,
+              "vector_score": 3.5419921875
+            },
+            {
+              "id": 27,
+              "score": 3.2509765625,
+              "text_score": null,
+              "vector_score": 3.2509765625
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "k": 10,
+            "rerank": 1000,
+            "strict": true,
+            "vector": [
+              0.9375,
+              -0.8125,
+              0.78125,
+              0.875,
+              0.40625,
+              -0.75,
+              0.5625,
+              0.1875,
+              0.21875,
+              -0.6875,
+              -0.125,
+              1.0,
+              0.71875,
+              0.40625,
+              -0.03125,
+              1.0,
+              0.96875,
+              0.96875,
+              -0.78125,
+              -1.0,
+              0.5,
+              -0.75,
+              0.125,
+              0.71875,
+              -0.8125,
+              0.59375,
+              0.0,
+              0.9375,
+              0.96875,
+              0.46875,
+              0.8125,
+              -1.0
+            ],
+            "with_payload": false
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 13,
+              "score": 6.283203125,
+              "text_score": null,
+              "vector_score": 6.283203125
+            },
+            {
+              "id": 23,
+              "score": 5.9072265625,
+              "text_score": null,
+              "vector_score": 5.9072265625
+            },
+            {
+              "id": 71,
+              "score": 5.62109375,
+              "text_score": null,
+              "vector_score": 5.62109375
+            },
+            {
+              "id": 4,
+              "score": 5.4345703125,
+              "text_score": null,
+              "vector_score": 5.4345703125
+            },
+            {
+              "id": 112,
+              "score": 4.85546875,
+              "text_score": null,
+              "vector_score": 4.85546875
+            },
+            {
+              "id": 100,
+              "score": 4.5419921875,
+              "text_score": null,
+              "vector_score": 4.5419921875
+            },
+            {
+              "id": 149,
+              "score": 4.3203125,
+              "text_score": null,
+              "vector_score": 4.3203125
+            },
+            {
+              "id": 135,
+              "score": 4.240234375,
+              "text_score": null,
+              "vector_score": 4.240234375
+            },
+            {
+              "id": 47,
+              "score": 3.5419921875,
+              "text_score": null,
+              "vector_score": 3.5419921875
+            },
+            {
+              "id": 27,
+              "score": 3.2509765625,
+              "text_score": null,
+              "vector_score": 3.2509765625
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": false,
+            "vector": [
+              0.9375,
+              -0.8125,
+              0.78125,
+              0.875,
+              0.40625,
+              -0.75,
+              0.5625,
+              0.1875,
+              0.21875,
+              -0.6875,
+              -0.125,
+              1.0,
+              0.71875,
+              0.40625,
+              -0.03125,
+              1.0,
+              0.96875,
+              0.96875,
+              -0.78125,
+              -1.0,
+              0.5,
+              -0.75,
+              0.125,
+              0.71875,
+              -0.8125,
+              0.59375,
+              0.0,
+              0.9375,
+              0.96875,
+              0.46875,
+              0.8125,
+              -1.0
+            ]
+          }
+        }
+      ],
+      "schema": {
+        "analyzer": {
+          "english_stop_words": false,
+          "fold_diacritics": false,
+          "max_token_bytes": 255,
+          "stemmer": "none"
+        },
+        "filterable": [],
+        "format": 1,
+        "text_fields": [],
+        "vector": {
+          "dim": 32,
+          "index": {
+            "ef_construction": 64,
+            "kind": "hnsw",
+            "m": 8
+          },
+          "metric": "dot",
+          "quantization": "binary"
+        }
+      },
+      "stats": {
+        "deleted_docs": 0,
+        "live_docs": 160,
+        "memtable_docs": 0,
+        "segments": [
+          {
+            "deleted": 0,
+            "docs": 160,
+            "vector_index": "hnsw"
+          }
+        ]
+      }
+    },
+    "flat_binary": {
+      "queries": [
+        {
+          "hits": [
+            {
+              "id": 19,
+              "payload": {
+                "n": 19
+              },
+              "score": 0.5820246934890747,
+              "text_score": null,
+              "vector_score": 0.5820246934890747
+            },
+            {
+              "id": 98,
+              "payload": {
+                "n": 98
+              },
+              "score": 0.5395834445953369,
+              "text_score": null,
+              "vector_score": 0.5395834445953369
+            },
+            {
+              "id": 35,
+              "payload": {
+                "n": 35
+              },
+              "score": 0.34142470359802246,
+              "text_score": null,
+              "vector_score": 0.34142470359802246
+            },
+            {
+              "id": 11,
+              "payload": {
+                "n": 11
+              },
+              "score": 0.3343108892440796,
+              "text_score": null,
+              "vector_score": 0.3343108892440796
+            },
+            {
+              "id": 65,
+              "payload": {
+                "n": 65
+              },
+              "score": 0.3168560862541199,
+              "text_score": null,
+              "vector_score": 0.3168560862541199
+            },
+            {
+              "id": 41,
+              "payload": {
+                "n": 41
+              },
+              "score": 0.31365787982940674,
+              "text_score": null,
+              "vector_score": 0.31365787982940674
+            },
+            {
+              "id": 117,
+              "payload": {
+                "n": 117
+              },
+              "score": 0.30803585052490234,
+              "text_score": null,
+              "vector_score": 0.30803585052490234
+            },
+            {
+              "id": 90,
+              "payload": {
+                "n": 90
+              },
+              "score": 0.3074555993080139,
+              "text_score": null,
+              "vector_score": 0.3074555993080139
+            },
+            {
+              "id": 58,
+              "payload": {
+                "n": 58
+              },
+              "score": 0.3040424585342407,
+              "text_score": null,
+              "vector_score": 0.3040424585342407
+            },
+            {
+              "id": 14,
+              "payload": {
+                "n": 14
+              },
+              "score": 0.29543840885162354,
+              "text_score": null,
+              "vector_score": 0.29543840885162354
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "k": 10,
+            "rerank": 1000,
+            "strict": true,
+            "vector": [
+              -0.25,
+              0.5,
+              0.3125,
+              0.65625,
+              -0.84375,
+              0.90625,
+              0.0,
+              -1.0,
+              0.4375,
+              0.375,
+              0.125,
+              -0.71875,
+              0.875,
+              -0.65625,
+              0.8125,
+              0.28125,
+              0.375,
+              -0.40625,
+              0.03125,
+              -0.5,
+              0.90625,
+              -0.0625,
+              0.90625,
+              -0.84375,
+              0.09375,
+              -0.875,
+              -0.71875,
+              0.78125,
+              -0.375,
+              0.21875,
+              -0.09375,
+              0.34375
+            ],
+            "with_payload": true
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 19,
+              "score": 0.5820246934890747,
+              "text_score": null,
+              "vector_score": 0.5820246934890747
+            },
+            {
+              "id": 98,
+              "score": 0.5395834445953369,
+              "text_score": null,
+              "vector_score": 0.5395834445953369
+            },
+            {
+              "id": 35,
+              "score": 0.34142470359802246,
+              "text_score": null,
+              "vector_score": 0.34142470359802246
+            },
+            {
+              "id": 11,
+              "score": 0.3343108892440796,
+              "text_score": null,
+              "vector_score": 0.3343108892440796
+            },
+            {
+              "id": 65,
+              "score": 0.3168560862541199,
+              "text_score": null,
+              "vector_score": 0.3168560862541199
+            },
+            {
+              "id": 41,
+              "score": 0.31365787982940674,
+              "text_score": null,
+              "vector_score": 0.31365787982940674
+            },
+            {
+              "id": 117,
+              "score": 0.30803585052490234,
+              "text_score": null,
+              "vector_score": 0.30803585052490234
+            },
+            {
+              "id": 90,
+              "score": 0.3074555993080139,
+              "text_score": null,
+              "vector_score": 0.3074555993080139
+            },
+            {
+              "id": 58,
+              "score": 0.3040424585342407,
+              "text_score": null,
+              "vector_score": 0.3040424585342407
+            },
+            {
+              "id": 14,
+              "score": 0.29543840885162354,
+              "text_score": null,
+              "vector_score": 0.29543840885162354
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": false,
+            "vector": [
+              -0.25,
+              0.5,
+              0.3125,
+              0.65625,
+              -0.84375,
+              0.90625,
+              0.0,
+              -1.0,
+              0.4375,
+              0.375,
+              0.125,
+              -0.71875,
+              0.875,
+              -0.65625,
+              0.8125,
+              0.28125,
+              0.375,
+              -0.40625,
+              0.03125,
+              -0.5,
+              0.90625,
+              -0.0625,
+              0.90625,
+              -0.84375,
+              0.09375,
+              -0.875,
+              -0.71875,
+              0.78125,
+              -0.375,
+              0.21875,
+              -0.09375,
+              0.34375
+            ]
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 32,
+              "score": 0.3604885935783386,
+              "text_score": null,
+              "vector_score": 0.3604885935783386
+            },
+            {
+              "id": 18,
+              "score": 0.3592798709869385,
+              "text_score": null,
+              "vector_score": 0.3592798709869385
+            },
+            {
+              "id": 7,
+              "score": 0.32541900873184204,
+              "text_score": null,
+              "vector_score": 0.32541900873184204
+            },
+            {
+              "id": 28,
+              "score": 0.3248804807662964,
+              "text_score": null,
+              "vector_score": 0.3248804807662964
+            },
+            {
+              "id": 27,
+              "score": 0.2966086268424988,
+              "text_score": null,
+              "vector_score": 0.2966086268424988
+            },
+            {
+              "id": 108,
+              "score": 0.28105711936950684,
+              "text_score": null,
+              "vector_score": 0.28105711936950684
+            },
+            {
+              "id": 113,
+              "score": 0.26527416706085205,
+              "text_score": null,
+              "vector_score": 0.26527416706085205
+            },
+            {
+              "id": 99,
+              "score": 0.26121652126312256,
+              "text_score": null,
+              "vector_score": 0.26121652126312256
+            },
+            {
+              "id": 61,
+              "score": 0.24722731113433838,
+              "text_score": null,
+              "vector_score": 0.24722731113433838
+            },
+            {
+              "id": 81,
+              "score": 0.24011385440826416,
+              "text_score": null,
+              "vector_score": 0.24011385440826416
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "k": 10,
+            "rerank": 1000,
+            "strict": true,
+            "vector": [
+              0.53125,
+              0.90625,
+              0.28125,
+              -0.125,
+              -1.0,
+              0.96875,
+              0.125,
+              -0.03125,
+              -0.15625,
+              -0.4375,
+              0.09375,
+              0.28125,
+              -0.75,
+              0.53125,
+              0.625,
+              -0.03125,
+              0.625,
+              0.5625,
+              -0.5625,
+              0.125,
+              0.40625,
+              0.53125,
+              0.25,
+              0.0,
+              -0.21875,
+              0.78125,
+              0.125,
+              -0.75,
+              0.75,
+              0.3125,
+              0.5,
+              -0.625
+            ],
+            "with_payload": false
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 32,
+              "score": 0.3604885935783386,
+              "text_score": null,
+              "vector_score": 0.3604885935783386
+            },
+            {
+              "id": 18,
+              "score": 0.3592798709869385,
+              "text_score": null,
+              "vector_score": 0.3592798709869385
+            },
+            {
+              "id": 7,
+              "score": 0.32541900873184204,
+              "text_score": null,
+              "vector_score": 0.32541900873184204
+            },
+            {
+              "id": 28,
+              "score": 0.3248804807662964,
+              "text_score": null,
+              "vector_score": 0.3248804807662964
+            },
+            {
+              "id": 27,
+              "score": 0.2966086268424988,
+              "text_score": null,
+              "vector_score": 0.2966086268424988
+            },
+            {
+              "id": 108,
+              "score": 0.28105711936950684,
+              "text_score": null,
+              "vector_score": 0.28105711936950684
+            },
+            {
+              "id": 113,
+              "score": 0.26527416706085205,
+              "text_score": null,
+              "vector_score": 0.26527416706085205
+            },
+            {
+              "id": 99,
+              "score": 0.26121652126312256,
+              "text_score": null,
+              "vector_score": 0.26121652126312256
+            },
+            {
+              "id": 61,
+              "score": 0.24722731113433838,
+              "text_score": null,
+              "vector_score": 0.24722731113433838
+            },
+            {
+              "id": 81,
+              "score": 0.24011385440826416,
+              "text_score": null,
+              "vector_score": 0.24011385440826416
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": false,
+            "vector": [
+              0.53125,
+              0.90625,
+              0.28125,
+              -0.125,
+              -1.0,
+              0.96875,
+              0.125,
+              -0.03125,
+              -0.15625,
+              -0.4375,
+              0.09375,
+              0.28125,
+              -0.75,
+              0.53125,
+              0.625,
+              -0.03125,
+              0.625,
+              0.5625,
+              -0.5625,
+              0.125,
+              0.40625,
+              0.53125,
+              0.25,
+              0.0,
+              -0.21875,
+              0.78125,
+              0.125,
+              -0.75,
+              0.75,
+              0.3125,
+              0.5,
+              -0.625
+            ]
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 78,
+              "score": 0.4169355630874634,
+              "text_score": null,
+              "vector_score": 0.4169355630874634
+            },
+            {
+              "id": 59,
+              "score": 0.3463478088378906,
+              "text_score": null,
+              "vector_score": 0.3463478088378906
+            },
+            {
+              "id": 50,
+              "score": 0.3436230421066284,
+              "text_score": null,
+              "vector_score": 0.3436230421066284
+            },
+            {
+              "id": 24,
+              "score": 0.3303377032279968,
+              "text_score": null,
+              "vector_score": 0.3303377032279968
+            },
+            {
+              "id": 32,
+              "score": 0.30053019523620605,
+              "text_score": null,
+              "vector_score": 0.30053019523620605
+            },
+            {
+              "id": 7,
+              "score": 0.2931410074234009,
+              "text_score": null,
+              "vector_score": 0.2931410074234009
+            },
+            {
+              "id": 99,
+              "score": 0.2911468744277954,
+              "text_score": null,
+              "vector_score": 0.2911468744277954
+            },
+            {
+              "id": 93,
+              "score": 0.26423752307891846,
+              "text_score": null,
+              "vector_score": 0.26423752307891846
+            },
+            {
+              "id": 82,
+              "score": 0.2577023506164551,
+              "text_score": null,
+              "vector_score": 0.2577023506164551
+            },
+            {
+              "id": 12,
+              "score": 0.25005102157592773,
+              "text_score": null,
+              "vector_score": 0.25005102157592773
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "k": 10,
+            "rerank": 1000,
+            "strict": true,
+            "vector": [
+              -0.375,
+              -0.375,
+              -0.03125,
+              0.5625,
+              0.875,
+              0.0,
+              -0.25,
+              0.8125,
+              0.96875,
+              -0.8125,
+              -0.96875,
+              0.6875,
+              0.34375,
+              -0.65625,
+              0.40625,
+              0.875,
+              1.0,
+              0.75,
+              0.46875,
+              0.5625,
+              -0.25,
+              0.5625,
+              0.1875,
+              -0.53125,
+              0.9375,
+              0.78125,
+              -0.46875,
+              -0.15625,
+              0.0625,
+              -0.53125,
+              0.6875,
+              0.34375
+            ],
+            "with_payload": false
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 78,
+              "score": 0.4169355630874634,
+              "text_score": null,
+              "vector_score": 0.4169355630874634
+            },
+            {
+              "id": 59,
+              "score": 0.3463478088378906,
+              "text_score": null,
+              "vector_score": 0.3463478088378906
+            },
+            {
+              "id": 50,
+              "score": 0.3436230421066284,
+              "text_score": null,
+              "vector_score": 0.3436230421066284
+            },
+            {
+              "id": 24,
+              "score": 0.3303377032279968,
+              "text_score": null,
+              "vector_score": 0.3303377032279968
+            },
+            {
+              "id": 32,
+              "score": 0.30053019523620605,
+              "text_score": null,
+              "vector_score": 0.30053019523620605
+            },
+            {
+              "id": 7,
+              "score": 0.2931410074234009,
+              "text_score": null,
+              "vector_score": 0.2931410074234009
+            },
+            {
+              "id": 99,
+              "score": 0.2911468744277954,
+              "text_score": null,
+              "vector_score": 0.2911468744277954
+            },
+            {
+              "id": 93,
+              "score": 0.26423752307891846,
+              "text_score": null,
+              "vector_score": 0.26423752307891846
+            },
+            {
+              "id": 82,
+              "score": 0.2577023506164551,
+              "text_score": null,
+              "vector_score": 0.2577023506164551
+            },
+            {
+              "id": 12,
+              "score": 0.25005102157592773,
+              "text_score": null,
+              "vector_score": 0.25005102157592773
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": false,
+            "vector": [
+              -0.375,
+              -0.375,
+              -0.03125,
+              0.5625,
+              0.875,
+              0.0,
+              -0.25,
+              0.8125,
+              0.96875,
+              -0.8125,
+              -0.96875,
+              0.6875,
+              0.34375,
+              -0.65625,
+              0.40625,
+              0.875,
+              1.0,
+              0.75,
+              0.46875,
+              0.5625,
+              -0.25,
+              0.5625,
+              0.1875,
+              -0.53125,
+              0.9375,
+              0.78125,
+              -0.46875,
+              -0.15625,
+              0.0625,
+              -0.53125,
+              0.6875,
+              0.34375
+            ]
+          }
+        }
+      ],
+      "schema": {
+        "analyzer": {
+          "english_stop_words": false,
+          "fold_diacritics": false,
+          "max_token_bytes": 255,
+          "stemmer": "none"
+        },
+        "filterable": [],
+        "format": 1,
+        "text_fields": [],
+        "vector": {
+          "dim": 32,
+          "index": {
+            "kind": "flat"
+          },
+          "metric": "cosine",
+          "quantization": "binary"
+        }
+      },
+      "stats": {
+        "deleted_docs": 0,
+        "live_docs": 120,
+        "memtable_docs": 0,
+        "segments": [
+          {
+            "deleted": 0,
+            "docs": 120,
+            "vector_index": "flat"
+          }
+        ]
+      }
+    },
+    "flat_plain": {
+      "queries": [
+        {
+          "hits": [
+            {
+              "id": 56,
+              "payload": null,
+              "score": -0.9814453125,
+              "text_score": null,
+              "vector_score": -0.9814453125
+            },
+            {
+              "id": 126,
+              "payload": null,
+              "score": -1.45703125,
+              "text_score": null,
+              "vector_score": -1.45703125
+            },
+            {
+              "id": 51,
+              "payload": null,
+              "score": -1.740234375,
+              "text_score": null,
+              "vector_score": -1.740234375
+            },
+            {
+              "id": 109,
+              "payload": null,
+              "score": -1.7841796875,
+              "text_score": null,
+              "vector_score": -1.7841796875
+            },
+            {
+              "id": 68,
+              "payload": null,
+              "score": -1.8232421875,
+              "text_score": null,
+              "vector_score": -1.8232421875
+            },
+            {
+              "id": 61,
+              "payload": null,
+              "score": -1.8310546875,
+              "text_score": null,
+              "vector_score": -1.8310546875
+            },
+            {
+              "id": 2,
+              "payload": null,
+              "score": -2.41796875,
+              "text_score": null,
+              "vector_score": -2.41796875
+            },
+            {
+              "id": 48,
+              "payload": null,
+              "score": -2.5732421875,
+              "text_score": null,
+              "vector_score": -2.5732421875
+            },
+            {
+              "id": 135,
+              "payload": null,
+              "score": -2.775390625,
+              "text_score": null,
+              "vector_score": -2.775390625
+            },
+            {
+              "id": 47,
+              "payload": null,
+              "score": -2.7958984375,
+              "text_score": null,
+              "vector_score": -2.7958984375
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "k": 10,
+            "rerank": 1000,
+            "strict": true,
+            "vector": [
+              -0.53125,
+              -0.6875,
+              -0.59375,
+              0.8125,
+              0.4375,
+              -0.1875,
+              -0.84375,
+              -0.3125
+            ],
+            "with_payload": true
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 56,
+              "score": -0.9814453125,
+              "text_score": null,
+              "vector_score": -0.9814453125
+            },
+            {
+              "id": 126,
+              "score": -1.45703125,
+              "text_score": null,
+              "vector_score": -1.45703125
+            },
+            {
+              "id": 51,
+              "score": -1.740234375,
+              "text_score": null,
+              "vector_score": -1.740234375
+            },
+            {
+              "id": 109,
+              "score": -1.7841796875,
+              "text_score": null,
+              "vector_score": -1.7841796875
+            },
+            {
+              "id": 68,
+              "score": -1.8232421875,
+              "text_score": null,
+              "vector_score": -1.8232421875
+            },
+            {
+              "id": 61,
+              "score": -1.8310546875,
+              "text_score": null,
+              "vector_score": -1.8310546875
+            },
+            {
+              "id": 2,
+              "score": -2.41796875,
+              "text_score": null,
+              "vector_score": -2.41796875
+            },
+            {
+              "id": 48,
+              "score": -2.5732421875,
+              "text_score": null,
+              "vector_score": -2.5732421875
+            },
+            {
+              "id": 135,
+              "score": -2.775390625,
+              "text_score": null,
+              "vector_score": -2.775390625
+            },
+            {
+              "id": 47,
+              "score": -2.7958984375,
+              "text_score": null,
+              "vector_score": -2.7958984375
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": false,
+            "vector": [
+              -0.53125,
+              -0.6875,
+              -0.59375,
+              0.8125,
+              0.4375,
+              -0.1875,
+              -0.84375,
+              -0.3125
+            ]
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 40,
+              "score": -1.2255859375,
+              "text_score": null,
+              "vector_score": -1.2255859375
+            },
+            {
+              "id": 84,
+              "score": -1.3544921875,
+              "text_score": null,
+              "vector_score": -1.3544921875
+            },
+            {
+              "id": 99,
+              "score": -1.4453125,
+              "text_score": null,
+              "vector_score": -1.4453125
+            },
+            {
+              "id": 32,
+              "score": -1.4853515625,
+              "text_score": null,
+              "vector_score": -1.4853515625
+            },
+            {
+              "id": 124,
+              "score": -1.587890625,
+              "text_score": null,
+              "vector_score": -1.587890625
+            },
+            {
+              "id": 9,
+              "score": -1.603515625,
+              "text_score": null,
+              "vector_score": -1.603515625
+            },
+            {
+              "id": 131,
+              "score": -1.6728515625,
+              "text_score": null,
+              "vector_score": -1.6728515625
+            },
+            {
+              "id": 35,
+              "score": -1.6875,
+              "text_score": null,
+              "vector_score": -1.6875
+            },
+            {
+              "id": 93,
+              "score": -1.875,
+              "text_score": null,
+              "vector_score": -1.875
+            },
+            {
+              "id": 119,
+              "score": -2.060546875,
+              "text_score": null,
+              "vector_score": -2.060546875
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "k": 10,
+            "rerank": 1000,
+            "strict": true,
+            "vector": [
+              0.65625,
+              0.28125,
+              -0.03125,
+              0.125,
+              -0.75,
+              0.28125,
+              -0.78125,
+              0.625
+            ],
+            "with_payload": false
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 40,
+              "score": -1.2255859375,
+              "text_score": null,
+              "vector_score": -1.2255859375
+            },
+            {
+              "id": 84,
+              "score": -1.3544921875,
+              "text_score": null,
+              "vector_score": -1.3544921875
+            },
+            {
+              "id": 99,
+              "score": -1.4453125,
+              "text_score": null,
+              "vector_score": -1.4453125
+            },
+            {
+              "id": 32,
+              "score": -1.4853515625,
+              "text_score": null,
+              "vector_score": -1.4853515625
+            },
+            {
+              "id": 124,
+              "score": -1.587890625,
+              "text_score": null,
+              "vector_score": -1.587890625
+            },
+            {
+              "id": 9,
+              "score": -1.603515625,
+              "text_score": null,
+              "vector_score": -1.603515625
+            },
+            {
+              "id": 131,
+              "score": -1.6728515625,
+              "text_score": null,
+              "vector_score": -1.6728515625
+            },
+            {
+              "id": 35,
+              "score": -1.6875,
+              "text_score": null,
+              "vector_score": -1.6875
+            },
+            {
+              "id": 93,
+              "score": -1.875,
+              "text_score": null,
+              "vector_score": -1.875
+            },
+            {
+              "id": 119,
+              "score": -2.060546875,
+              "text_score": null,
+              "vector_score": -2.060546875
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": false,
+            "vector": [
+              0.65625,
+              0.28125,
+              -0.03125,
+              0.125,
+              -0.75,
+              0.28125,
+              -0.78125,
+              0.625
+            ]
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 124,
+              "score": -0.857421875,
+              "text_score": null,
+              "vector_score": -0.857421875
+            },
+            {
+              "id": 40,
+              "score": -0.9560546875,
+              "text_score": null,
+              "vector_score": -0.9560546875
+            },
+            {
+              "id": 30,
+              "score": -1.103515625,
+              "text_score": null,
+              "vector_score": -1.103515625
+            },
+            {
+              "id": 131,
+              "score": -1.4267578125,
+              "text_score": null,
+              "vector_score": -1.4267578125
+            },
+            {
+              "id": 111,
+              "score": -1.439453125,
+              "text_score": null,
+              "vector_score": -1.439453125
+            },
+            {
+              "id": 109,
+              "score": -1.5908203125,
+              "text_score": null,
+              "vector_score": -1.5908203125
+            },
+            {
+              "id": 126,
+              "score": -1.625,
+              "text_score": null,
+              "vector_score": -1.625
+            },
+            {
+              "id": 61,
+              "score": -1.7353515625,
+              "text_score": null,
+              "vector_score": -1.7353515625
+            },
+            {
+              "id": 35,
+              "score": -1.763671875,
+              "text_score": null,
+              "vector_score": -1.763671875
+            },
+            {
+              "id": 57,
+              "score": -1.7919921875,
+              "text_score": null,
+              "vector_score": -1.7919921875
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "k": 10,
+            "rerank": 1000,
+            "strict": true,
+            "vector": [
+              0.0,
+              0.15625,
+              -0.5,
+              0.09375,
+              -0.78125,
+              0.1875,
+              -0.53125,
+              -0.53125
+            ],
+            "with_payload": false
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 124,
+              "score": -0.857421875,
+              "text_score": null,
+              "vector_score": -0.857421875
+            },
+            {
+              "id": 40,
+              "score": -0.9560546875,
+              "text_score": null,
+              "vector_score": -0.9560546875
+            },
+            {
+              "id": 30,
+              "score": -1.103515625,
+              "text_score": null,
+              "vector_score": -1.103515625
+            },
+            {
+              "id": 131,
+              "score": -1.4267578125,
+              "text_score": null,
+              "vector_score": -1.4267578125
+            },
+            {
+              "id": 111,
+              "score": -1.439453125,
+              "text_score": null,
+              "vector_score": -1.439453125
+            },
+            {
+              "id": 109,
+              "score": -1.5908203125,
+              "text_score": null,
+              "vector_score": -1.5908203125
+            },
+            {
+              "id": 126,
+              "score": -1.625,
+              "text_score": null,
+              "vector_score": -1.625
+            },
+            {
+              "id": 61,
+              "score": -1.7353515625,
+              "text_score": null,
+              "vector_score": -1.7353515625
+            },
+            {
+              "id": 35,
+              "score": -1.763671875,
+              "text_score": null,
+              "vector_score": -1.763671875
+            },
+            {
+              "id": 57,
+              "score": -1.7919921875,
+              "text_score": null,
+              "vector_score": -1.7919921875
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": false,
+            "vector": [
+              0.0,
+              0.15625,
+              -0.5,
+              0.09375,
+              -0.78125,
+              0.1875,
+              -0.53125,
+              -0.53125
+            ]
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 55,
+              "score": 3.366413116455078,
+              "text_score": 3.366413116455078,
+              "vector_score": null
+            },
+            {
+              "id": 93,
+              "score": 3.1172609329223633,
+              "text_score": 3.1172609329223633,
+              "vector_score": null
+            },
+            {
+              "id": 67,
+              "score": 2.9774417877197266,
+              "text_score": 2.9774417877197266,
+              "vector_score": null
+            },
+            {
+              "id": 6,
+              "score": 2.8385095596313477,
+              "text_score": 2.8385095596313477,
+              "vector_score": null
+            },
+            {
+              "id": 109,
+              "score": 2.8385095596313477,
+              "text_score": 2.8385095596313477,
+              "vector_score": null
+            },
+            {
+              "id": 37,
+              "score": 2.74835205078125,
+              "text_score": 2.74835205078125,
+              "vector_score": null
+            },
+            {
+              "id": 118,
+              "score": 2.74835205078125,
+              "text_score": 2.74835205078125,
+              "vector_score": null
+            },
+            {
+              "id": 139,
+              "score": 2.74835205078125,
+              "text_score": 2.74835205078125,
+              "vector_score": null
+            },
+            {
+              "id": 114,
+              "score": 2.6357128620147705,
+              "text_score": 2.6357128620147705,
+              "vector_score": null
+            },
+            {
+              "id": 135,
+              "score": 2.6357128620147705,
+              "text_score": 2.6357128620147705,
+              "vector_score": null
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": true,
+            "text": "raven memory"
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 113,
+              "score": 4.545660018920898,
+              "text_score": 4.545660018920898,
+              "vector_score": null
+            },
+            {
+              "id": 96,
+              "score": 3.870274782180786,
+              "text_score": 3.870274782180786,
+              "vector_score": null
+            },
+            {
+              "id": 24,
+              "score": 3.1602070331573486,
+              "text_score": 3.1602070331573486,
+              "vector_score": null
+            },
+            {
+              "id": 127,
+              "score": 2.8959476947784424,
+              "text_score": 2.8959476947784424,
+              "vector_score": null
+            },
+            {
+              "id": 29,
+              "score": 2.886751890182495,
+              "text_score": 2.886751890182495,
+              "vector_score": null
+            },
+            {
+              "id": 15,
+              "score": 2.884134531021118,
+              "text_score": 2.884134531021118,
+              "vector_score": null
+            },
+            {
+              "id": 6,
+              "score": 2.664639711380005,
+              "text_score": 2.664639711380005,
+              "vector_score": null
+            },
+            {
+              "id": 4,
+              "score": 2.4742650985717773,
+              "text_score": 2.4742650985717773,
+              "vector_score": null
+            },
+            {
+              "id": 40,
+              "score": 2.4742650985717773,
+              "text_score": 2.4742650985717773,
+              "vector_score": null
+            },
+            {
+              "id": 72,
+              "score": 2.4742650985717773,
+              "text_score": 2.4742650985717773,
+              "vector_score": null
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": true,
+            "text": "the running wolves"
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 65,
+              "score": 2.9774417877197266,
+              "text_score": 2.9774417877197266,
+              "vector_score": null
+            },
+            {
+              "id": 57,
+              "score": 2.5519964694976807,
+              "text_score": 2.5519964694976807,
+              "vector_score": null
+            },
+            {
+              "id": 54,
+              "score": 2.3818273544311523,
+              "text_score": 2.3818273544311523,
+              "vector_score": null
+            },
+            {
+              "id": 55,
+              "score": 2.3818273544311523,
+              "text_score": 2.3818273544311523,
+              "vector_score": null
+            },
+            {
+              "id": 30,
+              "score": 2.232933759689331,
+              "text_score": 2.232933759689331,
+              "vector_score": null
+            },
+            {
+              "id": 16,
+              "score": 2.101560115814209,
+              "text_score": 2.101560115814209,
+              "vector_score": null
+            },
+            {
+              "id": 87,
+              "score": 2.101560115814209,
+              "text_score": 2.101560115814209,
+              "vector_score": null
+            },
+            {
+              "id": 124,
+              "score": 1.984786033630371,
+              "text_score": 1.984786033630371,
+              "vector_score": null
+            },
+            {
+              "id": 53,
+              "score": 1.880306363105774,
+              "text_score": 1.880306363105774,
+              "vector_score": null
+            },
+            {
+              "id": 64,
+              "score": 1.880306363105774,
+              "text_score": 1.880306363105774,
+              "vector_score": null
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": true,
+            "text": "cafe uber 東京"
+          }
+        }
+      ],
+      "schema": {
+        "analyzer": {
+          "english_stop_words": false,
+          "fold_diacritics": false,
+          "max_token_bytes": 255,
+          "stemmer": "none"
+        },
+        "filterable": [],
+        "format": 1,
+        "text_fields": [
+          "body"
+        ],
+        "vector": {
+          "dim": 8,
+          "index": {
+            "kind": "flat"
+          },
+          "metric": "l2",
+          "quantization": "none"
+        }
+      },
+      "stats": {
+        "deleted_docs": 1,
+        "live_docs": 139,
+        "memtable_docs": 20,
+        "segments": [
+          {
+            "deleted": 1,
+            "docs": 120,
+            "vector_index": "flat"
+          }
+        ]
+      }
+    },
+    "flat_sq8": {
+      "queries": [
+        {
+          "hits": [
+            {
+              "id": 3,
+              "payload": {
+                "n": 3
+              },
+              "score": 3.0302734375,
+              "text_score": null,
+              "vector_score": 3.0302734375
+            },
+            {
+              "id": 40,
+              "payload": {
+                "n": 40
+              },
+              "score": 2.73828125,
+              "text_score": null,
+              "vector_score": 2.73828125
+            },
+            {
+              "id": 116,
+              "payload": {
+                "n": 116
+              },
+              "score": 2.552734375,
+              "text_score": null,
+              "vector_score": 2.552734375
+            },
+            {
+              "id": 28,
+              "payload": {
+                "n": 28
+              },
+              "score": 2.2861328125,
+              "text_score": null,
+              "vector_score": 2.2861328125
+            },
+            {
+              "id": 21,
+              "payload": {
+                "n": 21
+              },
+              "score": 2.125,
+              "text_score": null,
+              "vector_score": 2.125
+            },
+            {
+              "id": 11,
+              "payload": {
+                "n": 11
+              },
+              "score": 2.119140625,
+              "text_score": null,
+              "vector_score": 2.119140625
+            },
+            {
+              "id": 110,
+              "payload": {
+                "n": 110
+              },
+              "score": 2.0166015625,
+              "text_score": null,
+              "vector_score": 2.0166015625
+            },
+            {
+              "id": 74,
+              "payload": {
+                "n": 74
+              },
+              "score": 1.966796875,
+              "text_score": null,
+              "vector_score": 1.966796875
+            },
+            {
+              "id": 56,
+              "payload": {
+                "n": 56
+              },
+              "score": 1.923828125,
+              "text_score": null,
+              "vector_score": 1.923828125
+            },
+            {
+              "id": 91,
+              "payload": {
+                "n": 91
+              },
+              "score": 1.9013671875,
+              "text_score": null,
+              "vector_score": 1.9013671875
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "k": 10,
+            "rerank": 1000,
+            "strict": true,
+            "vector": [
+              0.6875,
+              0.4375,
+              -0.15625,
+              0.90625,
+              -0.6875,
+              -0.71875,
+              0.71875,
+              0.15625,
+              0.90625,
+              0.3125,
+              0.25,
+              0.03125,
+              -0.375,
+              -0.625,
+              -0.375,
+              0.5
+            ],
+            "with_payload": true
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 3,
+              "score": 3.0302734375,
+              "text_score": null,
+              "vector_score": 3.0302734375
+            },
+            {
+              "id": 40,
+              "score": 2.73828125,
+              "text_score": null,
+              "vector_score": 2.73828125
+            },
+            {
+              "id": 116,
+              "score": 2.552734375,
+              "text_score": null,
+              "vector_score": 2.552734375
+            },
+            {
+              "id": 28,
+              "score": 2.2861328125,
+              "text_score": null,
+              "vector_score": 2.2861328125
+            },
+            {
+              "id": 21,
+              "score": 2.125,
+              "text_score": null,
+              "vector_score": 2.125
+            },
+            {
+              "id": 11,
+              "score": 2.119140625,
+              "text_score": null,
+              "vector_score": 2.119140625
+            },
+            {
+              "id": 110,
+              "score": 2.0166015625,
+              "text_score": null,
+              "vector_score": 2.0166015625
+            },
+            {
+              "id": 74,
+              "score": 1.966796875,
+              "text_score": null,
+              "vector_score": 1.966796875
+            },
+            {
+              "id": 56,
+              "score": 1.923828125,
+              "text_score": null,
+              "vector_score": 1.923828125
+            },
+            {
+              "id": 91,
+              "score": 1.9013671875,
+              "text_score": null,
+              "vector_score": 1.9013671875
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": false,
+            "vector": [
+              0.6875,
+              0.4375,
+              -0.15625,
+              0.90625,
+              -0.6875,
+              -0.71875,
+              0.71875,
+              0.15625,
+              0.90625,
+              0.3125,
+              0.25,
+              0.03125,
+              -0.375,
+              -0.625,
+              -0.375,
+              0.5
+            ]
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 49,
+              "score": 4.51953125,
+              "text_score": null,
+              "vector_score": 4.51953125
+            },
+            {
+              "id": 39,
+              "score": 4.0234375,
+              "text_score": null,
+              "vector_score": 4.0234375
+            },
+            {
+              "id": 93,
+              "score": 3.1015625,
+              "text_score": null,
+              "vector_score": 3.1015625
+            },
+            {
+              "id": 83,
+              "score": 3.076171875,
+              "text_score": null,
+              "vector_score": 3.076171875
+            },
+            {
+              "id": 85,
+              "score": 2.88671875,
+              "text_score": null,
+              "vector_score": 2.88671875
+            },
+            {
+              "id": 41,
+              "score": 2.2138671875,
+              "text_score": null,
+              "vector_score": 2.2138671875
+            },
+            {
+              "id": 14,
+              "score": 2.1982421875,
+              "text_score": null,
+              "vector_score": 2.1982421875
+            },
+            {
+              "id": 113,
+              "score": 2.0576171875,
+              "text_score": null,
+              "vector_score": 2.0576171875
+            },
+            {
+              "id": 101,
+              "score": 1.9697265625,
+              "text_score": null,
+              "vector_score": 1.9697265625
+            },
+            {
+              "id": 29,
+              "score": 1.9384765625,
+              "text_score": null,
+              "vector_score": 1.9384765625
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "k": 10,
+            "rerank": 1000,
+            "strict": true,
+            "vector": [
+              -0.15625,
+              -0.0625,
+              -0.96875,
+              -0.125,
+              1.0,
+              0.5625,
+              -0.21875,
+              -0.34375,
+              0.8125,
+              -0.625,
+              -0.9375,
+              -0.90625,
+              -0.75,
+              0.8125,
+              -0.09375,
+              -0.0625
+            ],
+            "with_payload": false
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 49,
+              "score": 4.51953125,
+              "text_score": null,
+              "vector_score": 4.51953125
+            },
+            {
+              "id": 39,
+              "score": 4.0234375,
+              "text_score": null,
+              "vector_score": 4.0234375
+            },
+            {
+              "id": 93,
+              "score": 3.1015625,
+              "text_score": null,
+              "vector_score": 3.1015625
+            },
+            {
+              "id": 83,
+              "score": 3.076171875,
+              "text_score": null,
+              "vector_score": 3.076171875
+            },
+            {
+              "id": 85,
+              "score": 2.88671875,
+              "text_score": null,
+              "vector_score": 2.88671875
+            },
+            {
+              "id": 41,
+              "score": 2.2138671875,
+              "text_score": null,
+              "vector_score": 2.2138671875
+            },
+            {
+              "id": 14,
+              "score": 2.1982421875,
+              "text_score": null,
+              "vector_score": 2.1982421875
+            },
+            {
+              "id": 113,
+              "score": 2.0576171875,
+              "text_score": null,
+              "vector_score": 2.0576171875
+            },
+            {
+              "id": 101,
+              "score": 1.9697265625,
+              "text_score": null,
+              "vector_score": 1.9697265625
+            },
+            {
+              "id": 29,
+              "score": 1.9384765625,
+              "text_score": null,
+              "vector_score": 1.9384765625
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": false,
+            "vector": [
+              -0.15625,
+              -0.0625,
+              -0.96875,
+              -0.125,
+              1.0,
+              0.5625,
+              -0.21875,
+              -0.34375,
+              0.8125,
+              -0.625,
+              -0.9375,
+              -0.90625,
+              -0.75,
+              0.8125,
+              -0.09375,
+              -0.0625
+            ]
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 51,
+              "score": 3.27734375,
+              "text_score": null,
+              "vector_score": 3.27734375
+            },
+            {
+              "id": 110,
+              "score": 3.0224609375,
+              "text_score": null,
+              "vector_score": 3.0224609375
+            },
+            {
+              "id": 38,
+              "score": 2.94140625,
+              "text_score": null,
+              "vector_score": 2.94140625
+            },
+            {
+              "id": 114,
+              "score": 2.8720703125,
+              "text_score": null,
+              "vector_score": 2.8720703125
+            },
+            {
+              "id": 73,
+              "score": 2.7216796875,
+              "text_score": null,
+              "vector_score": 2.7216796875
+            },
+            {
+              "id": 29,
+              "score": 2.62109375,
+              "text_score": null,
+              "vector_score": 2.62109375
+            },
+            {
+              "id": 20,
+              "score": 2.583984375,
+              "text_score": null,
+              "vector_score": 2.583984375
+            },
+            {
+              "id": 119,
+              "score": 2.5810546875,
+              "text_score": null,
+              "vector_score": 2.5810546875
+            },
+            {
+              "id": 33,
+              "score": 2.572265625,
+              "text_score": null,
+              "vector_score": 2.572265625
+            },
+            {
+              "id": 17,
+              "score": 2.2138671875,
+              "text_score": null,
+              "vector_score": 2.2138671875
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "k": 10,
+            "rerank": 1000,
+            "strict": true,
+            "vector": [
+              -0.9375,
+              0.0625,
+              0.6875,
+              -0.90625,
+              -0.96875,
+              -0.0625,
+              0.75,
+              -0.25,
+              0.78125,
+              0.875,
+              -0.1875,
+              0.125,
+              -0.25,
+              -0.34375,
+              -0.78125,
+              -0.21875
+            ],
+            "with_payload": false
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 51,
+              "score": 3.27734375,
+              "text_score": null,
+              "vector_score": 3.27734375
+            },
+            {
+              "id": 110,
+              "score": 3.0224609375,
+              "text_score": null,
+              "vector_score": 3.0224609375
+            },
+            {
+              "id": 38,
+              "score": 2.94140625,
+              "text_score": null,
+              "vector_score": 2.94140625
+            },
+            {
+              "id": 114,
+              "score": 2.8720703125,
+              "text_score": null,
+              "vector_score": 2.8720703125
+            },
+            {
+              "id": 73,
+              "score": 2.7216796875,
+              "text_score": null,
+              "vector_score": 2.7216796875
+            },
+            {
+              "id": 29,
+              "score": 2.62109375,
+              "text_score": null,
+              "vector_score": 2.62109375
+            },
+            {
+              "id": 20,
+              "score": 2.583984375,
+              "text_score": null,
+              "vector_score": 2.583984375
+            },
+            {
+              "id": 119,
+              "score": 2.5810546875,
+              "text_score": null,
+              "vector_score": 2.5810546875
+            },
+            {
+              "id": 33,
+              "score": 2.572265625,
+              "text_score": null,
+              "vector_score": 2.572265625
+            },
+            {
+              "id": 17,
+              "score": 2.2138671875,
+              "text_score": null,
+              "vector_score": 2.2138671875
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": false,
+            "vector": [
+              -0.9375,
+              0.0625,
+              0.6875,
+              -0.90625,
+              -0.96875,
+              -0.0625,
+              0.75,
+              -0.25,
+              0.78125,
+              0.875,
+              -0.1875,
+              0.125,
+              -0.25,
+              -0.34375,
+              -0.78125,
+              -0.21875
+            ]
+          }
+        }
+      ],
+      "schema": {
+        "analyzer": {
+          "english_stop_words": false,
+          "fold_diacritics": false,
+          "max_token_bytes": 255,
+          "stemmer": "none"
+        },
+        "filterable": [],
+        "format": 1,
+        "text_fields": [],
+        "vector": {
+          "dim": 16,
+          "index": {
+            "kind": "flat"
+          },
+          "metric": "dot",
+          "quantization": "sq8"
+        }
+      },
+      "stats": {
+        "deleted_docs": 0,
+        "live_docs": 120,
+        "memtable_docs": 0,
+        "segments": [
+          {
+            "deleted": 0,
+            "docs": 120,
+            "vector_index": "flat"
+          }
+        ]
+      }
+    },
+    "notes": {
+      "queries": [
+        {
+          "hits": [
+            {
+              "id": 66,
+              "score": 4.123011112213135,
+              "text_score": 4.123011112213135,
+              "vector_score": null
+            },
+            {
+              "id": 74,
+              "score": 4.123011112213135,
+              "text_score": 4.123011112213135,
+              "vector_score": null
+            },
+            {
+              "id": 40,
+              "score": 3.754176616668701,
+              "text_score": 3.754176616668701,
+              "vector_score": null
+            },
+            {
+              "id": 95,
+              "score": 3.6549723148345947,
+              "text_score": 3.6549723148345947,
+              "vector_score": null
+            },
+            {
+              "id": 120,
+              "score": 3.6549723148345947,
+              "text_score": 3.6549723148345947,
+              "vector_score": null
+            },
+            {
+              "id": 154,
+              "score": 3.6549723148345947,
+              "text_score": 3.6549723148345947,
+              "vector_score": null
+            },
+            {
+              "id": 78,
+              "score": 3.6300621032714844,
+              "text_score": 3.6300621032714844,
+              "vector_score": null
+            },
+            {
+              "id": 87,
+              "score": 3.2854902744293213,
+              "text_score": 3.2854902744293213,
+              "vector_score": null
+            },
+            {
+              "id": 141,
+              "score": 3.2854902744293213,
+              "text_score": 3.2854902744293213,
+              "vector_score": null
+            },
+            {
+              "id": 5,
+              "score": 3.0794382095336914,
+              "text_score": 3.0794382095336914,
+              "vector_score": null
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": true,
+            "text": "raven memory"
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 102,
+              "score": 4.123011112213135,
+              "text_score": 4.123011112213135,
+              "vector_score": null
+            },
+            {
+              "id": 142,
+              "score": 4.123011112213135,
+              "text_score": 4.123011112213135,
+              "vector_score": null
+            },
+            {
+              "id": 21,
+              "score": 3.7507567405700684,
+              "text_score": 3.7507567405700684,
+              "vector_score": null
+            },
+            {
+              "id": 113,
+              "score": 3.557216167449951,
+              "text_score": 3.557216167449951,
+              "vector_score": null
+            },
+            {
+              "id": 63,
+              "score": 3.4533424377441406,
+              "text_score": 3.4533424377441406,
+              "vector_score": null
+            },
+            {
+              "id": 162,
+              "score": 3.4533424377441406,
+              "text_score": 3.4533424377441406,
+              "vector_score": null
+            },
+            {
+              "id": 14,
+              "score": 3.2854902744293213,
+              "text_score": 3.2854902744293213,
+              "vector_score": null
+            },
+            {
+              "id": 90,
+              "score": 3.2854902744293213,
+              "text_score": 3.2854902744293213,
+              "vector_score": null
+            },
+            {
+              "id": 48,
+              "score": 3.2244513034820557,
+              "text_score": 3.2244513034820557,
+              "vector_score": null
+            },
+            {
+              "id": 148,
+              "score": 3.2244513034820557,
+              "text_score": 3.2244513034820557,
+              "vector_score": null
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": true,
+            "text": "the running wolves"
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 77,
+              "score": 3.942573308944702,
+              "text_score": 3.942573308944702,
+              "vector_score": null
+            },
+            {
+              "id": 20,
+              "score": 2.61126971244812,
+              "text_score": 2.61126971244812,
+              "vector_score": null
+            },
+            {
+              "id": 60,
+              "score": 2.61126971244812,
+              "text_score": 2.61126971244812,
+              "vector_score": null
+            },
+            {
+              "id": 61,
+              "score": 2.61126971244812,
+              "text_score": 2.61126971244812,
+              "vector_score": null
+            },
+            {
+              "id": 62,
+              "score": 2.61126971244812,
+              "text_score": 2.61126971244812,
+              "vector_score": null
+            },
+            {
+              "id": 80,
+              "score": 2.61126971244812,
+              "text_score": 2.61126971244812,
+              "vector_score": null
+            },
+            {
+              "id": 140,
+              "score": 2.61126971244812,
+              "text_score": 2.61126971244812,
+              "vector_score": null
+            },
+            {
+              "id": 168,
+              "score": 2.547551393508911,
+              "text_score": 2.547551393508911,
+              "vector_score": null
+            },
+            {
+              "id": 34,
+              "score": 2.1718356609344482,
+              "text_score": 2.1718356609344482,
+              "vector_score": null
+            },
+            {
+              "id": 43,
+              "score": 2.1182971000671387,
+              "text_score": 2.1182971000671387,
+              "vector_score": null
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": true,
+            "text": "cafe uber 東京"
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 22,
+              "score": 4.108980178833008,
+              "text_score": 4.108980178833008,
+              "vector_score": null
+            },
+            {
+              "id": 94,
+              "score": 3.7847535610198975,
+              "text_score": 3.7847535610198975,
+              "vector_score": null
+            },
+            {
+              "id": 72,
+              "score": 3.7211856842041016,
+              "text_score": 3.7211856842041016,
+              "vector_score": null
+            },
+            {
+              "id": 90,
+              "score": 3.555966854095459,
+              "text_score": 3.555966854095459,
+              "vector_score": null
+            },
+            {
+              "id": 10,
+              "score": 3.4533424377441406,
+              "text_score": 3.4533424377441406,
+              "vector_score": null
+            },
+            {
+              "id": 106,
+              "score": 3.4533424377441406,
+              "text_score": 3.4533424377441406,
+              "vector_score": null
+            },
+            {
+              "id": 24,
+              "score": 3.3970746994018555,
+              "text_score": 3.3970746994018555,
+              "vector_score": null
+            },
+            {
+              "id": 160,
+              "score": 3.3483691215515137,
+              "text_score": 3.3483691215515137,
+              "vector_score": null
+            },
+            {
+              "id": 132,
+              "score": 3.251774549484253,
+              "text_score": 3.251774549484253,
+              "vector_score": null
+            },
+            {
+              "id": 150,
+              "score": 3.015944004058838,
+              "text_score": 3.015944004058838,
+              "vector_score": null
+            }
+          ],
+          "query": {
+            "filter": {
+              "eq": {
+                "even": true
+              }
+            },
+            "k": 10,
+            "strict": true,
+            "text": "stone bridge tower"
+          }
+        }
+      ],
+      "schema": {
+        "analyzer": {
+          "english_stop_words": false,
+          "fold_diacritics": false,
+          "max_token_bytes": 255,
+          "stemmer": "none"
+        },
+        "filterable": [
+          {
+            "kind": "integer",
+            "name": "n"
+          },
+          {
+            "kind": "bool",
+            "name": "even"
+          }
+        ],
+        "format": 1,
+        "text_fields": [
+          "title",
+          "body"
+        ],
+        "vector": null
+      },
+      "stats": {
+        "deleted_docs": 4,
+        "live_docs": 166,
+        "memtable_docs": 20,
+        "segments": [
+          {
+            "deleted": 4,
+            "docs": 150,
+            "vector_index": "none"
+          }
+        ]
+      }
+    },
+    "vectors_l2": {
+      "queries": [
+        {
+          "hits": [
+            {
+              "id": 51,
+              "payload": {
+                "n": 51
+              },
+              "score": -3.79296875,
+              "text_score": null,
+              "vector_score": -3.79296875
+            },
+            {
+              "id": 196,
+              "payload": {
+                "n": 196
+              },
+              "score": -4.50390625,
+              "text_score": null,
+              "vector_score": -4.50390625
+            },
+            {
+              "id": 135,
+              "payload": {
+                "n": 135
+              },
+              "score": -4.62890625,
+              "text_score": null,
+              "vector_score": -4.62890625
+            },
+            {
+              "id": 202,
+              "payload": {
+                "n": 202
+              },
+              "score": -4.6533203125,
+              "text_score": null,
+              "vector_score": -4.6533203125
+            },
+            {
+              "id": 81,
+              "payload": {
+                "n": 81
+              },
+              "score": -4.76953125,
+              "text_score": null,
+              "vector_score": -4.76953125
+            },
+            {
+              "id": 20,
+              "payload": {
+                "n": 20
+              },
+              "score": -4.92578125,
+              "text_score": null,
+              "vector_score": -4.92578125
+            },
+            {
+              "id": 62,
+              "payload": {
+                "n": 62
+              },
+              "score": -4.9951171875,
+              "text_score": null,
+              "vector_score": -4.9951171875
+            },
+            {
+              "id": 190,
+              "payload": {
+                "n": 190
+              },
+              "score": -5.0849609375,
+              "text_score": null,
+              "vector_score": -5.0849609375
+            },
+            {
+              "id": 147,
+              "payload": {
+                "n": 147
+              },
+              "score": -5.333984375,
+              "text_score": null,
+              "vector_score": -5.333984375
+            },
+            {
+              "id": 179,
+              "payload": {
+                "n": 179
+              },
+              "score": -5.4833984375,
+              "text_score": null,
+              "vector_score": -5.4833984375
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "k": 10,
+            "rerank": 1000,
+            "strict": true,
+            "vector": [
+              -0.53125,
+              -0.6875,
+              -0.59375,
+              0.8125,
+              0.4375,
+              -0.1875,
+              -0.84375,
+              -0.3125,
+              0.65625,
+              0.28125,
+              -0.03125,
+              0.125,
+              -0.75,
+              0.28125,
+              -0.78125,
+              0.625
+            ],
+            "with_payload": true
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 51,
+              "score": -3.79296875,
+              "text_score": null,
+              "vector_score": -3.79296875
+            },
+            {
+              "id": 196,
+              "score": -4.50390625,
+              "text_score": null,
+              "vector_score": -4.50390625
+            },
+            {
+              "id": 135,
+              "score": -4.62890625,
+              "text_score": null,
+              "vector_score": -4.62890625
+            },
+            {
+              "id": 202,
+              "score": -4.6533203125,
+              "text_score": null,
+              "vector_score": -4.6533203125
+            },
+            {
+              "id": 81,
+              "score": -4.76953125,
+              "text_score": null,
+              "vector_score": -4.76953125
+            },
+            {
+              "id": 20,
+              "score": -4.92578125,
+              "text_score": null,
+              "vector_score": -4.92578125
+            },
+            {
+              "id": 62,
+              "score": -4.9951171875,
+              "text_score": null,
+              "vector_score": -4.9951171875
+            },
+            {
+              "id": 190,
+              "score": -5.0849609375,
+              "text_score": null,
+              "vector_score": -5.0849609375
+            },
+            {
+              "id": 147,
+              "score": -5.333984375,
+              "text_score": null,
+              "vector_score": -5.333984375
+            },
+            {
+              "id": 179,
+              "score": -5.4833984375,
+              "text_score": null,
+              "vector_score": -5.4833984375
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": false,
+            "vector": [
+              -0.53125,
+              -0.6875,
+              -0.59375,
+              0.8125,
+              0.4375,
+              -0.1875,
+              -0.84375,
+              -0.3125,
+              0.65625,
+              0.28125,
+              -0.03125,
+              0.125,
+              -0.75,
+              0.28125,
+              -0.78125,
+              0.625
+            ]
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 40,
+              "score": -1.6298828125,
+              "text_score": null,
+              "vector_score": -1.6298828125
+            },
+            {
+              "id": 43,
+              "score": -3.466796875,
+              "text_score": null,
+              "vector_score": -3.466796875
+            },
+            {
+              "id": 96,
+              "score": -3.7041015625,
+              "text_score": null,
+              "vector_score": -3.7041015625
+            },
+            {
+              "id": 124,
+              "score": -3.8447265625,
+              "text_score": null,
+              "vector_score": -3.8447265625
+            },
+            {
+              "id": 6,
+              "score": -4.0361328125,
+              "text_score": null,
+              "vector_score": -4.0361328125
+            },
+            {
+              "id": 228,
+              "score": -4.181640625,
+              "text_score": null,
+              "vector_score": -4.181640625
+            },
+            {
+              "id": 204,
+              "score": -4.2607421875,
+              "text_score": null,
+              "vector_score": -4.2607421875
+            },
+            {
+              "id": 126,
+              "score": -4.5966796875,
+              "text_score": null,
+              "vector_score": -4.5966796875
+            },
+            {
+              "id": 141,
+              "score": -4.685546875,
+              "text_score": null,
+              "vector_score": -4.685546875
+            },
+            {
+              "id": 105,
+              "score": -4.755859375,
+              "text_score": null,
+              "vector_score": -4.755859375
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "k": 10,
+            "rerank": 1000,
+            "strict": true,
+            "vector": [
+              0.0,
+              0.15625,
+              -0.5,
+              0.09375,
+              -0.78125,
+              0.1875,
+              -0.53125,
+              -0.53125,
+              -0.875,
+              0.46875,
+              -0.28125,
+              0.53125,
+              0.5,
+              -0.5,
+              0.28125,
+              0.0
+            ],
+            "with_payload": false
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 40,
+              "score": -1.6298828125,
+              "text_score": null,
+              "vector_score": -1.6298828125
+            },
+            {
+              "id": 43,
+              "score": -3.466796875,
+              "text_score": null,
+              "vector_score": -3.466796875
+            },
+            {
+              "id": 96,
+              "score": -3.7041015625,
+              "text_score": null,
+              "vector_score": -3.7041015625
+            },
+            {
+              "id": 124,
+              "score": -3.8447265625,
+              "text_score": null,
+              "vector_score": -3.8447265625
+            },
+            {
+              "id": 6,
+              "score": -4.0361328125,
+              "text_score": null,
+              "vector_score": -4.0361328125
+            },
+            {
+              "id": 228,
+              "score": -4.181640625,
+              "text_score": null,
+              "vector_score": -4.181640625
+            },
+            {
+              "id": 204,
+              "score": -4.2607421875,
+              "text_score": null,
+              "vector_score": -4.2607421875
+            },
+            {
+              "id": 126,
+              "score": -4.5966796875,
+              "text_score": null,
+              "vector_score": -4.5966796875
+            },
+            {
+              "id": 141,
+              "score": -4.685546875,
+              "text_score": null,
+              "vector_score": -4.685546875
+            },
+            {
+              "id": 105,
+              "score": -4.755859375,
+              "text_score": null,
+              "vector_score": -4.755859375
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": false,
+            "vector": [
+              0.0,
+              0.15625,
+              -0.5,
+              0.09375,
+              -0.78125,
+              0.1875,
+              -0.53125,
+              -0.53125,
+              -0.875,
+              0.46875,
+              -0.28125,
+              0.53125,
+              0.5,
+              -0.5,
+              0.28125,
+              0.0
+            ]
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 212,
+              "score": -3.646484375,
+              "text_score": null,
+              "vector_score": -3.646484375
+            },
+            {
+              "id": 165,
+              "score": -4.9921875,
+              "text_score": null,
+              "vector_score": -4.9921875
+            },
+            {
+              "id": 149,
+              "score": -5.8544921875,
+              "text_score": null,
+              "vector_score": -5.8544921875
+            },
+            {
+              "id": 222,
+              "score": -6.0478515625,
+              "text_score": null,
+              "vector_score": -6.0478515625
+            },
+            {
+              "id": 42,
+              "score": -6.1669921875,
+              "text_score": null,
+              "vector_score": -6.1669921875
+            },
+            {
+              "id": 2,
+              "score": -6.375,
+              "text_score": null,
+              "vector_score": -6.375
+            },
+            {
+              "id": 198,
+              "score": -6.7099609375,
+              "text_score": null,
+              "vector_score": -6.7099609375
+            },
+            {
+              "id": 181,
+              "score": -6.8203125,
+              "text_score": null,
+              "vector_score": -6.8203125
+            },
+            {
+              "id": 129,
+              "score": -7.0029296875,
+              "text_score": null,
+              "vector_score": -7.0029296875
+            },
+            {
+              "id": 126,
+              "score": -7.1201171875,
+              "text_score": null,
+              "vector_score": -7.1201171875
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "k": 10,
+            "rerank": 1000,
+            "strict": true,
+            "vector": [
+              0.40625,
+              -0.78125,
+              -0.78125,
+              -0.5,
+              0.71875,
+              0.5,
+              0.8125,
+              -1.0,
+              0.4375,
+              0.09375,
+              -0.75,
+              0.65625,
+              -0.25,
+              -0.53125,
+              0.78125,
+              0.15625
+            ],
+            "with_payload": false
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 212,
+              "score": -3.646484375,
+              "text_score": null,
+              "vector_score": -3.646484375
+            },
+            {
+              "id": 165,
+              "score": -4.9921875,
+              "text_score": null,
+              "vector_score": -4.9921875
+            },
+            {
+              "id": 149,
+              "score": -5.8544921875,
+              "text_score": null,
+              "vector_score": -5.8544921875
+            },
+            {
+              "id": 222,
+              "score": -6.0478515625,
+              "text_score": null,
+              "vector_score": -6.0478515625
+            },
+            {
+              "id": 42,
+              "score": -6.1669921875,
+              "text_score": null,
+              "vector_score": -6.1669921875
+            },
+            {
+              "id": 2,
+              "score": -6.375,
+              "text_score": null,
+              "vector_score": -6.375
+            },
+            {
+              "id": 198,
+              "score": -6.7099609375,
+              "text_score": null,
+              "vector_score": -6.7099609375
+            },
+            {
+              "id": 181,
+              "score": -6.8203125,
+              "text_score": null,
+              "vector_score": -6.8203125
+            },
+            {
+              "id": 129,
+              "score": -7.0029296875,
+              "text_score": null,
+              "vector_score": -7.0029296875
+            },
+            {
+              "id": 126,
+              "score": -7.1201171875,
+              "text_score": null,
+              "vector_score": -7.1201171875
+            }
+          ],
+          "query": {
+            "k": 10,
+            "strict": false,
+            "vector": [
+              0.40625,
+              -0.78125,
+              -0.78125,
+              -0.5,
+              0.71875,
+              0.5,
+              0.8125,
+              -1.0,
+              0.4375,
+              0.09375,
+              -0.75,
+              0.65625,
+              -0.25,
+              -0.53125,
+              0.78125,
+              0.15625
+            ]
+          }
+        },
+        {
+          "hits": [
+            {
+              "id": 81,
+              "score": -4.7314453125,
+              "text_score": null,
+              "vector_score": -4.7314453125
+            },
+            {
+              "id": 69,
+              "score": -6.1572265625,
+              "text_score": null,
+              "vector_score": -6.1572265625
+            },
+            {
+              "id": 54,
+              "score": -6.654296875,
+              "text_score": null,
+              "vector_score": -6.654296875
+            },
+            {
+              "id": 27,
+              "score": -6.890625,
+              "text_score": null,
+              "vector_score": -6.890625
+            },
+            {
+              "id": 111,
+              "score": -7.47265625,
+              "text_score": null,
+              "vector_score": -7.47265625
+            },
+            {
+              "id": 58,
+              "score": -7.51953125,
+              "text_score": null,
+              "vector_score": -7.51953125
+            },
+            {
+              "id": 76,
+              "score": -8.064453125,
+              "text_score": null,
+              "vector_score": -8.064453125
+            },
+            {
+              "id": 66,
+              "score": -8.30859375,
+              "text_score": null,
+              "vector_score": -8.30859375
+            },
+            {
+              "id": 70,
+              "score": -8.453125,
+              "text_score": null,
+              "vector_score": -8.453125
+            },
+            {
+              "id": 94,
+              "score": -8.5126953125,
+              "text_score": null,
+              "vector_score": -8.5126953125
+            }
+          ],
+          "query": {
+            "ef": 1000,
+            "filter": {
+              "range": {
+                "n": {
+                  "gte": 20,
+                  "lt": 120
+                }
+              }
+            },
+            "k": 10,
+            "strict": true,
+            "vector": [
+              0.75,
+              -0.4375,
+              -0.09375,
+              0.90625,
+              0.4375,
+              -0.40625,
+              0.875,
+              -0.96875,
+              0.0,
+              0.5625,
+              -0.75,
+              -0.53125,
+              0.59375,
+              0.65625,
+              -0.9375,
+              -0.1875
+            ]
+          }
+        }
+      ],
+      "schema": {
+        "analyzer": {
+          "english_stop_words": false,
+          "fold_diacritics": false,
+          "max_token_bytes": 255,
+          "stemmer": "none"
+        },
+        "filterable": [
+          {
+            "kind": "integer",
+            "name": "n"
+          }
+        ],
+        "format": 1,
+        "text_fields": [],
+        "vector": {
+          "dim": 16,
+          "index": {
+            "ef_construction": 64,
+            "kind": "hnsw",
+            "m": 8
+          },
+          "metric": "l2",
+          "quantization": "none"
+        }
+      },
+      "stats": {
+        "deleted_docs": 3,
+        "live_docs": 227,
+        "memtable_docs": 40,
+        "segments": [
+          {
+            "deleted": 1,
+            "docs": 150,
+            "vector_index": "hnsw"
+          },
+          {
+            "deleted": 1,
+            "docs": 40,
+            "vector_index": "flat"
+          }
+        ]
+      }
+    }
+  },
+  "written_by": "muninn-db 0.1.0"
+}

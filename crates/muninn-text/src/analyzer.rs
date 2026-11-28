@@ -34,6 +34,7 @@ use crate::porter;
 
 /// Which stemmer an analyzer applies.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum StemmerChoice {
   /// No stemming.
   #[default]
@@ -47,6 +48,7 @@ pub enum StemmerChoice {
 
 /// Analysis settings. Stored in the index file.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct AnalyzerConfig {
   /// Fold Latin diacritics to base letters and drop combining marks.
   pub fold_diacritics: bool,

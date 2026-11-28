@@ -160,6 +160,7 @@ fn engine_name(q: Quantization) -> &'static str {
     Quantization::None => "muninn-hnsw",
     Quantization::Sq8 => "muninn-hnsw-sq8",
     Quantization::Binary => "muninn-hnsw-binary",
+    _ => "muninn-hnsw-other",
   }
 }
 

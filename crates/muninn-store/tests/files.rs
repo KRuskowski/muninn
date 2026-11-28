@@ -268,16 +268,14 @@ fn manifest_with(segments: &[u64]) -> Manifest {
     "dim": 128, "metric": "cosine", "fields": ["title", "body"]
   }));
   for &id in segments {
-    m.segments.push(SegmentEntry {
-      id,
-      doc_count: id * 10,
-      files: BTreeMap::from([
-        ("idmap".into(), segment_file_name(id, "idmap")),
-        ("payload".into(), segment_file_name(id, "payload")),
-      ]),
-      tombstones: Some(tombstone_file_name(id, 1)),
-      meta: serde_json::json!({"hnsw_m": 16}),
-    });
+    let mut e = SegmentEntry::new(id, id * 10);
+    e.files = BTreeMap::from([
+      ("idmap".into(), segment_file_name(id, "idmap")),
+      ("payload".into(), segment_file_name(id, "payload")),
+    ]);
+    e.tombstones = Some(tombstone_file_name(id, 1));
+    e.meta = serde_json::json!({"hnsw_m": 16});
+    m.segments.push(e);
     m.next_segment_id = m.next_segment_id.max(id + 1);
   }
   m
@@ -384,6 +382,45 @@ fn manifest_newest_corrupt_generation_falls_back() {
   }
   std::fs::write(&p, &good).unwrap();
   assert_eq!(ManifestStore::open(d.path()).unwrap().1, Some(b));
+}
+
+/// `bytes` (a container file) with format `version` and a footer checksum
+/// that matches again, as a newer muninn would write it.
+fn with_version(bytes: &[u8], version: u32) -> Vec<u8> {
+  let mut b = bytes.to_vec();
+  b[16..20].copy_from_slice(&version.to_le_bytes());
+  let foot = b.len() - 64;
+  let crc = muninn_core::crc32c::crc32c(&b[..foot]);
+  b[foot + 12..foot + 16].copy_from_slice(&crc.to_le_bytes());
+  b
+}
+
+/// A manifest written by a newer muninn (intact, but a format version
+/// this build does not know) must stop the open: falling back to the
+/// older generation would let garbage collection delete the newer
+/// generation's files, so a downgrade would destroy data.
+#[test]
+fn manifest_from_a_newer_version_is_refused_not_skipped() {
+  let d = TestDir::new("manifest-newer");
+  let (mut store, _) = ManifestStore::open(d.path()).unwrap();
+  let mut a = manifest_with(&[1]);
+  store.commit(&mut a).unwrap();
+  let mut b = manifest_with(&[1, 2]);
+  store.commit(&mut b).unwrap();
+  let p = d.path().join(manifest_file_name(2));
+  let good = std::fs::read(&p).unwrap();
+  let newer = with_version(&good, muninn_store::MANIFEST_VERSION + 1);
+  std::fs::write(&p, &newer).unwrap();
+  let err = ManifestStore::open(d.path()).unwrap_err();
+  assert!(matches!(err, Error::Unsupported(_)), "{err:?}");
+  assert!(err.to_string().contains("newer"), "{err}");
+  assert_eq!(std::fs::read(&p).unwrap(), newer, "the file was changed");
+  // Damage to the same file (checksum no longer matches) still falls
+  // back to the older generation.
+  let mut torn = newer.clone();
+  torn[100] ^= 1;
+  std::fs::write(&p, &torn).unwrap();
+  assert_eq!(ManifestStore::open(d.path()).unwrap().1, Some(a));
 }
 
 #[test]

@@ -1,0 +1,698 @@
+[
+  {
+    "bytes": 1880,
+    "facts": {
+      "generation": 4,
+      "schema_format": 1,
+      "segments": 2,
+      "wal_checkpoint_lsn": 5
+    },
+    "kind": "manifest",
+    "path": "collections/articles/MANIFEST-00000000000000000004",
+    "version": 1
+  },
+  {
+    "bytes": 1880,
+    "facts": {
+      "generation": 5,
+      "schema_format": 1,
+      "segments": 2,
+      "wal_checkpoint_lsn": 5
+    },
+    "kind": "manifest",
+    "path": "collections/articles/MANIFEST-00000000000000000005",
+    "version": 1
+  },
+  {
+    "bytes": 304,
+    "facts": {
+      "deleted": 29,
+      "segment_id": 1,
+      "version": 1
+    },
+    "kind": "tomb",
+    "path": "collections/articles/seg-0000000001.0000000001.tomb",
+    "version": 1
+  },
+  {
+    "bytes": 35376,
+    "facts": {
+      "len": 200,
+      "record_formats": [
+        1
+      ]
+    },
+    "kind": "payload",
+    "path": "collections/articles/seg-0000000001.docs",
+    "version": 1
+  },
+  {
+    "bytes": 7392,
+    "facts": {
+      "len": 200,
+      "live_len": 200
+    },
+    "kind": "idmap",
+    "path": "collections/articles/seg-0000000001.ids",
+    "version": 1
+  },
+  {
+    "bytes": 6960,
+    "facts": {
+      "doc_count": 200,
+      "fields": 5
+    },
+    "kind": "pindex",
+    "path": "collections/articles/seg-0000000001.pidx",
+    "version": 1
+  },
+  {
+    "bytes": 2856,
+    "facts": {
+      "doc_count": 200,
+      "num_docs": 200,
+      "num_terms": 45,
+      "total_doc_len": 582
+    },
+    "kind": "text",
+    "path": "collections/articles/seg-0000000001.t0",
+    "version": 2
+  },
+  {
+    "bytes": 3880,
+    "facts": {
+      "doc_count": 200,
+      "num_docs": 200,
+      "num_terms": 45,
+      "total_doc_len": 1937
+    },
+    "kind": "text",
+    "path": "collections/articles/seg-0000000001.t1",
+    "version": 2
+  },
+  {
+    "bytes": 34728,
+    "facts": {
+      "dim": 16,
+      "len": 200,
+      "metric": 2,
+      "quantization": 1
+    },
+    "kind": "hnsw",
+    "path": "collections/articles/seg-0000000001.vec",
+    "version": 3
+  },
+  {
+    "bytes": 28016,
+    "facts": {
+      "len": 160,
+      "record_formats": [
+        1
+      ]
+    },
+    "kind": "payload",
+    "path": "collections/articles/seg-0000000002.docs",
+    "version": 1
+  },
+  {
+    "bytes": 4832,
+    "facts": {
+      "len": 160,
+      "live_len": 160
+    },
+    "kind": "idmap",
+    "path": "collections/articles/seg-0000000002.ids",
+    "version": 1
+  },
+  {
+    "bytes": 5936,
+    "facts": {
+      "doc_count": 160,
+      "fields": 5
+    },
+    "kind": "pindex",
+    "path": "collections/articles/seg-0000000002.pidx",
+    "version": 1
+  },
+  {
+    "bytes": 2472,
+    "facts": {
+      "doc_count": 160,
+      "num_docs": 160,
+      "num_terms": 45,
+      "total_doc_len": 438
+    },
+    "kind": "text",
+    "path": "collections/articles/seg-0000000002.t0",
+    "version": 2
+  },
+  {
+    "bytes": 3368,
+    "facts": {
+      "doc_count": 160,
+      "num_docs": 160,
+      "num_terms": 45,
+      "total_doc_len": 1527
+    },
+    "kind": "text",
+    "path": "collections/articles/seg-0000000002.t1",
+    "version": 2
+  },
+  {
+    "bytes": 27752,
+    "facts": {
+      "dim": 16,
+      "len": 160,
+      "metric": 2,
+      "quantization": 1
+    },
+    "kind": "hnsw",
+    "path": "collections/articles/seg-0000000002.vec",
+    "version": 3
+  },
+  {
+    "bytes": 13380,
+    "facts": {
+      "record_formats": [
+        1
+      ],
+      "records": 3
+    },
+    "kind": "wal",
+    "path": "collections/articles/wal/00000000000000000006.wal",
+    "version": 1
+  },
+  {
+    "bytes": 984,
+    "facts": {
+      "generation": 2,
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 1
+    },
+    "kind": "manifest",
+    "path": "collections/binary_dot/MANIFEST-00000000000000000002",
+    "version": 1
+  },
+  {
+    "bytes": 984,
+    "facts": {
+      "generation": 3,
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 1
+    },
+    "kind": "manifest",
+    "path": "collections/binary_dot/MANIFEST-00000000000000000003",
+    "version": 1
+  },
+  {
+    "bytes": 3376,
+    "facts": {
+      "len": 160,
+      "record_formats": [
+        1
+      ]
+    },
+    "kind": "payload",
+    "path": "collections/binary_dot/seg-0000000001.docs",
+    "version": 1
+  },
+  {
+    "bytes": 5640,
+    "facts": {
+      "len": 160,
+      "live_len": 160
+    },
+    "kind": "idmap",
+    "path": "collections/binary_dot/seg-0000000001.ids",
+    "version": 1
+  },
+  {
+    "bytes": 36704,
+    "facts": {
+      "dim": 32,
+      "len": 160,
+      "metric": 1,
+      "quantization": 2
+    },
+    "kind": "hnsw",
+    "path": "collections/binary_dot/seg-0000000001.vec",
+    "version": 3
+  },
+  {
+    "bytes": 32,
+    "facts": {
+      "record_formats": [],
+      "records": 0
+    },
+    "kind": "wal",
+    "path": "collections/binary_dot/wal/00000000000000000002.wal",
+    "version": 1
+  },
+  {
+    "bytes": 920,
+    "facts": {
+      "generation": 2,
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 1
+    },
+    "kind": "manifest",
+    "path": "collections/flat_binary/MANIFEST-00000000000000000002",
+    "version": 1
+  },
+  {
+    "bytes": 920,
+    "facts": {
+      "generation": 3,
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 1
+    },
+    "kind": "manifest",
+    "path": "collections/flat_binary/MANIFEST-00000000000000000003",
+    "version": 1
+  },
+  {
+    "bytes": 2544,
+    "facts": {
+      "len": 120,
+      "record_formats": [
+        1
+      ]
+    },
+    "kind": "payload",
+    "path": "collections/flat_binary/seg-0000000001.docs",
+    "version": 1
+  },
+  {
+    "bytes": 5320,
+    "facts": {
+      "len": 120,
+      "live_len": 120
+    },
+    "kind": "idmap",
+    "path": "collections/flat_binary/seg-0000000001.ids",
+    "version": 1
+  },
+  {
+    "bytes": 16888,
+    "facts": {
+      "dim": 32,
+      "len": 120,
+      "metric": 2,
+      "quantization": 2
+    },
+    "kind": "flat",
+    "path": "collections/flat_binary/seg-0000000001.vec",
+    "version": 2
+  },
+  {
+    "bytes": 32,
+    "facts": {
+      "record_formats": [],
+      "records": 0
+    },
+    "kind": "wal",
+    "path": "collections/flat_binary/wal/00000000000000000002.wal",
+    "version": 1
+  },
+  {
+    "bytes": 984,
+    "facts": {
+      "generation": 2,
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 1
+    },
+    "kind": "manifest",
+    "path": "collections/flat_plain/MANIFEST-00000000000000000002",
+    "version": 1
+  },
+  {
+    "bytes": 984,
+    "facts": {
+      "generation": 3,
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 1
+    },
+    "kind": "manifest",
+    "path": "collections/flat_plain/MANIFEST-00000000000000000003",
+    "version": 1
+  },
+  {
+    "bytes": 6320,
+    "facts": {
+      "len": 120,
+      "record_formats": [
+        1
+      ]
+    },
+    "kind": "payload",
+    "path": "collections/flat_plain/seg-0000000001.docs",
+    "version": 1
+  },
+  {
+    "bytes": 5320,
+    "facts": {
+      "len": 120,
+      "live_len": 120
+    },
+    "kind": "idmap",
+    "path": "collections/flat_plain/seg-0000000001.ids",
+    "version": 1
+  },
+  {
+    "bytes": 2536,
+    "facts": {
+      "doc_count": 120,
+      "num_docs": 120,
+      "num_terms": 48,
+      "total_doc_len": 730
+    },
+    "kind": "text",
+    "path": "collections/flat_plain/seg-0000000001.t0",
+    "version": 2
+  },
+  {
+    "bytes": 4080,
+    "facts": {
+      "dim": 8,
+      "len": 120,
+      "metric": 0,
+      "quantization": 0
+    },
+    "kind": "flat",
+    "path": "collections/flat_plain/seg-0000000001.vec",
+    "version": 2
+  },
+  {
+    "bytes": 1836,
+    "facts": {
+      "record_formats": [
+        1
+      ],
+      "records": 2
+    },
+    "kind": "wal",
+    "path": "collections/flat_plain/wal/00000000000000000002.wal",
+    "version": 1
+  },
+  {
+    "bytes": 920,
+    "facts": {
+      "generation": 2,
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 1
+    },
+    "kind": "manifest",
+    "path": "collections/flat_sq8/MANIFEST-00000000000000000002",
+    "version": 1
+  },
+  {
+    "bytes": 920,
+    "facts": {
+      "generation": 3,
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 1
+    },
+    "kind": "manifest",
+    "path": "collections/flat_sq8/MANIFEST-00000000000000000003",
+    "version": 1
+  },
+  {
+    "bytes": 2544,
+    "facts": {
+      "len": 120,
+      "record_formats": [
+        1
+      ]
+    },
+    "kind": "payload",
+    "path": "collections/flat_sq8/seg-0000000001.docs",
+    "version": 1
+  },
+  {
+    "bytes": 5320,
+    "facts": {
+      "len": 120,
+      "live_len": 120
+    },
+    "kind": "idmap",
+    "path": "collections/flat_sq8/seg-0000000001.ids",
+    "version": 1
+  },
+  {
+    "bytes": 10176,
+    "facts": {
+      "dim": 16,
+      "len": 120,
+      "metric": 1,
+      "quantization": 1
+    },
+    "kind": "flat",
+    "path": "collections/flat_sq8/seg-0000000001.vec",
+    "version": 2
+  },
+  {
+    "bytes": 32,
+    "facts": {
+      "record_formats": [],
+      "records": 0
+    },
+    "kind": "wal",
+    "path": "collections/flat_sq8/wal/00000000000000000002.wal",
+    "version": 1
+  },
+  {
+    "bytes": 1048,
+    "facts": {
+      "generation": 4,
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 2
+    },
+    "kind": "manifest",
+    "path": "collections/notes/MANIFEST-00000000000000000004",
+    "version": 1
+  },
+  {
+    "bytes": 1048,
+    "facts": {
+      "generation": 5,
+      "schema_format": 1,
+      "segments": 1,
+      "wal_checkpoint_lsn": 2
+    },
+    "kind": "manifest",
+    "path": "collections/notes/MANIFEST-00000000000000000005",
+    "version": 1
+  },
+  {
+    "bytes": 304,
+    "facts": {
+      "deleted": 4,
+      "segment_id": 1,
+      "version": 1
+    },
+    "kind": "tomb",
+    "path": "collections/notes/seg-0000000001.0000000001.tomb",
+    "version": 1
+  },
+  {
+    "bytes": 15152,
+    "facts": {
+      "len": 150,
+      "record_formats": [
+        1
+      ]
+    },
+    "kind": "payload",
+    "path": "collections/notes/seg-0000000001.docs",
+    "version": 1
+  },
+  {
+    "bytes": 5576,
+    "facts": {
+      "len": 150,
+      "live_len": 150
+    },
+    "kind": "idmap",
+    "path": "collections/notes/seg-0000000001.ids",
+    "version": 1
+  },
+  {
+    "bytes": 2664,
+    "facts": {
+      "doc_count": 150,
+      "fields": 2
+    },
+    "kind": "pindex",
+    "path": "collections/notes/seg-0000000001.pidx",
+    "version": 1
+  },
+  {
+    "bytes": 2408,
+    "facts": {
+      "doc_count": 150,
+      "num_docs": 150,
+      "num_terms": 48,
+      "total_doc_len": 302
+    },
+    "kind": "text",
+    "path": "collections/notes/seg-0000000001.t0",
+    "version": 2
+  },
+  {
+    "bytes": 3176,
+    "facts": {
+      "doc_count": 150,
+      "num_docs": 150,
+      "num_terms": 48,
+      "total_doc_len": 1292
+    },
+    "kind": "text",
+    "path": "collections/notes/seg-0000000001.t1",
+    "version": 2
+  },
+  {
+    "bytes": 2023,
+    "facts": {
+      "record_formats": [
+        1
+      ],
+      "records": 1
+    },
+    "kind": "wal",
+    "path": "collections/notes/wal/00000000000000000003.wal",
+    "version": 1
+  },
+  {
+    "bytes": 1368,
+    "facts": {
+      "generation": 4,
+      "schema_format": 1,
+      "segments": 2,
+      "wal_checkpoint_lsn": 2
+    },
+    "kind": "manifest",
+    "path": "collections/vectors_l2/MANIFEST-00000000000000000004",
+    "version": 1
+  },
+  {
+    "bytes": 1368,
+    "facts": {
+      "generation": 5,
+      "schema_format": 1,
+      "segments": 2,
+      "wal_checkpoint_lsn": 2
+    },
+    "kind": "manifest",
+    "path": "collections/vectors_l2/MANIFEST-00000000000000000005",
+    "version": 1
+  },
+  {
+    "bytes": 3120,
+    "facts": {
+      "len": 150,
+      "record_formats": [
+        1
+      ]
+    },
+    "kind": "payload",
+    "path": "collections/vectors_l2/seg-0000000001.docs",
+    "version": 1
+  },
+  {
+    "bytes": 5576,
+    "facts": {
+      "len": 150,
+      "live_len": 150
+    },
+    "kind": "idmap",
+    "path": "collections/vectors_l2/seg-0000000001.ids",
+    "version": 1
+  },
+  {
+    "bytes": 2448,
+    "facts": {
+      "doc_count": 150,
+      "fields": 1
+    },
+    "kind": "pindex",
+    "path": "collections/vectors_l2/seg-0000000001.pidx",
+    "version": 1
+  },
+  {
+    "bytes": 23512,
+    "facts": {
+      "dim": 16,
+      "len": 150,
+      "metric": 0,
+      "quantization": 0
+    },
+    "kind": "hnsw",
+    "path": "collections/vectors_l2/seg-0000000001.vec",
+    "version": 3
+  },
+  {
+    "bytes": 1072,
+    "facts": {
+      "len": 40,
+      "record_formats": [
+        1
+      ]
+    },
+    "kind": "payload",
+    "path": "collections/vectors_l2/seg-0000000002.docs",
+    "version": 1
+  },
+  {
+    "bytes": 1608,
+    "facts": {
+      "len": 40,
+      "live_len": 40
+    },
+    "kind": "idmap",
+    "path": "collections/vectors_l2/seg-0000000002.ids",
+    "version": 1
+  },
+  {
+    "bytes": 1104,
+    "facts": {
+      "doc_count": 40,
+      "fields": 1
+    },
+    "kind": "pindex",
+    "path": "collections/vectors_l2/seg-0000000002.pidx",
+    "version": 1
+  },
+  {
+    "bytes": 2800,
+    "facts": {
+      "dim": 16,
+      "len": 40,
+      "metric": 0,
+      "quantization": 0
+    },
+    "kind": "flat",
+    "path": "collections/vectors_l2/seg-0000000002.vec",
+    "version": 2
+  },
+  {
+    "bytes": 3481,
+    "facts": {
+      "record_formats": [
+        1
+      ],
+      "records": 2
+    },
+    "kind": "wal",
+    "path": "collections/vectors_l2/wal/00000000000000000003.wal",
+    "version": 1
+  }
+]

@@ -271,13 +271,8 @@ pub fn run_engine_vector(
      {}), HNSW M={} efC={}",
     ds.base.rows, cfg.batch, cfg.durability, cfg.m, cfg.ef_construction
   );
-  let field = VectorField {
-    index: IndexKind::Hnsw {
-      m: cfg.m,
-      ef_construction: cfg.ef_construction,
-    },
-    ..VectorField::hnsw(ds.dim(), metric)
-  };
+  let field = VectorField::hnsw(ds.dim(), metric)
+    .with_index(IndexKind::hnsw(cfg.m, cfg.ef_construction));
   let durability = parse_durability(&cfg.durability)?;
   let (dir, db, coll, ing) = pools.all.install(|| {
     ingest(

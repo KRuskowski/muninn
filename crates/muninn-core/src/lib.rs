@@ -40,11 +40,14 @@ pub type DocId = u32;
 /// (see [`Metric::score`]). Fusion code relies on that.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hit {
+  /// The document.
   pub id: DocId,
+  /// Its score, higher is better.
   pub score: f32,
 }
 
 impl Hit {
+  /// A hit for `id` with `score`.
   pub const fn new(id: DocId, score: f32) -> Self {
     Self { id, score }
   }

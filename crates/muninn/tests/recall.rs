@@ -80,23 +80,15 @@ fn run(metric: Metric, quant: Quantization) {
   let mut rng = Rng::new(42);
   let (docs, queries) = data(&mut rng);
   let dir = TestDir::new("recall");
-  let opts = Options {
-    durability: Durability::NoSync,
-    memtable_max_docs: 7_000,
-    hnsw_min_docs: 5_000,
-    auto_compact: false,
-    ..Options::default()
-  };
+  let opts = Options::default()
+    .durability(Durability::NoSync)
+    .memtable_max_docs(7_000)
+    .hnsw_min_docs(5_000)
+    .auto_compact(false);
   let db = Database::open(dir.path(), opts).unwrap();
-  let field = VectorField {
-    dim: DIM,
-    metric,
-    index: muninn::IndexKind::Hnsw {
-      m: 16,
-      ef_construction: 100,
-    },
-    quantization: quant,
-  };
+  let field = VectorField::hnsw(DIM, metric)
+    .with_index(muninn::IndexKind::hnsw(16, 100))
+    .with_quantization(quant);
   let c = db.create_collection("r", Schema::vector(field)).unwrap();
   for (chunk_i, chunk) in docs.chunks(1000).enumerate() {
     let batch: Vec<Document> = chunk
@@ -157,23 +149,15 @@ fn bulk_load_builds_graphs_in_merges() {
   let mut rng = Rng::new(7);
   let (docs, queries) = data(&mut rng);
   let dir = TestDir::new("recall-bulk");
-  let opts = Options {
-    durability: Durability::NoSync,
-    memtable_max_docs: 1_500,
-    hnsw_min_docs: 1_000,
-    merge_idle_delay: Duration::from_millis(50),
-    ..Options::default()
-  };
+  let opts = Options::default()
+    .durability(Durability::NoSync)
+    .memtable_max_docs(1_500)
+    .hnsw_min_docs(1_000)
+    .merge_idle_delay(Duration::from_millis(50));
   let db = Database::open(dir.path(), opts).unwrap();
-  let field = VectorField {
-    dim: DIM,
-    metric: Metric::L2,
-    index: muninn::IndexKind::Hnsw {
-      m: 16,
-      ef_construction: 100,
-    },
-    quantization: Quantization::None,
-  };
+  let field = VectorField::hnsw(DIM, Metric::L2)
+    .with_index(muninn::IndexKind::hnsw(16, 100))
+    .with_quantization(Quantization::None);
   let c = db.create_collection("r", Schema::vector(field)).unwrap();
   let mut flat_seen = false;
   for (chunk_i, chunk) in docs.chunks(500).enumerate() {

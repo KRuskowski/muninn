@@ -91,12 +91,10 @@ fn acknowledged_writes_survive_reopen_in_every_durability_mode() {
   for (mi, mode) in modes.into_iter().enumerate() {
     for max_docs in [37, 1_000_000] {
       let dir = TestDir::new("durability");
-      let opts = Options {
-        durability: mode,
-        memtable_max_docs: max_docs,
-        merge_factor: 2,
-        ..Options::default()
-      };
+      let opts = Options::default()
+        .durability(mode)
+        .memtable_max_docs(max_docs)
+        .merge_factor(2);
       let mut want = Expect::new();
       let mut rng = Rng::new(mi as u64 * 31 + max_docs as u64);
       {
@@ -209,11 +207,9 @@ fn fill(c: &Collection, base: u64) -> Expect {
 }
 
 fn with_failpoint(f: Failpoint) -> Options {
-  Options {
-    failpoint: Some(f),
-    durability: Durability::NoSync,
-    ..Options::default()
-  }
+  Options::default()
+    .failpoint(Some(f))
+    .durability(Durability::NoSync)
 }
 
 #[test]
@@ -445,12 +441,10 @@ fn obsolete_files(cdir: &std::path::Path) -> Vec<String> {
 #[test]
 fn flush_and_compaction_release_the_log_and_merged_segments() {
   let dir = TestDir::new("space");
-  let opts = Options {
-    durability: Durability::NoSync,
-    memtable_max_docs: 40,
-    auto_compact: false,
-    ..Options::default()
-  };
+  let opts = Options::default()
+    .durability(Durability::NoSync)
+    .memtable_max_docs(40)
+    .auto_compact(false);
   let cdir = coll_dir(dir.path());
   let mut want;
   {
@@ -485,11 +479,9 @@ fn snapshot_of_a_running_database_recovers_consistently() {
   const GROUPS: u64 = 6;
   const SIZE: u64 = 8;
   let dir = TestDir::new("live-copy");
-  let opts = Options {
-    durability: Durability::NoSync,
-    memtable_max_docs: 10_000_000,
-    ..Options::default()
-  };
+  let opts = Options::default()
+    .durability(Durability::NoSync)
+    .memtable_max_docs(10_000_000);
   let db = Database::open(dir.path(), opts.clone()).unwrap();
   let c = db.create_collection("c", schema()).unwrap();
   let acked: Arc<Vec<AtomicU64>> =

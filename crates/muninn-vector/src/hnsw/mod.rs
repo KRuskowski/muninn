@@ -57,6 +57,7 @@ const ABORT_MIN_VISITS: usize = 512;
 
 /// How filtered searches are executed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum FilterStrategy {
   /// Choose per query from a cost model: an exact scan over the passing
   /// documents when the filter is selective enough that the graph walk
@@ -112,6 +113,7 @@ const SERIAL_WARMUP: usize = 256;
 
 /// Construction and search settings for an [`HnswIndex`].
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct HnswParams {
   /// Neighbours per node on upper levels; level 0 keeps `2 * m`.
   pub m: usize,
@@ -245,6 +247,7 @@ pub struct HnswIndex {
 
 /// Index structure sizes, for capacity planning and reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct HnswStats {
   /// Number of vectors.
   pub len: usize,
@@ -836,6 +839,9 @@ impl HnswIndex {
     let c = Container::open(region)?;
     if c.kind() != HNSW_KIND {
       return Err(Error::corrupt("not an HNSW index file"));
+    }
+    if c.version() > HNSW_VERSION {
+      return Err(Error::newer_format("HNSW", c.version(), HNSW_VERSION));
     }
     if !(1..=HNSW_VERSION).contains(&c.version()) {
       return Err(Error::corrupt(format!(

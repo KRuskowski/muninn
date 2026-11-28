@@ -433,6 +433,7 @@ fn pvalue(rng: &mut Rng, kind: FieldKind) -> PValue {
       _ => PValue::Float(PRICES[rng.below(PRICES.len() as u64) as usize]),
     },
     FieldKind::Bool => PValue::Bool(rng.chance(0.5)),
+    k => unreachable!("no test values for {k:?}"),
   }
 }
 
@@ -578,6 +579,7 @@ fn pmatches(f: &PFilter, doc: &Value) -> bool {
     PFilter::And(c) => c.iter().all(|f| pmatches(f, doc)),
     PFilter::Or(c) => c.iter().any(|f| pmatches(f, doc)),
     PFilter::Not(c) => !pmatches(c, doc),
+    f => unreachable!("no reference semantics for {f:?}"),
   }
 }
 
@@ -596,23 +598,18 @@ fn assert_same(got: &[SearchHit], want: &[(Id, f32, u64)], ctx: &str) {
 }
 
 fn opts(rng: &mut Rng, auto_compact: bool) -> Options {
-  Options {
-    durability: Durability::NoSync,
-    memtable_max_docs: 3 + rng.below(10) as usize,
-    auto_compact,
-    merge_factor: 2,
-    ..Options::default()
-  }
+  Options::default()
+    .durability(Durability::NoSync)
+    .memtable_max_docs(3 + rng.below(10) as usize)
+    .auto_compact(auto_compact)
+    .merge_factor(2)
 }
 
 fn schema() -> Schema {
   let mut s =
     Schema::vector(VectorField::flat(DIM, Metric::L2)).with_text_fields(FIELDS);
   for (name, kind) in PFIELDS {
-    s = s.with_filterable(FieldSpec {
-      name: name.into(),
-      kind,
-    });
+    s = s.with_filterable(FieldSpec::new(name, kind));
   }
   s
 }

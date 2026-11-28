@@ -131,19 +131,17 @@ fn is_loose(id: muninn::IdRef<'_>) -> bool {
 #[test]
 fn readers_writers_flushes_and_merges_run_together() {
   let dir = TestDir::new("concurrency");
-  let opts = Options {
-    durability: Durability::NoSync,
-    memtable_max_docs: 400,
-    merge_factor: 2,
-    hnsw_min_docs: 64,
+  let opts = Options::default()
+    .durability(Durability::NoSync)
+    .memtable_max_docs(400)
+    .merge_factor(2)
+    .hnsw_min_docs(64)
     // Widens the windows in which a flush or merge races with deletes.
-    failpoint: Some(Failpoint::SlowPublish),
+    .failpoint(Some(Failpoint::SlowPublish))
     // Room for writes to continue while flushes run (otherwise
     // backpressure stops every writer during a flush and the races above
     // cannot happen).
-    max_pending_flushes: 16,
-    ..Options::default()
-  };
+    .max_pending_flushes(16);
   let db = Database::open(dir.path(), opts.clone()).unwrap();
   let schema = Schema::vector(VectorField::hnsw(DIM, Metric::L2))
     .with_text_fields(["body"]);

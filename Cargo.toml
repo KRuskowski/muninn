@@ -24,6 +24,9 @@ muninn-server = { path = "crates/muninn-server", version = "0.1.0" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
+# Every public item is documented. A warning locally; CI and
+# scripts/check.sh run clippy with `-D warnings`, which makes it an error.
+missing_docs = "warn"
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "warn"

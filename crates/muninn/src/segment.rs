@@ -169,15 +169,12 @@ impl<'a> FileSet<'a> {
   }
 
   fn finish(self, doc_count: u32, vectors: Option<&VecIndex>) -> SegmentEntry {
-    SegmentEntry {
-      id: self.id,
-      doc_count: u64::from(doc_count),
-      files: self.files,
-      tombstones: None,
-      meta: json!({
-        "vector_index": vectors.map_or("none", VecIndex::kind_name),
-      }),
-    }
+    let mut e = SegmentEntry::new(self.id, u64::from(doc_count));
+    e.files = self.files;
+    e.meta = json!({
+      "vector_index": vectors.map_or("none", VecIndex::kind_name),
+    });
+    e
   }
 }
 

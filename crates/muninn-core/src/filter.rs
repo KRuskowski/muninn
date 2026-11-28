@@ -7,6 +7,7 @@ use crate::DocId;
 /// Indexes call this inside their search loops, so implementations must be
 /// cheap. [`BitSet`] is the canonical implementation; closures work too.
 pub trait DocFilter: Sync {
+  /// True if document `id` may appear in results.
   fn matches(&self, id: DocId) -> bool;
 
   /// Rough fraction of documents that pass, if known. Indexes may use it
@@ -113,6 +114,7 @@ impl BitSet {
     }
   }
 
+  /// Adds `id`. Panics if `id` is not below [`BitSet::capacity`].
   #[inline]
   pub fn insert(&mut self, id: DocId) {
     let i = id as usize;
@@ -127,6 +129,7 @@ impl BitSet {
     }
   }
 
+  /// Removes `id`; ids beyond [`BitSet::capacity`] are ignored.
   #[inline]
   pub fn remove(&mut self, id: DocId) {
     let i = id as usize;
@@ -142,6 +145,7 @@ impl BitSet {
     }
   }
 
+  /// True if `id` is in the set (false beyond [`BitSet::capacity`]).
   #[inline]
   pub fn contains(&self, id: DocId) -> bool {
     let i = id as usize;

@@ -15,7 +15,12 @@ pub enum Error {
   /// A caller passed something unusable.
   InvalidArgument(String),
   /// A vector had the wrong number of dimensions.
-  DimensionMismatch { expected: usize, got: usize },
+  DimensionMismatch {
+    /// Dimensions the collection or index was created with.
+    expected: usize,
+    /// Dimensions of the vector passed in.
+    got: usize,
+  },
   /// A named thing (collection, document, field) does not exist.
   NotFound(String),
   /// A named thing already exists.
@@ -24,15 +29,31 @@ pub enum Error {
   /// collection that refuses writes after a background failure until it
   /// is reopened. Retrying after recovery may succeed.
   Unavailable(String),
+  /// On-disk data is in a format this version cannot read, typically a
+  /// file written by a newer version of muninn. Nothing was changed on
+  /// disk: open the data with the newer version again.
+  Unsupported(String),
 }
 
 impl Error {
+  /// An [`Error::Corrupt`] with message `msg`.
   pub fn corrupt(msg: impl Into<String>) -> Self {
     Self::Corrupt(msg.into())
   }
 
+  /// An [`Error::InvalidArgument`] with message `msg`.
   pub fn invalid(msg: impl Into<String>) -> Self {
     Self::InvalidArgument(msg.into())
+  }
+
+  /// An [`Error::Unsupported`] for a file of `kind` (for example
+  /// `"hnsw"`) at format `version`, when this build reads versions up to
+  /// `newest`.
+  pub fn newer_format(kind: &str, version: u32, newest: u32) -> Self {
+    Self::Unsupported(format!(
+      "{kind} format version {version} is newer than this version of \
+       muninn can read (up to {newest}); it was written by a newer muninn"
+    ))
   }
 }
 
@@ -49,6 +70,7 @@ impl fmt::Display for Error {
       Self::NotFound(m) => write!(f, "not found: {m}"),
       Self::AlreadyExists(m) => write!(f, "already exists: {m}"),
       Self::Unavailable(m) => write!(f, "unavailable: {m}"),
+      Self::Unsupported(m) => write!(f, "unsupported: {m}"),
     }
   }
 }

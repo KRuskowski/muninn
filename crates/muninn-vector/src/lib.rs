@@ -32,6 +32,7 @@ use muninn_core::{DocFilter, Hit, Metric, Result};
 
 /// Knobs for one search call. Zero means "use the index's default".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SearchParams {
   /// Number of results wanted.
   pub k: usize,
@@ -72,11 +73,13 @@ pub trait VectorIndex: Send + Sync {
   /// Dimensions of every vector.
   fn dim(&self) -> usize;
 
+  /// How vectors are compared.
   fn metric(&self) -> Metric;
 
   /// Number of vectors, which is also one past the largest id.
   fn len(&self) -> usize;
 
+  /// True if the index holds no vectors.
   fn is_empty(&self) -> bool {
     self.len() == 0
   }

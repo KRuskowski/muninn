@@ -15,7 +15,12 @@ pub type Id = muninn_store::ExternalId;
 /// When the collection's schema has a vector field every document must
 /// carry a vector of that dimension; otherwise none may. Text fields must
 /// be declared in the schema; a document may leave any of them out.
+///
+/// Build documents with [`Document::new`] and the builder methods. More
+/// parts may be added in minor versions, so the struct cannot be built
+/// with a struct literal outside this crate.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Document {
   /// The document's id. Upserting an existing id replaces the document.
   pub id: Id,
@@ -62,8 +67,9 @@ impl Document {
   }
 }
 
-/// One search result.
+/// One search result. More fields may be added in minor versions.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SearchHit {
   /// The document's id.
   pub id: Id,
@@ -81,8 +87,10 @@ pub struct SearchHit {
   pub payload: Option<serde_json::Value>,
 }
 
-/// Sizes and counters of one collection, for monitoring.
+/// Sizes and counters of one collection, for monitoring. More counters
+/// may be added in minor versions.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct CollectionStats {
   /// Documents that can be found (not deleted or replaced).
   pub live_docs: u64,
@@ -102,8 +110,10 @@ pub struct CollectionStats {
   pub checkpoint_lsn: u64,
 }
 
-/// One segment, as reported by [`CollectionStats`].
+/// One segment, as reported by [`CollectionStats`]. More counters may be
+/// added in minor versions.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SegmentStats {
   /// Segment id (unique within the collection, never reused).
   pub id: u64,

@@ -320,6 +320,13 @@ pub(crate) enum Op<'a> {
 pub(crate) fn decode<'a>(rec: &'a [u8], schema: &Schema) -> Result<Op<'a>> {
   let mut r = Reader::new(rec);
   let format = r.u8()?;
+  if format > WAL_FORMAT {
+    return Err(Error::newer_format(
+      "WAL record",
+      u32::from(format),
+      u32::from(WAL_FORMAT),
+    ));
+  }
   if format != WAL_FORMAT {
     return Err(Error::corrupt(format!(
       "unsupported WAL record format {format}"
@@ -393,7 +400,15 @@ pub(crate) struct Stored<'a> {
 /// Decodes a stored record (format byte included).
 pub(crate) fn decode_stored(b: &[u8]) -> Result<Stored<'_>> {
   let mut r = Reader::new(b);
-  if r.u8()? != STORED_FORMAT {
+  let format = r.u8()?;
+  if format > STORED_FORMAT {
+    return Err(Error::newer_format(
+      "stored record",
+      u32::from(format),
+      u32::from(STORED_FORMAT),
+    ));
+  }
+  if format != STORED_FORMAT {
     return Err(Error::corrupt("unknown stored record format"));
   }
   let n = r.varint()?;

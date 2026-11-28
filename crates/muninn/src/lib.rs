@@ -54,7 +54,11 @@ mod segment;
 mod types;
 mod version;
 
+// The component crates, for building on the pieces directly (index files,
+// kernels, the log). Everything a database user needs is re-exported at
+// the crate root below.
 pub use muninn_core as core;
+pub use muninn_filter as filter;
 pub use muninn_simd as simd;
 pub use muninn_store as store;
 pub use muninn_text as text;
@@ -63,7 +67,6 @@ pub use muninn_vector as vector;
 pub use collection::Collection;
 pub use database::Database;
 pub use idfilter::{IdFilter, IdRef};
-pub use muninn_filter as filter;
 pub use muninn_filter::Filter;
 #[doc(hidden)]
 pub use options::Failpoint;
@@ -72,6 +75,6 @@ pub use query::{Fusion, Query};
 pub use schema::{FieldKind, FieldSpec, IndexKind, Schema, VectorField};
 pub use types::{CollectionStats, Document, Id, SearchHit, SegmentStats};
 
-pub use muninn_core::{BitSet, DocId, Error, Metric, Result};
-pub use muninn_text::AnalyzerConfig;
+pub use muninn_core::{Error, Metric, Result};
+pub use muninn_text::{AnalyzerConfig, StemmerChoice};
 pub use muninn_vector::Quantization;

@@ -34,10 +34,12 @@ pub struct AlignedBuf {
 }
 
 impl AlignedBuf {
+  /// An empty buffer.
   pub fn new() -> Self {
     Self::default()
   }
 
+  /// An empty buffer with room for `bytes` bytes.
   pub fn with_capacity(bytes: usize) -> Self {
     Self {
       lines: Vec::with_capacity(bytes.div_ceil(ALIGN)),
@@ -53,16 +55,19 @@ impl AlignedBuf {
     }
   }
 
+  /// Length in bytes.
   #[inline]
   pub fn len(&self) -> usize {
     self.len
   }
 
+  /// True if the buffer holds no bytes.
   #[inline]
   pub fn is_empty(&self) -> bool {
     self.len == 0
   }
 
+  /// The bytes.
   #[inline]
   pub fn as_slice(&self) -> &[u8] {
     // SAFETY: `lines` owns at least `len` initialised bytes, contiguous
@@ -72,6 +77,7 @@ impl AlignedBuf {
     }
   }
 
+  /// The bytes, mutably.
   #[inline]
   pub fn as_mut_slice(&mut self) -> &mut [u8] {
     // SAFETY: as in `as_slice`, and we hold `&mut self`.
@@ -96,6 +102,7 @@ impl AlignedBuf {
     }
   }
 
+  /// Appends `bytes`.
   pub fn extend_from_slice(&mut self, bytes: &[u8]) {
     let old = self.len;
     self.resize(old + bytes.len());
@@ -171,16 +178,19 @@ impl Region {
     Self::new(buf)
   }
 
+  /// The bytes of the region.
   #[inline]
   pub fn bytes(&self) -> &[u8] {
     &(*self.owner).as_ref()[self.start..self.start + self.len]
   }
 
+  /// Length in bytes.
   #[inline]
   pub fn len(&self) -> usize {
     self.len
   }
 
+  /// True if the region holds no bytes.
   #[inline]
   pub fn is_empty(&self) -> bool {
     self.len == 0

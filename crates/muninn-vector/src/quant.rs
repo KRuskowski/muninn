@@ -38,6 +38,7 @@ use crate::slab::Slab;
 /// How an index compresses vectors for its first-pass distance
 /// computations. Full-precision vectors are always kept for re-ranking.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Quantization {
   /// Full-precision `f32` distances only.
   #[default]

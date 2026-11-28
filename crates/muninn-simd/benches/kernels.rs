@@ -41,7 +41,7 @@ impl Rng {
 type Kernel<T, R> = fn(&[T], &[T]) -> R;
 
 fn tables() -> Vec<&'static Kernels> {
-  Isa::ALL.into_iter().filter_map(kernels_for).collect()
+  Isa::ALL.iter().copied().filter_map(kernels_for).collect()
 }
 
 /// Benchmarks `pick(k)(a, b)` for every kernel table and dimension.

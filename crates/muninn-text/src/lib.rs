@@ -37,7 +37,7 @@ pub use analyzer::{
   Analyzer, AnalyzerConfig, PorterStemmer, Stemmer, StemmerChoice, Tokens,
 };
 pub use frozen::{
-  DELETED, FORMAT_VERSION, KIND, MIN_FORMAT_VERSION, MergeInput, TextIndex,
+  DELETED, MergeInput, TEXT_KIND, TEXT_MIN_VERSION, TEXT_VERSION, TextIndex,
 };
 pub use mem::MemTextIndex;
 pub use stats::{CorpusStats, TermDocFreq};
