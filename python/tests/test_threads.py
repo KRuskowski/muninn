@@ -68,46 +68,74 @@ def test_concurrent_searches_match_serial(db):
     par = list(ex.map(lambda x: [h.id for h in c.search(x, k=10)], q))
   assert par == serial
 
-def _longest_gap(c, op):
-  """Runs `op` in a thread while this thread loops recording times;
-  returns (duration of op, longest stretch this thread could not run
-  during it)."""
+# A stretch longer than this in which a thread made no progress counts
+# as blocked. Far above scheduler and timer granularity (about 16 ms on
+# Windows) and the interpreter's 5 ms thread switch interval.
+BLOCKED = 0.1
+
+def _blocked_time(op):
+  """Runs `op` in another thread while this thread loops; returns (how
+  long `op` took, how much of that time this thread was blocked in
+  stretches longer than BLOCKED).
+
+  This thread takes its first timestamp before it lets the other thread
+  start `op`, so a stretch in which it never got to run covers the
+  whole call and is counted, whenever it began."""
   span = {}
+  go = threading.Event()
 
   def run():
+    go.wait()
     span["start"] = time.perf_counter()
     op()
     span["end"] = time.perf_counter()
 
   t = threading.Thread(target=run)
-  stamps = []
   t.start()
+  gaps = []  # (start, end) of every stretch longer than BLOCKED / 10
+  last = time.perf_counter()
+  go.set()
   while t.is_alive():
-    stamps.append(time.perf_counter())
+    now = time.perf_counter()
+    if now - last > BLOCKED / 10:
+      gaps.append((last, now))
+    last = now
+  gaps.append((last, time.perf_counter()))
   t.join()
-  inside = [s for s in stamps if span["start"] <= s <= span["end"]]
-  edges = [span["start"]] + inside + [span["end"]]
-  gap = max(b - a for a, b in zip(edges, edges[1:]))
-  return span["end"] - span["start"], gap
+  start, end = span["start"], span["end"]
+  blocked = 0.0
+  for a, b in gaps:
+    a, b = max(a, start), min(b, end)
+    if b - a > BLOCKED:
+      blocked += b - a
+  return end - start, blocked
 
 def test_engine_calls_release_the_gil(tmp_path):
   # While a long engine call runs in another thread, this thread keeps
-  # running Python code. Holding the GIL through the call would stall it
-  # for the whole call.
-  with muninn_db.Database.open(tmp_path, durability="none",
-                               hnsw_min_docs=1000,
-                               auto_compact=False) as db:
-    c = make(db, index="hnsw")
+  # running Python code. Holding the GIL through the call would block it
+  # for the whole call. Every engine call goes through the same detached
+  # wrapper; a parallel batch search is the one whose length is easy to
+  # scale.
+  with muninn_db.Database.open(tmp_path, durability="none") as db:
+    dim = 64
+    c = db.create_collection("c", {
+      "vector": {"dim": dim, "metric": "l2", "index": "flat"},
+    })
     rng = np.random.default_rng(2)
-    n = 30_000
-    c.upsert(ids=range(n), vectors=rng.random((n, DIM), np.float32),
-             batch_size=10_000)
-    duration, gap = _longest_gap(c, c.compact)
-    assert duration > 0.05, "the call is too short to tell"
-    assert gap < duration / 2, (duration, gap)
-    q = rng.random((2000, DIM), np.float32)
-    duration, gap = _longest_gap(c, lambda: c.search_batch(q, k=10))
-    assert gap < duration / 2, (duration, gap)
+    n = 50_000
+    c.upsert(ids=range(n), vectors=rng.random((n, dim), np.float32))
+    # Scale the batch until the call takes about a second, whatever the
+    # machine.
+    q = rng.random((200, dim), np.float32)
+    t = time.perf_counter()
+    c.search_batch(q, k=10)
+    took = time.perf_counter() - t
+    reps = int(min(200, max(1, np.ceil(1.0 / max(took, 1e-3)))))
+    batch = np.tile(q, (reps, 1))
+    duration, blocked = _blocked_time(lambda: c.search_batch(batch, k=10))
+    assert duration >= 0.4, f"the call is too short to tell ({duration})"
+    # Holding the GIL blocks this thread for all of the call.
+    assert blocked <= duration / 4, (duration, blocked)
 
 def test_close_waits_for_running_calls_and_fails_later_ones(tmp_path):
   db = muninn_db.Database.open(tmp_path, durability="none")
