@@ -98,8 +98,8 @@ use std::time::{Duration, Instant};
 use muninn_core::{BitSet, DocId, Error, Result};
 use muninn_store::wal::MAX_RECORD_LEN;
 use muninn_store::{
-  Lsn, Manifest, ManifestStore, Wal, WalOptions, manifest_file_name,
-  read_tombstones, write_tombstones,
+  Lsn, Manifest, ManifestStore, Wal, WalOptions, read_tombstones,
+  write_tombstones,
 };
 use muninn_text::DELETED;
 
@@ -1703,48 +1703,34 @@ impl Core {
     if self.opts.failpoint == Some(Failpoint::SlowBackup) {
       std::thread::sleep(Duration::from_millis(500));
     }
-    let wal_dst = dst.join(WAL_DIR);
-    std::fs::create_dir_all(&wal_dst)?;
-    let mut out = CollectionBackup {
-      name: self.name.clone(),
-      last_lsn: snap.last_lsn.max(m.wal_checkpoint_lsn),
-      checkpoint_lsn: m.wal_checkpoint_lsn,
-      segments: m.segments.len(),
-      ..CollectionBackup::default()
-    };
-    for name in m.referenced_files() {
-      let bytes = xfer.link_or_copy(&self.dir.join(name), &dst.join(name))?;
-      out.files += 1;
-      out.bytes += bytes.0;
-      if bytes.1 {
-        out.linked += 1;
-      }
-    }
     // The log from the segment holding the checkpoint's successor on, as
-    // `Wal::truncate_before(checkpoint + 1)` would leave it.
-    let from = m.wal_checkpoint_lsn + 1;
+    // `Wal::truncate_before(checkpoint + 1)` would leave it; the active
+    // segment only up to the snapshot's length.
     let segs = &snap.segments;
-    for (i, (_, path)) in segs.iter().enumerate() {
-      if segs.get(i + 1).is_some_and(|n| n.0 <= from) {
-        continue;
-      }
-      let name = path
-        .file_name()
-        .ok_or_else(|| Error::invalid("log segment without a file name"))?;
-      let len = (i + 1 == segs.len()).then_some(snap.active_len);
-      out.bytes += crate::backup::copy_file(path, &wal_dst.join(name), len)?;
-      out.files += 1;
-    }
-    let manifest = m.encode()?;
-    muninn_store::fs::write_atomic(
-      &dst.join(manifest_file_name(m.generation)),
-      &manifest,
-    )?;
-    out.files += 1;
-    out.bytes += manifest.len() as u64;
-    muninn_store::fs::sync_dir(&wal_dst)?;
-    muninn_store::fs::sync_dir(dst)?;
-    Ok(out)
+    let wal: Vec<(PathBuf, Option<u64>)> = segs
+      .iter()
+      .enumerate()
+      .filter(|(i, _)| {
+        segs
+          .get(i + 1)
+          .is_none_or(|n| n.0 > m.wal_checkpoint_lsn + 1)
+      })
+      .map(|(i, (_, p))| {
+        (p.clone(), (i + 1 == segs.len()).then_some(snap.active_len))
+      })
+      .collect();
+    let last = snap.last_lsn.max(m.wal_checkpoint_lsn);
+    let res = crate::backup::write_collection(
+      &self.name, &self.dir, dst, xfer, &m, &wal, last,
+    );
+    // Files are copied by path. A drop marks the collection before it
+    // renames the directory away (and a new collection of the same name
+    // may then take the path), so if the collection is still live now,
+    // every file came from this collection. If it was dropped, what was
+    // copied may be missing or belong to another collection: report the
+    // drop, whatever the copy returned.
+    self.check_live()?;
+    res
   }
 
   /// Counters of background work and disk use.
@@ -1963,8 +1949,11 @@ impl Collection {
     crate::backup::backup_collections(
       target.as_ref(),
       &self.h.core.db_dir(),
-      &self.h.core.opts,
-      vec![(self.name().to_string(), Ok(self.clone()))],
+      self.h.core.opts.failpoint,
+      vec![(
+        self.name().to_string(),
+        crate::backup::Source::Live(Ok(self.clone())),
+      )],
       opts,
     )
   }

@@ -299,9 +299,32 @@ fn backups_under_concurrent_writes_hold_acknowledged_prefixes() {
       })
     })
     .collect();
+  // Driven by progress, not by time: before each backup, wait until
+  // every writer has written since the last one, and flush once more
+  // (besides the flushes full memtables trigger), so each backup runs
+  // against segments, tombstones and a log that changed since the last,
+  // however fast or slow the machine is.
+  let progress = |since: &[u64]| {
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
+    loop {
+      let now: Vec<u64> =
+        acked.iter().map(|a| a.load(Ordering::Acquire)).collect();
+      if now.iter().zip(since).all(|(n, s)| n > s) {
+        return now;
+      }
+      assert!(
+        std::time::Instant::now() < deadline,
+        "writers made no progress"
+      );
+      std::thread::sleep(Duration::from_millis(1));
+    }
+  };
   let mut backups = Vec::new();
+  let mut seen = vec![0; WRITERS as usize];
   for i in 0..6 {
-    std::thread::sleep(Duration::from_millis(40));
+    seen = progress(&seen);
+    c.flush().unwrap();
+    seen = progress(&seen);
     let before: Vec<u64> =
       acked.iter().map(|a| a.load(Ordering::Acquire)).collect();
     let bk = dir.path().join(format!("bk{i}"));
@@ -312,6 +335,7 @@ fn backups_under_concurrent_writes_hold_acknowledged_prefixes() {
   for w in writers {
     w.join().unwrap();
   }
+  // At least the six explicit ones (each had new writes to flush).
   let flushes = c.metrics().unwrap().flushes;
   assert!(flushes >= 6, "only {flushes} flushes ran during the test");
   let last: Vec<u64> =
@@ -538,4 +562,173 @@ fn unavailable_collections_are_skipped_and_reported() {
   let b = Database::open(&bk, opts()).unwrap();
   assert_eq!(b.list_collections().unwrap(), ["good"]);
   assert!(b.open_failures().is_empty());
+}
+
+/// A collection dropped while a backup copies it is reported as skipped;
+/// the backup of the others succeeds. (Its files vanish under the copy,
+/// which must not fail the whole backup.)
+#[test]
+fn a_collection_dropped_during_the_backup_is_skipped() {
+  let dir = TestDir::new("backup-drop");
+  let o = Options {
+    failpoint: Some(Failpoint::SlowBackup),
+    ..opts().auto_compact(false)
+  };
+  let db = Arc::new(Database::open(dir.path().join("src"), o).unwrap());
+  let keep = db.create_collection("a_keep", schema()).unwrap();
+  let want = fill(&keep);
+  let c = db.create_collection("c", schema()).unwrap();
+  fill(&c);
+  drop(c);
+  let bk = dir.path().join("bk");
+  let h = {
+    let (db, bk) = (db.clone(), bk.clone());
+    std::thread::spawn(move || db.backup_to(&bk))
+  };
+  // "a_keep" pauses 500 ms, then "c" pauses: drop "c" during its pause.
+  std::thread::sleep(Duration::from_millis(700));
+  db.drop_collection("c").unwrap();
+  let r = h.join().unwrap().expect("backup failed");
+  assert_eq!(r.collections.len(), 1, "{r:?}");
+  assert_eq!(r.skipped.len(), 1, "{r:?}");
+  assert_eq!(r.skipped[0].0, "c");
+  assert!(r.skipped[0].1.contains("dropped"), "{r:?}");
+  let report = muninn::check(&bk).unwrap();
+  assert!(report.is_ok(), "{:?}", report.all_problems());
+  let b = Database::open(&bk, opts()).unwrap();
+  assert_eq!(b.list_collections().unwrap(), ["a_keep"]);
+  verify(&b.collection("a_keep").unwrap(), &want, "kept");
+}
+
+/// Dropping a collection and creating a new one of the same name while a
+/// backup copies the old one must not produce a backup that mixes the
+/// old manifest with the new collection's files: the old one is
+/// reported as dropped, and nothing of the new one appears.
+#[test]
+fn drop_and_recreate_during_a_backup_never_mixes_collections() {
+  let dir = TestDir::new("backup-recreate");
+  let o = Options {
+    failpoint: Some(Failpoint::SlowBackup),
+    ..opts().auto_compact(false)
+  };
+  let db = Arc::new(Database::open(dir.path().join("src"), o).unwrap());
+  let c = db.create_collection("c", schema()).unwrap();
+  for i in 1..=5 {
+    c.upsert(&[doc(i, 1)]).unwrap();
+  }
+  drop(c);
+  let bk = dir.path().join("bk");
+  let h = {
+    let (db, bk) = (db.clone(), bk.clone());
+    std::thread::spawn(move || db.backup_to(&bk))
+  };
+  std::thread::sleep(Duration::from_millis(100));
+  db.drop_collection("c").unwrap();
+  let c2 = db.create_collection("c", schema()).unwrap();
+  for i in 101..=110 {
+    c2.upsert(&[doc(i, 2)]).unwrap();
+  }
+  let r = h.join().unwrap().expect("backup failed");
+  assert!(r.collections.is_empty(), "{r:?}");
+  assert_eq!(r.skipped.len(), 1, "{r:?}");
+  assert!(!bk.join("collections").join("c").exists());
+  let report = muninn::check(&bk).unwrap();
+  assert!(report.is_ok(), "{:?}", report.all_problems());
+  assert!(report.collections.is_empty());
+}
+
+/// An offline backup reads the source without changing a byte of it,
+/// even where opening it would repair: a torn last log record stays, a
+/// collection with damage in the middle of its log is skipped and left
+/// as it is (opening would write WAL-DAMAGED and set files aside), and
+/// the lock file is not rewritten. The backup recovers on its own copy.
+#[test]
+fn offline_backup_reads_only() {
+  let dir = TestDir::new("backup-offline");
+  let src = dir.path().join("src");
+  let o = Options {
+    wal_segment_size: 1024,
+    memtable_max_docs: 1_000_000,
+    ..opts().auto_compact(false)
+  };
+  let mut want = State::new();
+  {
+    let db = Database::open(&src, o.clone()).unwrap();
+    for name in ["damaged", "torn"] {
+      let c = db.create_collection(name, schema()).unwrap();
+      c.upsert(&(0..20).map(|i| doc(i, 1)).collect::<Vec<_>>())
+        .unwrap();
+      c.flush().unwrap();
+      for i in 20..60 {
+        c.upsert(&[doc(i, 2)]).unwrap();
+      }
+    }
+    for i in 0..20 {
+      want.insert(i, 1);
+    }
+    for i in 20..59 {
+      want.insert(i, 2);
+    }
+  }
+  let wal = |n: &str| {
+    files_with_prefix(&src.join("collections").join(n).join("wal"), "0")
+  };
+  // Tear the last record of "torn" (doc 59), damage the first log file
+  // of "damaged" in the middle of the log.
+  let last = wal("torn").pop().unwrap();
+  let f = std::fs::OpenOptions::new().write(true).open(&last).unwrap();
+  f.set_len(f.metadata().unwrap().len() - 7).unwrap();
+  drop(f);
+  let first = wal("damaged")[0].clone();
+  assert!(wal("damaged").len() > 2);
+  let mut b = std::fs::read(&first).unwrap();
+  b[60] ^= 0x55;
+  std::fs::write(&first, b).unwrap();
+
+  let bytes = |d: &Path| -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut out = BTreeMap::new();
+    let mut stack = vec![d.to_path_buf()];
+    while let Some(d) = stack.pop() {
+      for e in std::fs::read_dir(&d).unwrap() {
+        let e = e.unwrap();
+        if e.file_type().unwrap().is_dir() {
+          stack.push(e.path());
+        } else {
+          out.insert(e.path(), std::fs::read(e.path()).unwrap());
+        }
+      }
+    }
+    out
+  };
+  let before = bytes(&src);
+  let bk = dir.path().join("bk");
+  let r = muninn::backup_offline(&src, &bk, &BackupOptions::default()).unwrap();
+  assert_eq!(bytes(&src), before, "the offline backup changed the source");
+  assert_eq!(r.collections.len(), 1, "{r:?}");
+  assert_eq!(r.skipped.len(), 1);
+  assert_eq!(r.skipped[0].0, "damaged");
+  assert!(r.skipped[0].1.contains("damaged before its end"), "{r:?}");
+  let rc = &r.collections[0];
+  assert_eq!(rc.name, "torn");
+  assert_eq!(rc.last_lsn, rc.checkpoint_lsn + 39);
+  let report = muninn::check(&bk).unwrap();
+  assert!(report.is_ok(), "{:?}", report.all_problems());
+  let b = Database::open(&bk, opts()).unwrap();
+  verify(&b.collection("torn").unwrap(), &want, "offline backup");
+  drop(b);
+
+  // A database someone has open is refused (back up through it).
+  let db = Database::open(&src, o).unwrap();
+  let e = muninn::backup_offline(
+    &src,
+    dir.path().join("bk2"),
+    &BackupOptions::default(),
+  )
+  .unwrap_err();
+  assert!(
+    matches!(&e, Error::Io(io) if io.kind() == std::io::ErrorKind::WouldBlock),
+    "{e}"
+  );
+  assert!(!dir.path().join("bk2").exists());
+  drop(db);
 }

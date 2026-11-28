@@ -626,29 +626,62 @@ struct BackupRequest {
   collections: Option<Vec<String>>,
   #[serde(default)]
   copy: bool,
+  /// The data directory the caller means; refused if this server serves
+  /// another one.
+  #[serde(default)]
+  data_dir: Option<String>,
 }
 
-/// Resolves a backup target inside `base`: a relative path is taken
-/// relative to it, an absolute one must lie within it, `..` is refused,
-/// and symbolic links may not lead out of it.
+/// Resolves a backup target inside `base`. A relative path is taken
+/// relative to it; an absolute one must lie lexically within it, which
+/// is checked before any file system access, so the server never touches
+/// (or, on Windows, authenticates to) a path outside `base`. Only plain
+/// names are allowed below `base` (no `..`, drive or root parts), and
+/// symbolic links inside it may not lead out of it.
 pub(crate) fn resolve_backup_path(
   base: &std::path::Path,
   path: &str,
 ) -> Result<PathBuf, ApiError> {
-  let p = std::path::Path::new(path);
-  if path.is_empty() || p.components().any(|c| c == Component::ParentDir) {
-    return Err(ApiError::invalid(format!(
-      "path {path:?} must name a directory without \"..\" components"
-    )));
+  if path.is_empty() || path.contains('\0') {
+    return Err(ApiError::invalid(
+      "path must name a directory (and contain no NUL character)",
+    ));
   }
-  let full = if p.is_absolute() {
-    p.to_path_buf()
-  } else {
-    base.join(p)
-  };
   let base_c = std::fs::canonicalize(base).map_err(|e| {
     ApiError::internal(format!("backup directory {}: {e}", base.display()))
   })?;
+  let outside = || {
+    ApiError::new(
+      ErrorCode::Forbidden,
+      format!(
+        "{path} is not inside the backup directory {}; name a new \
+         directory in it",
+        base.display()
+      ),
+    )
+  };
+  let p = std::path::Path::new(path);
+  let rel = if p.is_absolute() {
+    let abs_base = std::path::absolute(base).unwrap_or_else(|_| base.into());
+    p.strip_prefix(&base_c)
+      .or_else(|_| p.strip_prefix(&abs_base))
+      .map_err(|_| outside())?
+  } else {
+    p
+  };
+  if rel
+    .components()
+    .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+  {
+    return Err(ApiError::invalid(format!(
+      "path {path:?} must name a directory by plain names, without \"..\""
+    )));
+  }
+  if !rel.components().any(|c| matches!(c, Component::Normal(_))) {
+    return Err(outside());
+  }
+  let full = base_c.join(rel);
+  // Everything from here on is inside `base`.
   let mut existing = full.as_path();
   while std::fs::symlink_metadata(existing).is_err() {
     match existing.parent() {
@@ -659,14 +692,12 @@ pub(crate) fn resolve_backup_path(
   let inside = std::fs::canonicalize(existing)
     .is_ok_and(|e| e.starts_with(&base_c) && (e != base_c || existing != full));
   if !inside {
+    return Err(outside());
+  }
+  if std::fs::symlink_metadata(&full).is_ok_and(|m| !m.is_dir()) {
     return Err(ApiError::new(
-      ErrorCode::Forbidden,
-      format!(
-        "{} is not inside the backup directory {}; name a new directory \
-         in it",
-        full.display(),
-        base.display()
-      ),
+      ErrorCode::AlreadyExists,
+      format!("{} already exists and is not a directory", full.display()),
     ));
   }
   Ok(full)
@@ -719,6 +750,17 @@ async fn backup(
          --backup-dir DIR to allow them into DIR",
       ));
     };
+    let served = std::fs::canonicalize(st.db.path())
+      .unwrap_or_else(|_| st.db.path().to_path_buf());
+    if let Some(want) = &req.data_dir {
+      let want_c = std::fs::canonicalize(want).ok();
+      if want_c.as_deref() != Some(served.as_path()) {
+        return Err(ApiError::invalid(format!(
+          "this server serves {}, not {want}",
+          served.display()
+        )));
+      }
+    }
     let target = resolve_backup_path(base, &req.path)?;
     let opts = BackupOptions {
       copy: req.copy,
@@ -734,7 +776,9 @@ async fn backup(
       r.collections.len(),
       r.path.display()
     );
-    json_response(StatusCode::OK, &backup_json(&r))
+    let mut v = backup_json(&r);
+    v["data_dir"] = json!(served);
+    json_response(StatusCode::OK, &v)
   })
   .await
 }

@@ -159,7 +159,7 @@ pub fn check(dir: impl AsRef<Path>) -> Result<CheckReport> {
 /// Takes the database lock without writing to the lock file, so nothing
 /// can open the database while it is checked. `None` if there is no lock
 /// file (a backup, say).
-fn lock(dir: &Path) -> Result<Option<File>> {
+pub(crate) fn lock(dir: &Path) -> Result<Option<File>> {
   let f = match File::open(dir.join(LOCK_FILE)) {
     Ok(f) => f,
     Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),

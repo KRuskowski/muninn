@@ -9,14 +9,16 @@ A backup is a consistent copy of a database, or of some of its collections, made
 What a backup contains:
 
 - Every write that was acknowledged before the backup started. Writes that arrive while it runs may or may not be in it.
+- With `--durability batch` or `none`, a write is acknowledged once the operating system has it, before it is on disk. A backup may therefore contain recent writes that the database itself would still lose if the power failed right then; the backup is then slightly ahead of what the database recovers.
 - Each batch entirely or not at all, never half a batch: a backup is exactly what a crash at one instant would have left on disk, so opening it is a normal recovery.
 - Collections are captured one after another, each at its own instant. muninn has no transactions across collections, so nothing is lost by this, but two collections in one backup may reflect slightly different moments.
 
 What a backup costs:
 
-- Writes and searches are not blocked. Background flushes and merges are not blocked either, but files they make obsolete stay on disk until the backup has finished, so plan for some extra disk space during a backup of a busy collection.
+- Writes and searches are not blocked. Background flushes and merges are not blocked either, but files they make obsolete stay on disk until the backup has finished, so plan for some extra disk space during a backup of a busy collection. A backup does wait for a flush or merge that is just writing its result (it needs a moment of the lock they hold while they commit), so on a collection in the middle of a large merge it may start only once the merge is done.
 - On the same file system as the database, segment files (the bulk of the data) are hard-linked rather than copied: the backup takes seconds and almost no extra space, whatever the size of the database. This is safe because muninn never changes a segment file after writing it; it only ever writes new ones and deletes old ones. The write-ahead log (the recent writes) is always copied.
 - A hard-linked backup shares the disk with the database: if that disk fails, both are gone. Either copy the backup elsewhere afterwards (for example with `rsync -a`, which copies the files), or make it with `--copy` directly onto another disk.
+- A hard link is the same file under a second name, not a copy. **Anything that changes a linked file in the backup changes the live database's file too**: `shred` or `shred -u`, editing or overwriting files in place (`rsync --inplace` into the backup, `dd`), and `chmod -R` / `chown -R` on the backup (permissions belong to the file, so the database's files change owner or mode as well). Deleting or renaming files in the backup, or the whole backup, is safe. If a backup will be moved around, modified, or handed to other tools, make it with `--copy`.
 
 ### Making a backup
 
@@ -26,7 +28,9 @@ With the command-line tool, while no server runs on the directory:
 muninn backup --data /srv/muninn --to /backups/2026-11-28
 ```
 
-While a server runs on the directory, the same command asks the server to make the backup through the HTTP API. The server must have been started with `--backup-dir`, and `--to` must lie inside that directory:
+This reads the directory without changing anything in it: no recovery runs, nothing is cut or cleaned up. The files are copied exactly as they are, and opening the backup later performs the recovery that opening the database would have performed, on the copy. A collection that opening would refuse (its log is damaged in the middle, say) is not backed up and is listed as skipped; run `muninn check` on the database to see why.
+
+While a server runs on the directory, the same command asks the server to make the backup through the HTTP API. The server must have been started with `--backup-dir`, and `--to` must lie inside that directory. The command tells the server which directory it means, and the server refuses if it serves another one, so with several servers on one machine the wrong database is never backed up:
 
 ```sh
 muninn serve --data /srv/muninn --backup-dir /backups
@@ -46,6 +50,8 @@ From Rust:
 
 ```rust
 let report = db.backup_to("/backups/2026-11-28")?;
+// a database no process has open, read-only:
+muninn::backup_offline("/srv/muninn", "/backups/x", &Default::default())?;
 // or one collection:
 db.collection("docs")?.backup_to("/backups/docs-2026-11-28")?;
 // or with options:
@@ -57,7 +63,7 @@ db.backup_with("/backups/x", &muninn::BackupOptions {
 
 Options: `--collection NAME` (repeatable) backs up only those collections; `--copy` copies every file instead of hard-linking.
 
-The target must be a new directory, or an existing empty one. A backup never overwrites anything, and the target may not lie inside the database directory.
+The target must be a new directory, or an existing empty one. A backup never overwrites anything, and the target may not lie inside the database directory. Two backups started into the same directory at once cannot mix: the first claims it, the second fails without touching it.
 
 A nightly backup with cron, keeping a week:
 
@@ -67,7 +73,7 @@ A nightly backup with cron, keeping a week:
 
 ### When a backup fails
 
-A collection whose files could not be opened when the database started is not backed up; the backup still completes for the others, lists the missing collections, and the command exits with status 1.
+A collection whose files could not be opened when the database started is not backed up, and neither is one deleted while the backup runs; the backup still completes for the others, lists the missing collections, and the command exits with status 1.
 
 If the backup itself fails, or the machine or process dies in the middle of it, the database is not affected: a backup only reads the database's files (hard links add entries to the backup's directory, not the database's). The target is left recognisably unfinished: an `INCOMPLETE` file is the first thing a backup writes and the last thing it removes, after everything else is safely on disk. muninn refuses to open, restore or pass a directory holding that file. Delete the directory and run the backup again.
 

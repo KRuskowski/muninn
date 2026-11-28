@@ -64,7 +64,7 @@ pub use muninn_vector as vector;
 
 pub use backup::{
   BACKUP_INFO, BackupOptions, BackupReport, CollectionBackup,
-  INCOMPLETE_MARKER, RestoreReport, restore,
+  INCOMPLETE_MARKER, RestoreReport, backup_offline, restore,
 };
 pub use check::{CheckReport, CollectionCheck, check};
 pub use collection::Collection;

@@ -825,18 +825,9 @@ pub fn backup(a: BackupArgs) -> CliResult {
     collections: (!a.collection.is_empty()).then(|| a.collection.clone()),
   };
   if let Some(data) = &a.data {
-    if !data.join("collections").is_dir() {
-      return Err(
-        format!("{} is not a muninn data directory", data.display()).into(),
-      );
-    }
-    let o = Options::default().auto_compact(false);
-    match Database::open(data, o) {
-      Ok(db) => {
-        let r = db.backup_with(&a.to, &opts)?;
-        let v = crate::server::backup_json(&r);
-        return print_backup(&v);
-      }
+    // Reads the directory only; see muninn::backup_offline.
+    match muninn::backup_offline(data, &a.to, &opts) {
+      Ok(r) => return print_backup(&crate::server::backup_json(&r)),
       Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {
         eprintln!(
           "{} is in use by a running server; asking the server at {} to \
@@ -853,6 +844,10 @@ pub fn backup(a: BackupArgs) -> CliResult {
   // machine's when the address is local.
   let to = std::path::absolute(&a.to)?;
   let mut body = json!({"path": to, "copy": a.copy});
+  // The server refuses if it serves another directory than --data.
+  if let Some(data) = &a.data {
+    body["data_dir"] = json!(std::fs::canonicalize(data)?);
+  }
   if let Some(c) = &opts.collections {
     body["collections"] = json!(c);
   }

@@ -232,14 +232,16 @@ Backups over HTTP are off unless the server runs with `--backup-dir DIR`; then e
 
 | key | meaning | default |
 |---|---|---|
-| `path` | the new directory: relative to `--backup-dir`, or an absolute path inside it. It must not exist or be empty; `..` is refused, and so are symbolic links that lead out of `--backup-dir` | required |
+| `path` | the new directory: relative to `--backup-dir`, or an absolute path inside it (judged by its text before the file system is consulted). It must not exist or be an empty directory (an existing file: 409); `..`, NUL characters and drive or root parts below `--backup-dir` are refused (400), and so are symbolic links that lead out of `--backup-dir` (403) | required |
 | `collections` | back up only these collections; naming one that does not exist (404) or could not be opened (500) fails the request | all |
-| `copy` | copy segment files even where they could be hard-linked (hard links are instant and take no space, but share the disk with the database) | `false` |
+| `copy` | copy segment files even where they could be hard-linked (hard links are instant and take no space, but share the disk, and the files themselves, with the database; see [OPERATIONS.md](OPERATIONS.md#backups)) | `false` |
+| `data_dir` | the data directory the caller means; if given and the server serves another one, the request fails with 400 and nothing is written (`muninn backup --data` sends it) | none |
 
 The response comes when the backup is complete and on disk:
 
 ```json
 {"path": "/backups/2026-11-28",
+ "data_dir": "/srv/muninn",
  "collections": {"docs": {"last_lsn": 57, "checkpoint_lsn": 41, "segments": 3,
                           "files": 19, "linked": 15, "bytes": 52428800}},
  "skipped": {},
@@ -249,7 +251,8 @@ The response comes when the backup is complete and on disk:
 - `last_lsn`: the last write in the backup. Every write acknowledged before the request arrived is included, and every batch is there entirely or not at all.
 - `checkpoint_lsn`: writes up to here are in segments; the rest is replayed from the backup's log when it is opened.
 - `files`, `linked`, `bytes`: files in the backup, how many of them are hard links, and their total size.
-- `skipped`: collections that could not be opened when the server started, with the reason; they are not in the backup.
+- `data_dir`: the data directory this server serves.
+- `skipped`: collections that could not be opened when the server started, or were deleted while the backup ran, with the reason; they are not in the backup.
 
 If the backup fails, or the server dies during it, the database is not affected and the directory holds a file named `INCOMPLETE`, which makes muninn refuse to open or restore it. Delete the directory and try again.
 

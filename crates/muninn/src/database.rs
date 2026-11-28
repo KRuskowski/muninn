@@ -327,10 +327,14 @@ impl Database {
         v
       }
     };
+    let entries = entries
+      .into_iter()
+      .map(|(n, c)| (n, crate::backup::Source::Live(c)))
+      .collect();
     crate::backup::backup_collections(
       target.as_ref(),
       &self.dir,
-      &self.opts,
+      self.opts.failpoint,
       entries,
       opts,
     )

@@ -497,14 +497,16 @@ fn backup_command_goes_through_a_running_server() {
   let dir = TestDir::new("cli-backup-serve");
   let p = |n: &str| dir.path().join(n).to_str().unwrap().to_string();
   make_data(Path::new(&p("data")));
-  let mut child = Command::new(env!("CARGO_BIN_EXE_muninn"))
-    .args(["serve", "--data", &p("data"), "--addr", "127.0.0.1:0"])
-    .args(["--backup-dir", &p("backups")])
-    .env("MUNINN_API_KEY", "k3y")
-    .stderr(Stdio::piped())
-    .spawn()
-    .unwrap();
-  let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+  let mut child = Server(Some(
+    Command::new(env!("CARGO_BIN_EXE_muninn"))
+      .args(["serve", "--data", &p("data"), "--addr", "127.0.0.1:0"])
+      .args(["--backup-dir", &p("backups")])
+      .env("MUNINN_API_KEY", "k3y")
+      .stderr(Stdio::piped())
+      .spawn()
+      .unwrap(),
+  ));
+  let mut lines = BufReader::new(child.get().stderr.take().unwrap()).lines();
   let addr: SocketAddr = loop {
     let line = lines.next().expect("server exited early").unwrap();
     if let Some((_, a)) = line.split_once("listening on http://") {
@@ -539,13 +541,32 @@ fn backup_command_goes_through_a_running_server() {
     "{}",
     text(&o)
   );
+  // Another database, in use here, while the server at --server serves
+  // "data": the command must not back up the wrong one.
+  make_data(Path::new(&p("other")));
+  let other = Database::open(p("other"), Options::default()).unwrap();
+  let o = Command::new(env!("CARGO_BIN_EXE_muninn"))
+    .args(["backup", "--data", &p("other"), "--server", &url])
+    .args(["--to", &p("backups/b3")])
+    .env("MUNINN_API_KEY", "k3y")
+    .output()
+    .unwrap();
+  drop(other);
+  assert!(!o.status.success(), "{}", text(&o));
+  assert!(
+    String::from_utf8_lossy(&o.stderr).contains("this server serves"),
+    "{}",
+    text(&o)
+  );
+  assert!(!Path::new(&p("backups/b3")).exists());
 
   let status = Command::new("kill")
-    .args(["-TERM", &child.id().to_string()])
+    .args(["-TERM", &child.get().id().to_string()])
     .status()
     .unwrap();
   assert!(status.success());
-  let exit = child.wait().unwrap();
+  let exit = child.get().wait().unwrap();
+  child.0 = None;
   let log = log.join().unwrap();
   assert!(exit.success(), "{exit:?}\n{log}");
   assert!(
@@ -559,4 +580,129 @@ fn backup_command_goes_through_a_running_server() {
     db.collection("docs").unwrap().stats().unwrap().live_docs,
     50
   );
+}
+
+/// Every file under `dir` with its contents.
+fn tree(dir: &Path) -> BTreeMap<std::path::PathBuf, Vec<u8>> {
+  let mut out = BTreeMap::new();
+  let mut stack = vec![dir.to_path_buf()];
+  while let Some(d) = stack.pop() {
+    for e in std::fs::read_dir(&d).unwrap() {
+      let e = e.unwrap();
+      if e.file_type().unwrap().is_dir() {
+        stack.push(e.path());
+      } else {
+        out.insert(e.path(), std::fs::read(e.path()).unwrap());
+      }
+    }
+  }
+  out
+}
+
+/// `muninn backup --data` on a stopped database writes nothing to it,
+/// not even where opening would repair (a torn last log record).
+#[test]
+fn offline_backup_command_leaves_the_source_byte_identical() {
+  let dir = TestDir::new("cli-backup-readonly");
+  let data = dir.path().join("data");
+  make_data(&data);
+  let wal = data.join("collections").join("docs").join("wal");
+  let mut logs: Vec<_> = std::fs::read_dir(&wal)
+    .unwrap()
+    .map(|e| e.unwrap().path())
+    .collect();
+  logs.sort();
+  let last = logs.pop().unwrap();
+  let f = std::fs::OpenOptions::new().write(true).open(&last).unwrap();
+  f.set_len(f.metadata().unwrap().len() - 5).unwrap();
+  drop(f);
+  let before = tree(&data);
+  let bk = dir.path().join("bk");
+  let o = muninn(&[
+    "backup",
+    "--data",
+    data.to_str().unwrap(),
+    "--to",
+    bk.to_str().unwrap(),
+  ]);
+  assert!(o.status.success(), "{}", text(&o));
+  assert_eq!(tree(&data), before, "the backup command changed the source");
+  let r = muninn::check(&bk).unwrap();
+  assert!(r.is_ok(), "{:?}", r.all_problems());
+}
+
+#[tokio::test]
+async fn backup_endpoint_checks_the_data_dir_and_odd_paths() {
+  let dir = TestDir::new("backup-http-paths");
+  let base = dir.path().join("backups");
+  std::fs::create_dir(&base).unwrap();
+  let data = dir.path().join("data");
+  let cfg = ServerConfig {
+    backup_dir: Some(base.clone()),
+    ..ServerConfig::default()
+  };
+  let a = app(&data, cfg);
+  assert_eq!(call(&a, "PUT", "/v1/collections/docs", SCHEMA).await.0, 201);
+
+  // The caller names the data directory it means.
+  let other = dir.path().join("other");
+  std::fs::create_dir(&other).unwrap();
+  let body = json!({"path": "b1", "data_dir": other}).to_string();
+  let m = assert_error(
+    &call(&a, "POST", "/v1/backup", body).await,
+    400,
+    "invalid_argument",
+  );
+  assert!(m.contains("this server serves"), "{m}");
+  assert!(!base.join("b1").exists());
+  let body = json!({"path": "b1", "data_dir": data}).to_string();
+  let r = call(&a, "POST", "/v1/backup", body).await;
+  assert_eq!(r.0, 200, "{}", r.1);
+  assert_eq!(
+    r.1["data_dir"],
+    std::fs::canonicalize(&data).unwrap().to_str().unwrap()
+  );
+
+  // NUL, and a path naming an existing file: client errors, not 500.
+  let r = call(&a, "POST", "/v1/backup", r#"{"path": "a\u0000b"}"#).await;
+  assert_error(&r, 400, "invalid_argument");
+  std::fs::write(base.join("file"), b"x").unwrap();
+  let r = call(&a, "POST", "/v1/backup", r#"{"path": "file"}"#).await;
+  assert_error(&r, 409, "already_exists");
+
+  // An absolute path is judged by its text before the file system is
+  // asked: a link outside pointing into the backup directory does not
+  // make a path outside it acceptable.
+  #[cfg(unix)]
+  {
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&base, elsewhere.join("in")).unwrap();
+    let body = json!({"path": elsewhere.join("in").join("b2")}).to_string();
+    assert_error(
+      &call(&a, "POST", "/v1/backup", body).await,
+      403,
+      "forbidden",
+    );
+    assert!(!base.join("b2").exists());
+  }
+}
+
+/// A server process, killed if the test fails before stopping it (so it
+/// never outlives the test holding its output pipes).
+struct Server(Option<std::process::Child>);
+
+impl Server {
+  fn get(&mut self) -> &mut std::process::Child {
+    self.0.as_mut().unwrap()
+  }
+}
+
+impl Drop for Server {
+  fn drop(&mut self) {
+    if let Some(c) = self.0.as_mut() {
+      let _ = c.kill();
+      let _ = c.wait();
+    }
+  }
 }
