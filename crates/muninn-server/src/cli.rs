@@ -132,18 +132,35 @@ pub struct ServeArgs {
   #[command(flatten)]
   pub data: DataArgs,
   /// Address to listen on. Keep 127.0.0.1 unless the port is protected
-  /// by a firewall, and then also set an API key.
+  /// by a firewall. Any other address needs an API key (or
+  /// --insecure-no-auth).
   #[arg(long, default_value = "127.0.0.1:7700")]
   pub addr: String,
+  /// Listen on a non-loopback address without an API key. Anyone who can
+  /// reach the port can then read and change all data.
+  #[arg(
+    long,
+    env = "MUNINN_INSECURE_NO_AUTH",
+    hide_env_values = true,
+    value_parser = clap::builder::BoolishValueParser::new(),
+    action = clap::ArgAction::SetTrue
+  )]
+  pub insecure_no_auth: bool,
   /// Require "Authorization: Bearer KEY" on every request except
   /// /v1/health. Prefer the environment variable: command lines are
   /// visible to other users.
   #[arg(long, env = "MUNINN_API_KEY", hide_env_values = true)]
   pub api_key: Option<String>,
-  /// Also accept this host name in Host and Origin headers (repeatable;
-  /// "*" accepts any). localhost, 127.0.0.1, ::1 and the --addr host are
-  /// always accepted.
-  #[arg(long, value_name = "HOST")]
+  /// Also accept this host name in Host and Origin headers (repeatable
+  /// or comma-separated; "*" accepts any). localhost, 127.0.0.1, ::1 and
+  /// the --addr host are always accepted.
+  #[arg(
+    long,
+    value_name = "HOST",
+    env = "MUNINN_ALLOWED_HOSTS",
+    hide_env_values = true,
+    value_delimiter = ','
+  )]
   pub allowed_host: Vec<String>,
   /// Largest request body, e.g. 1048576, 512KiB, 16MiB.
   #[arg(long, value_name = "SIZE", default_value = "16MiB",
@@ -429,10 +446,41 @@ fn init_logging(level: LogLevel) {
     .try_init();
 }
 
+/// Whether `addr` (`host:port`) only reaches this machine: every address
+/// it resolves to is a loopback address. An address that does not resolve
+/// does not count as loopback (binding it would fail anyway).
+fn is_loopback(addr: &str) -> bool {
+  use std::net::ToSocketAddrs;
+  match addr.to_socket_addrs() {
+    Ok(mut addrs) => addrs.all(|a| a.ip().is_loopback()),
+    Err(_) => false,
+  }
+}
+
 /// `muninn serve`: runs until SIGINT/SIGTERM, then flushes and closes.
 pub fn serve(a: ServeArgs) -> CliResult {
   init_logging(a.log_level);
   let cfg = a.config();
+  if cfg.api_key.is_none() && !is_loopback(&a.addr) {
+    if !a.insecure_no_auth {
+      return Err(
+        format!(
+          "refusing to listen on {} without an API key: anyone who can \
+           reach it could read and change all data. Set MUNINN_API_KEY \
+           (or --api-key), listen on 127.0.0.1, or pass \
+           --insecure-no-auth (MUNINN_INSECURE_NO_AUTH=1) if the port is \
+           protected otherwise",
+          a.addr
+        )
+        .into(),
+      );
+    }
+    tracing::warn!(
+      "listening on {} without an API key (--insecure-no-auth): anyone \
+       who can reach it can read and change all data",
+      a.addr
+    );
+  }
   if cfg.allowed_hosts.iter().any(|h| h == "*") && cfg.api_key.is_none() {
     tracing::warn!(
       "any Host is accepted and no API key is set: web pages can reach this \

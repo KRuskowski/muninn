@@ -12,7 +12,7 @@ Supported platforms: Linux (x86-64, ARM64) and Windows (x86-64).
 
 | for | install |
 |---|---|
-| the `muninn` server and command-line tool | a binary from [GitHub releases](https://github.com/KRuskowski/muninn/releases), or Docker: `ghcr.io/kruskowski/muninn` |
+| the `muninn` server and command-line tool | a binary from [GitHub releases](https://github.com/KRuskowski/muninn/releases), or Docker: `ghcr.io/kruskowski/muninn` (see [docs/DOCKER.md](docs/DOCKER.md)) |
 | Rust | `cargo add muninn-db` (imported as `muninn`) |
 | Python | `pip install muninn-db` (imported as `muninn_db`) |
 
