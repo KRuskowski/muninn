@@ -8,7 +8,7 @@ Quantization stores a compressed copy of every vector next to the original. A se
 | `sq8` | 1 byte per dimension | 1-byte codes, re-scored with the originals | most collections with an HNSW index; a safe speed-up |
 | `binary` | 1 bit per dimension | bit patterns (Hamming distance), re-scored with the originals | high-dimensional embeddings (hundreds of dimensions or more) whose models tolerate it; measure recall first |
 
-Set it in the schema: `"quantization": "sq8"` in JSON, `VectorField::hnsw(dim, metric).with_quantization(Quantization::Sq8)` in Rust.
+Set it in the schema: `"quantization": "sq8"` in JSON, `VectorField::hnsw(dim, metric).quantization(Quantization::Sq8)` in Rust.
 
 ## What it gains
 

@@ -37,11 +37,11 @@ fn main() -> muninn::Result<()> {
   let products = db.create_collection(
     "products",
     Schema::vector(VectorField::flat(2, Metric::Cosine))
-      .with_filterable(FieldSpec::keyword("category"))
-      .with_filterable(FieldSpec::float("price"))
-      .with_filterable(FieldSpec::integer("stock"))
-      .with_filterable(FieldSpec::keyword("tags"))
-      .with_filterable(FieldSpec::boolean("meta.public")),
+      .filterable(FieldSpec::keyword("category"))
+      .filterable(FieldSpec::float("price"))
+      .filterable(FieldSpec::integer("stock"))
+      .filterable(FieldSpec::keyword("tags"))
+      .filterable(FieldSpec::boolean("meta.public")),
   )?;
   // ANCHOR_END: schema
   // ANCHOR: docs

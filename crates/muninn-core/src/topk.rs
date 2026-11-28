@@ -41,16 +41,19 @@ impl TopK {
     self.k
   }
 
+  /// Candidates kept so far (at most `k`).
   #[inline]
   pub fn len(&self) -> usize {
     self.heap.len()
   }
 
+  /// True if no candidate was kept.
   #[inline]
   pub fn is_empty(&self) -> bool {
     self.heap.is_empty()
   }
 
+  /// True once `k` candidates are kept.
   #[inline]
   pub fn is_full(&self) -> bool {
     self.heap.len() >= self.k

@@ -45,15 +45,9 @@ fn main() -> muninn::Result<()> {
   // ANCHOR: schema
   // A denser graph (m = 24) built with more effort, and vectors
   // compressed to one byte per dimension for the first search pass.
-  let field = VectorField {
-    dim: 32,
-    metric: Metric::Cosine,
-    index: IndexKind::Hnsw {
-      m: 24,
-      ef_construction: 300,
-    },
-    quantization: Quantization::Sq8,
-  };
+  let field = VectorField::hnsw(32, Metric::Cosine)
+    .index(IndexKind::hnsw(24, 300))
+    .quantization(Quantization::Sq8);
   let c = db.create_collection("embeddings", Schema::vector(field))?;
   // ANCHOR_END: schema
 

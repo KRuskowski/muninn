@@ -13,11 +13,11 @@ use serde_json::json;
 
 fn schema() -> Schema {
   Schema::vector(
-    VectorField::hnsw(4, Metric::Cosine).with_quantization(Quantization::Sq8),
+    VectorField::hnsw(4, Metric::Cosine).quantization(Quantization::Sq8),
   )
-  .with_text_fields(["title"])
-  .with_analyzer(AnalyzerConfig::english())
-  .with_filterable(FieldSpec::keyword("lang"))
+  .text_fields(["title"])
+  .analyzer(AnalyzerConfig::english())
+  .filterable(FieldSpec::keyword("lang"))
 }
 
 #[test]

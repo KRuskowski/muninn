@@ -51,12 +51,12 @@ The same schema is built with methods:
 |---|---|
 | `"vector": {"dim": 384, "metric": "cosine"}` | `Schema::vector(VectorField::hnsw(384, Metric::Cosine))` |
 | `"index": "flat"` | `VectorField::flat(dim, metric)` |
-| `"index": {"kind": "hnsw", "m": 32, "ef_construction": 400}` | `VectorField { index: IndexKind::Hnsw { m: 32, ef_construction: 400 }, .. }` |
-| `"quantization": "sq8"` | `.with_quantization(Quantization::Sq8)` |
+| `"index": {"kind": "hnsw", "m": 32, "ef_construction": 400}` | `VectorField::hnsw(dim, metric).index(IndexKind::hnsw(32, 400))` |
+| `"quantization": "sq8"` | `.quantization(Quantization::Sq8)` |
 | text-only, `"text_fields": ["body"]` | `Schema::text(["body"])` |
-| `"text_fields": [...]` next to a vector | `.with_text_fields([...])` |
-| `"analyzer": "english"` | `.with_analyzer(AnalyzerConfig::english())` |
-| `"filterable": {"lang": "keyword"}` | `.with_filterable(FieldSpec::keyword("lang"))` (also `integer`, `float`, `boolean`) |
+| `"text_fields": [...]` next to a vector | `.text_fields([...])` |
+| `"analyzer": "english"` | `.analyzer(AnalyzerConfig::english())` |
+| `"filterable": {"lang": "keyword"}` | `.filterable(FieldSpec::keyword("lang"))` (also `integer`, `float`, `boolean`) |
 
 `Schema::to_json` and `Schema::from_json` convert to and from the stored form, which spells out every setting (`filterable` as a list, `analyzer` as an object).
 

@@ -17,6 +17,10 @@
 //! Every index writes one `muninn_core::container` file in a single pass
 //! and opens from a `Region` without copying its arrays.
 
+// Every public item is documented. A warning locally; CI and
+// scripts/check.sh run clippy with `-D warnings`, which makes it an error.
+#![warn(missing_docs)]
+
 mod dist;
 mod flat;
 mod hnsw;
@@ -36,6 +40,7 @@ use muninn_core::{DocFilter, Hit, Metric, Result};
 
 /// Knobs for one search call. Zero means "use the index's default".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SearchParams {
   /// Number of results wanted.
   pub k: usize,
@@ -59,13 +64,13 @@ impl SearchParams {
   }
 
   /// Sets the graph candidate-list size.
-  pub fn with_ef(mut self, ef: usize) -> Self {
+  pub fn ef(mut self, ef: usize) -> Self {
     self.ef = ef;
     self
   }
 
   /// Sets how many quantised candidates are re-scored exactly.
-  pub fn with_rerank(mut self, rerank: usize) -> Self {
+  pub fn rerank(mut self, rerank: usize) -> Self {
     self.rerank = rerank;
     self
   }
@@ -76,11 +81,13 @@ pub trait VectorIndex: Send + Sync {
   /// Dimensions of every vector.
   fn dim(&self) -> usize;
 
+  /// How vectors are compared.
   fn metric(&self) -> Metric;
 
   /// Number of vectors, which is also one past the largest id.
   fn len(&self) -> usize;
 
+  /// True if the index holds no vectors.
   fn is_empty(&self) -> bool {
     self.len() == 0
   }

@@ -15,18 +15,14 @@ use muninn_store::{Durability, Lsn, Recovery, Wal, WalOptions};
 type Records = Vec<(Lsn, Vec<u8>)>;
 
 fn opts(durability: Durability) -> WalOptions {
-  WalOptions {
-    durability,
-    ..WalOptions::default()
-  }
+  WalOptions::default().durability(durability)
 }
 
 fn small_segments(durability: Durability, size: u64) -> WalOptions {
-  WalOptions {
-    durability,
-    segment_size: size,
-    min_next_lsn: 1,
-  }
+  WalOptions::default()
+    .durability(durability)
+    .segment_size(size)
+    .min_next_lsn(1)
 }
 
 fn recover_all(
@@ -218,6 +214,100 @@ fn zero_filled_tail_is_trimmed() {
   assert_eq!(rec.truncated.unwrap().dropped_bytes, 4096);
   assert_eq!(std::fs::metadata(&seg).unwrap().len(), len);
   assert_eq!(wal.append(b"4").unwrap(), 4);
+}
+
+/// A segment written by a newer muninn (intact header, newer format
+/// version) is refused with nothing changed on disk. Before, recovery
+/// treated it as a damaged header: it emptied the file and set later
+/// segments aside, so opening with an older version lost the log.
+#[test]
+fn segment_from_a_newer_version_is_refused_untouched() {
+  let d = TestDir::new("wal-newer");
+  {
+    let wal = Wal::open(d.path(), opts(Durability::NoSync)).unwrap();
+    for i in 1..=4u64 {
+      wal.append(&payload(i)).unwrap();
+    }
+    wal.rotate().unwrap();
+    for i in 5..=8u64 {
+      wal.append(&payload(i)).unwrap();
+    }
+  }
+  let files = segment_files(d.path());
+  assert_eq!(files.len(), 2);
+  for target in [&files[0], &files[1]] {
+    let before: Vec<Vec<u8>> =
+      files.iter().map(|f| std::fs::read(f).unwrap()).collect();
+    let mut b = before[files.iter().position(|f| f == target).unwrap()].clone();
+    // Version 2, header checksum recomputed: bytes 0..12 and 16..32.
+    b[8..12].copy_from_slice(&2u32.to_le_bytes());
+    let mut h = b[0..12].to_vec();
+    h.extend_from_slice(&b[16..32]);
+    let crc = muninn_core::crc32c::crc32c(&h);
+    b[12..16].copy_from_slice(&crc.to_le_bytes());
+    std::fs::write(target, &b).unwrap();
+    let err = match Wal::recover(
+      d.path(),
+      opts(Durability::NoSync),
+      1,
+      |_, _| Ok(()),
+    ) {
+      Ok(_) => panic!("a newer segment was accepted"),
+      Err(e) => e,
+    };
+    assert!(matches!(err, Error::Unsupported(_)), "{err:?}");
+    assert_eq!(segment_files(d.path()), files, "files set aside");
+    for (i, f) in files.iter().enumerate() {
+      let want = if f == target { &b } else { &before[i] };
+      assert_eq!(&std::fs::read(f).unwrap(), want, "{} changed", f.display());
+    }
+    std::fs::write(
+      target,
+      &before[files.iter().position(|f| f == target).unwrap()],
+    )
+    .unwrap();
+  }
+  let (_, got, rec) = recover_all(d.path(), opts(Durability::NoSync), 1);
+  assert_eq!(got.len(), 8);
+  assert!(rec.truncated.is_none());
+}
+
+/// A damaged header on a segment that holds records (one flipped bit)
+/// must not make recovery empty the file: that silently dropped the
+/// segment's records, and when it was the last segment nothing reported
+/// the cut. The file is set aside and listed in `discarded`, for the
+/// first, a middle and the last segment alike.
+#[test]
+fn damaged_header_of_a_segment_with_records_is_set_aside() {
+  for target in 0..3 {
+    let d = TestDir::new("wal-damaged-header");
+    {
+      let wal = Wal::open(d.path(), opts(Durability::NoSync)).unwrap();
+      for i in 1..=9u64 {
+        wal.append(&payload(i)).unwrap();
+        if i % 3 == 0 && i < 9 {
+          wal.rotate().unwrap();
+        }
+      }
+    }
+    let files = segment_files(d.path());
+    assert_eq!(files.len(), 3);
+    let mut b = std::fs::read(&files[target]).unwrap();
+    b[20] ^= 0x04; // a bit of first_lsn: the header checksum fails
+    std::fs::write(&files[target], &b).unwrap();
+    let (wal, got, rec) = recover_all(d.path(), opts(Durability::NoSync), 1);
+    drop(wal);
+    assert_eq!(got.len(), 3 * target, "segment {target}: records replayed");
+    let aside = |f: &PathBuf| {
+      let mut a = f.clone().into_os_string();
+      a.push(DISCARDED_SUFFIX);
+      PathBuf::from(a)
+    };
+    let want: Vec<PathBuf> = files[target..].iter().map(aside).collect();
+    assert_eq!(rec.discarded, want, "segment {target}: discarded");
+    assert_eq!(std::fs::read(&want[0]).unwrap(), b, "damaged file kept");
+    assert!(rec.truncated.is_some());
+  }
 }
 
 #[test]

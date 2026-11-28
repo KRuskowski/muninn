@@ -26,6 +26,10 @@
 //! deleted until it is unmapped, so [`ManifestStore::gc`] skips files that
 //! are still in use there.
 
+// Every public item is documented. A warning locally; CI and
+// scripts/check.sh run clippy with `-D warnings`, which makes it an error.
+#![warn(missing_docs)]
+
 pub mod fs;
 mod hash;
 mod idmap;

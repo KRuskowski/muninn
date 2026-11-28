@@ -41,10 +41,12 @@ impl Default for Crc32c {
 }
 
 impl Crc32c {
+  /// A checksum of no bytes so far.
   pub const fn new() -> Self {
     Self(!0)
   }
 
+  /// Adds `bytes` to the checksum.
   pub fn update(&mut self, bytes: &[u8]) {
     let t = &TABLES;
     let mut c = self.0;
@@ -67,6 +69,7 @@ impl Crc32c {
     self.0 = c;
   }
 
+  /// The CRC-32C of every byte added.
   pub fn finish(self) -> u32 {
     !self.0
   }

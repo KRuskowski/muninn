@@ -177,10 +177,7 @@ fn slow_headers_and_idle_connections_are_cut_off() {
   let dir = TestDir::new("headers");
   let _s = Server::start(
     &dir,
-    ServerConfig {
-      header_timeout: Duration::from_millis(300),
-      ..ServerConfig::default()
-    },
+    ServerConfig::default().header_timeout(Duration::from_millis(300)),
   );
   let addr = _s.addr;
   // Slowloris: headers that never end.
@@ -207,13 +204,7 @@ fn slow_headers_and_idle_connections_are_cut_off() {
 #[test]
 fn connections_beyond_the_limit_are_closed() {
   let dir = TestDir::new("conns");
-  let s = Server::start(
-    &dir,
-    ServerConfig {
-      max_connections: 4,
-      ..ServerConfig::default()
-    },
-  );
+  let s = Server::start(&dir, ServerConfig::default().max_connections(4));
   let held: Vec<_> = (0..4).map(|_| connect(s.addr)).collect();
   // Accepted in order, so these four hold every slot.
   std::thread::sleep(Duration::from_millis(200));
@@ -236,13 +227,7 @@ fn connections_beyond_the_limit_are_closed() {
 #[test]
 fn requests_beyond_the_limit_get_503() {
   let dir = TestDir::new("requests");
-  let s = Server::start(
-    &dir,
-    ServerConfig {
-      max_requests: 1,
-      ..ServerConfig::default()
-    },
-  );
+  let s = Server::start(&dir, ServerConfig::default().max_requests(1));
   create(s.addr, "c");
   let stalled = stalled_request(
     s.addr,
@@ -266,10 +251,7 @@ fn slow_bodies_time_out() {
   let dir = TestDir::new("slowbody");
   let s = Server::start(
     &dir,
-    ServerConfig {
-      body_timeout: Duration::from_millis(300),
-      ..ServerConfig::default()
-    },
+    ServerConfig::default().body_timeout(Duration::from_millis(300)),
   );
   create(s.addr, "c");
   let mut c = stalled_request(
@@ -291,11 +273,9 @@ fn body_bytes_in_flight_are_capped() {
   let dir = TestDir::new("budget");
   let s = Server::start(
     &dir,
-    ServerConfig {
-      body_limit: 800,
-      max_body_bytes_in_flight: 1000,
-      ..ServerConfig::default()
-    },
+    ServerConfig::default()
+      .body_limit(800)
+      .max_body_bytes_in_flight(1000),
   );
   create(s.addr, "c");
   let stalled = stalled_request(
@@ -320,11 +300,9 @@ fn stuck_bulk_imports_are_capped_and_time_out() {
   let dir = TestDir::new("bulkcap");
   let s = Server::start(
     &dir,
-    ServerConfig {
-      max_bulk: 1,
-      bulk_idle_timeout: Duration::from_millis(1500),
-      ..ServerConfig::default()
-    },
+    ServerConfig::default()
+      .max_bulk(1)
+      .bulk_idle_timeout(Duration::from_millis(1500)),
   );
   create(s.addr, "c");
   let path = "/v1/collections/c/documents:bulk";
@@ -354,11 +332,9 @@ fn bulk_requests_without_data_hold_no_threads() {
   let dir = TestDir::new("bulkthreads");
   let s = Server::start_with_threads(
     &dir,
-    ServerConfig {
-      max_bulk: 64,
-      max_body_bytes_in_flight: 1 << 30,
-      ..ServerConfig::default()
-    },
+    ServerConfig::default()
+      .max_bulk(64)
+      .max_body_bytes_in_flight(1 << 30),
     4,
   );
   create(s.addr, "c");
@@ -390,10 +366,7 @@ fn shutdown_is_bounded_and_the_database_still_closes() {
   let dir = TestDir::new("shutdown");
   let mut s = Server::start(
     &dir,
-    ServerConfig {
-      shutdown_timeout: Duration::from_millis(500),
-      ..ServerConfig::default()
-    },
+    ServerConfig::default().shutdown_timeout(Duration::from_millis(500)),
   );
   create(s.addr, "c");
   let r = http(
@@ -428,13 +401,7 @@ fn shutdown_is_bounded_and_the_database_still_closes() {
 #[test]
 fn early_refusals_reach_clients_that_sent_the_body() {
   let dir = TestDir::new("linger");
-  let s = Server::start(
-    &dir,
-    ServerConfig {
-      body_limit: 1000,
-      ..ServerConfig::default()
-    },
-  );
+  let s = Server::start(&dir, ServerConfig::default().body_limit(1000));
   create(s.addr, "c");
   let body = format!(r#"{{"text": "{}"}}"#, "x".repeat(64 << 10));
   for _ in 0..20 {

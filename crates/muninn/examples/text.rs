@@ -25,15 +25,13 @@ fn main() -> muninn::Result<()> {
   let plain = db.create_collection("plain", Schema::text(["body"]))?;
   let english = db.create_collection(
     "english",
-    Schema::text(["body"]).with_analyzer(AnalyzerConfig::english()),
+    Schema::text(["body"]).analyzer(AnalyzerConfig::english()),
   )?;
   // Or pick the parts you want:
   let folded = db.create_collection(
     "folded",
-    Schema::text(["body"]).with_analyzer(AnalyzerConfig {
-      fold_diacritics: true,
-      ..AnalyzerConfig::default()
-    }),
+    Schema::text(["body"])
+      .analyzer(AnalyzerConfig::default().fold_diacritics(true)),
   )?;
   // ANCHOR_END: analyzers
   for c in [&plain, &english, &folded] {

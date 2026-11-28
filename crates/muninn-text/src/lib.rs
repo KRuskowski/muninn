@@ -22,6 +22,10 @@
 //! same corpus statistics; see [`CorpusStats`] and
 //! [`TextSearcher::search_with_stats`].
 
+// Every public item is documented. A warning locally; CI and
+// scripts/check.sh run clippy with `-D warnings`, which makes it an error.
+#![warn(missing_docs)]
+
 mod analyzer;
 mod bitpack;
 pub mod bm25;
@@ -41,7 +45,7 @@ pub use analyzer::{
   Analyzer, AnalyzerConfig, PorterStemmer, Stemmer, StemmerChoice, Tokens,
 };
 pub use frozen::{
-  DELETED, FORMAT_VERSION, KIND, MIN_FORMAT_VERSION, MergeInput, TextIndex,
+  DELETED, MergeInput, TEXT_KIND, TEXT_MIN_VERSION, TEXT_VERSION, TextIndex,
 };
 pub use mem::MemTextIndex;
 pub use stats::{CorpusStats, TermDocFreq};

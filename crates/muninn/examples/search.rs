@@ -20,8 +20,8 @@ fn main() -> muninn::Result<()> {
   let articles = db.create_collection(
     "articles",
     Schema::vector(VectorField::hnsw(4, Metric::Cosine))
-      .with_text_fields(["title", "body"])
-      .with_analyzer(AnalyzerConfig::english()),
+      .text_fields(["title", "body"])
+      .analyzer(AnalyzerConfig::english()),
   )?;
   // ANCHOR_END: create
   let doc = |id: &str, v: [f32; 4], title: &str, body: &str| {

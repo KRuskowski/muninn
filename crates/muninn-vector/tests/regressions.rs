@@ -46,7 +46,7 @@ fn no_panic(what: &str, f: impl FnOnce()) {
 #[test]
 fn empty_quantised_hnsw_round_trips() {
   for q in [Quantization::Sq8, Quantization::Binary] {
-    let p = HnswParams::default().with_quantization(q);
+    let p = HnswParams::default().quantization(q);
     let idx = HnswIndex::new(4, Metric::L2, p).unwrap();
     let buf = idx.write_to(AlignedBuf::new()).unwrap();
     let mut back = HnswIndex::open(Region::new(buf)).unwrap();
@@ -63,7 +63,7 @@ fn empty_quantised_hnsw_round_trips() {
 fn insert_after_garbage_level0_ids() {
   let dim = 8;
   let d = data(500, dim);
-  let p = HnswParams::default().with_m(4);
+  let p = HnswParams::default().m(4);
   let idx = HnswIndex::build(dim, Metric::L2, p, &d).unwrap();
   let mut buf = idx.write_to(AlignedBuf::new()).unwrap();
   let r = section_range(&buf, "l0");
@@ -92,7 +92,7 @@ fn insert_after_garbage_level0_ids() {
 fn insert_after_bad_upper_offsets() {
   let dim = 8;
   let d = data(500, dim);
-  let p = HnswParams::default().with_m(4);
+  let p = HnswParams::default().m(4);
   let idx = HnswIndex::build(dim, Metric::L2, p, &d).unwrap();
   let mut buf = idx.write_to(AlignedBuf::new()).unwrap();
   let r = section_range(&buf, "upoff");
@@ -112,7 +112,7 @@ fn insert_after_bad_upper_offsets() {
 fn insert_after_bad_levels() {
   let dim = 8;
   let d = data(300, dim);
-  let p = HnswParams::default().with_m(4);
+  let p = HnswParams::default().m(4);
   let idx = HnswIndex::build(dim, Metric::L2, p, &d).unwrap();
   let mut buf = idx.write_to(AlignedBuf::new()).unwrap();
   let r = section_range(&buf, "levels");
@@ -146,7 +146,7 @@ fn huge_k_flat() {
   idx.quantize(Quantization::Binary);
   let p = SearchParams::new(usize::MAX);
   assert_eq!(idx.search(&d[..4], &p, None).unwrap().len(), 100);
-  let p = SearchParams::new(3).with_rerank(usize::MAX);
+  let p = SearchParams::new(3).rerank(usize::MAX);
   assert_eq!(idx.search(&d[..4], &p, None).unwrap().len(), 3);
 }
 
@@ -155,12 +155,12 @@ fn huge_k_flat() {
 fn huge_ef_k_rerank_hnsw() {
   let d = data(300, 4);
   for q in [Quantization::None, Quantization::Sq8, Quantization::Binary] {
-    let p = HnswParams::default().with_quantization(q);
+    let p = HnswParams::default().quantization(q);
     let idx = HnswIndex::build(4, Metric::L2, p, &d).unwrap();
     for sp in [
-      SearchParams::new(1).with_ef(usize::MAX),
+      SearchParams::new(1).ef(usize::MAX),
       SearchParams::new(usize::MAX),
-      SearchParams::new(2).with_rerank(usize::MAX),
+      SearchParams::new(2).rerank(usize::MAX),
     ] {
       let h = idx.search(&d[..4], &sp, None).unwrap();
       assert_eq!(h.len(), sp.k.min(300), "{q:?} {sp:?}");
@@ -199,7 +199,7 @@ fn filtered_min_k_passing_with_lying_hint() {
   let d = data(n, dim);
   for q in [Quantization::None, Quantization::Sq8, Quantization::Binary] {
     for metric in [Metric::L2, Metric::Dot, Metric::Cosine] {
-      let p = HnswParams::default().with_quantization(q);
+      let p = HnswParams::default().quantization(q);
       let idx = HnswIndex::build(dim, metric, p, &d).unwrap();
       let mut bs = BitSet::new(n);
       for id in [7u32, 1234, 4999] {
@@ -224,7 +224,7 @@ fn scores_consistent_flat_vs_hnsw() {
   for metric in [Metric::L2, Metric::Dot, Metric::Cosine] {
     let flat = FlatIndex::from_vectors(dim, metric, &d).unwrap();
     for q in [Quantization::None, Quantization::Sq8, Quantization::Binary] {
-      let p = HnswParams::default().with_quantization(q);
+      let p = HnswParams::default().quantization(q);
       let h = HnswIndex::build(dim, metric, p, &d).unwrap();
       let mut maxdiff = 0f32;
       for i in 0..20 {

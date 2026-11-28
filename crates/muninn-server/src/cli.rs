@@ -207,10 +207,10 @@ impl ServeArgs {
     };
     let host = crate::guard::host_of(&self.addr);
     if !matches!(host.as_str(), "" | "0.0.0.0" | "::") {
-      cfg.allow_host(&host);
+      cfg = cfg.allow_host(&host);
     }
     for h in &self.allowed_host {
-      cfg.allow_host(h);
+      cfg = cfg.allow_host(h);
     }
     cfg
   }

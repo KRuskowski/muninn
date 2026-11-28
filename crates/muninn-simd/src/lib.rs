@@ -34,6 +34,10 @@
 //! Half-precision vectors are passed as IEEE 754 binary16 bit patterns in
 //! `u16`; see [`dot_f16`], [`f32_to_f16_slice`] and friends.
 
+// Every public item is documented. A warning locally; CI and
+// scripts/check.sh run clippy with `-D warnings`, which makes it an error.
+#![warn(missing_docs)]
+
 use muninn_core::Metric;
 
 mod dispatch;

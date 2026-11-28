@@ -63,6 +63,10 @@
 //! bitsets when a term is in more than 1 of 32 documents; numeric ranges
 //! are two binary searches over sorted values.
 
+// Every public item is documented. A warning locally; CI and
+// scripts/check.sh run clippy with `-D warnings`, which makes it an error.
+#![warn(missing_docs)]
+
 mod bits;
 mod filter;
 mod frozen;
@@ -81,6 +85,7 @@ pub use mem::MemIndex;
 pub use plan::MAX_DEPTH;
 pub use schema::{Field, FieldType, MAX_FIELDS, Schema};
 pub use value::Value;
+pub use write::{PINDEX_KIND, PINDEX_VERSION};
 
 /// What the engine needs from a payload index, mutable or frozen.
 pub trait FilterIndex: Send + Sync {

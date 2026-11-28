@@ -35,11 +35,10 @@ fn run(
   let wal = Arc::new(
     Wal::open(
       dir,
-      WalOptions {
-        durability,
-        segment_size: 64 << 20,
-        min_next_lsn: 1,
-      },
+      WalOptions::default()
+        .durability(durability)
+        .segment_size(64 << 20)
+        .min_next_lsn(1),
     )
     .unwrap(),
   );

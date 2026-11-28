@@ -26,8 +26,8 @@ fn main() -> muninn::Result<()> {
     Err(Error::NotFound(_)) => db.create_collection(
       "docs",
       Schema::vector(VectorField::hnsw(3, Metric::Cosine))
-        .with_text_fields(["title"])
-        .with_filterable(FieldSpec::keyword("lang")),
+        .text_fields(["title"])
+        .filterable(FieldSpec::keyword("lang")),
     )?,
     Err(e) => return Err(e),
   };
