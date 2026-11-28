@@ -207,6 +207,7 @@ Every error is a `muninn_db.MuninnError`; most also derive from the built-in exc
 | `NotFoundError` | `LookupError` | an unknown collection |
 | `AlreadyExistsError` | | creating a collection whose name is taken |
 | `CorruptionError` | | damaged files |
+| `UnsupportedError` | | data written by a newer version of muninn; nothing is changed on disk, open it with that version again |
 | `UnavailableError` | | a collection that stopped accepting writes after a disk failure; reopening the database recovers it |
 | `DatabaseClosedError` | `ValueError` | using a closed database |
 | `ForkedProcessError` | `RuntimeError` | using a database in a child process created with `fork` (see above) |

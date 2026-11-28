@@ -9,6 +9,7 @@ built-in exception that fits, so code that catches `ValueError`,
     ├── NotFoundError         (also LookupError)
     ├── AlreadyExistsError
     ├── CorruptionError
+    ├── UnsupportedError
     ├── UnavailableError
     ├── DatabaseClosedError   (also ValueError)
     ├── ForkedProcessError    (also RuntimeError)
@@ -24,6 +25,7 @@ __all__ = [
   "NotFoundError",
   "AlreadyExistsError",
   "CorruptionError",
+  "UnsupportedError",
   "UnavailableError",
   "DatabaseClosedError",
   "ForkedProcessError",
@@ -46,6 +48,10 @@ class AlreadyExistsError(MuninnError):
 
 class CorruptionError(MuninnError):
   """Damaged files, for example a collection that could not be opened."""
+
+class UnsupportedError(MuninnError):
+  """Data written by a newer version of muninn. Nothing was changed on
+  disk: open it with that version (or a newer one) again."""
 
 class UnavailableError(MuninnError):
   """A collection that stopped accepting writes after a disk failure.

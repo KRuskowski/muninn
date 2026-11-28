@@ -31,6 +31,7 @@ from .errors import (
   NotFoundError,
   StorageError,
   UnavailableError,
+  UnsupportedError,
 )
 from .options import Options, Rrf, Weighted
 from .schema import Analyzer, Flat, Hnsw, Schema, VectorField
@@ -55,6 +56,7 @@ __all__ = [
   "Schema",
   "StorageError",
   "UnavailableError",
+  "UnsupportedError",
   "VectorField",
   "Weighted",
   "__version__",

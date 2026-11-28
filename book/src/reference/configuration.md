@@ -2,7 +2,7 @@
 
 ## Database options
 
-These apply to every collection of a database. In Rust they are the fields of `muninn::Options` (with builder methods for the common ones); the command line and the server take the first ones as flags; in Python they are keyword arguments of `Database` (planned, see [#33](https://github.com/KRuskowski/muninn/issues/33)).
+These apply to every collection of a database. In Rust they are the fields of `muninn::Options` (with builder methods for the common ones); the command line and the server take the first ones as flags; in Python they are keyword arguments of `Database` (or fields of `muninn_db.Options`); a value out of range raises `InvalidArgumentError`.
 
 | Rust `Options` | command line | Python | default | meaning |
 |---|---|---|---|---|

@@ -190,3 +190,43 @@ def test_repr(tmp_path):
   assert "muninn_db.Database" in repr(db)
   db.close()
   assert "closed" in repr(db)
+
+def _crc32c(data):
+  """CRC-32C (Castagnoli), as muninn's file format uses."""
+  table = []
+  for i in range(256):
+    c = i
+    for _ in range(8):
+      c = (c >> 1) ^ 0x82F63B78 if c & 1 else c >> 1
+    table.append(c)
+  crc = 0xFFFFFFFF
+  for b in data:
+    crc = table[(crc ^ b) & 0xFF] ^ (crc >> 8)
+  return crc ^ 0xFFFFFFFF
+
+def test_data_from_a_newer_muninn_is_unsupported(tmp_path):
+  with Database.open(tmp_path) as db:
+    c = db.create_collection("c", SCHEMA)
+    c.upsert([{"id": 1, "vector": [1.0, 0.0]}])
+    c.flush()
+  cdir = tmp_path / "collections" / "c"
+  manifest = sorted(p for p in cdir.iterdir()
+                    if p.name.startswith("MANIFEST-"))[-1]
+  # As crates/muninn/tests/compat.rs does: raise the container's format
+  # version (bytes 16..20) and fix the checksum in the 64-byte footer.
+  b = bytearray(manifest.read_bytes())
+  foot = len(b) - 64
+  assert int.from_bytes(b[foot + 12:foot + 16], "little") == _crc32c(
+    b[:foot])
+  version = int.from_bytes(b[16:20], "little")
+  b[16:20] = (version + 1).to_bytes(4, "little")
+  b[foot + 12:foot + 16] = _crc32c(b[:foot]).to_bytes(4, "little")
+  manifest.write_bytes(bytes(b))
+  before = {p.name: p.read_bytes() for p in cdir.rglob("*") if p.is_file()}
+  with Database.open(tmp_path) as db:
+    assert "unsupported" in db.open_failures()["c"]
+    with pytest.raises(muninn_db.UnsupportedError, match="newer") as e:
+      db.collection("c")
+    assert not isinstance(e.value, muninn_db.CorruptionError)
+  after = {p.name: p.read_bytes() for p in cdir.rglob("*") if p.is_file()}
+  assert after == before
