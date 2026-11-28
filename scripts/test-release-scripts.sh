@@ -26,8 +26,30 @@ copy() {
 }
 
 # --- bump-version.sh -------------------------------------------------
+# Turns a copy into an unreleased tree, whatever the checkout's version:
+# 0.1.0, with the newest dated changelog section back as "Unreleased".
+# The tests below then bump to 1.0.0 as they did before the first release.
+unrelease() {
+  sed -i '/^\[workspace\.package\]/,/^\[/s/^version = ".*"/version = "0.1.0"/' \
+    "$1/Cargo.toml"
+  sed -i -E '/path = "crates\//s/version = "[^"]*"/version = "0.1.0"/' \
+    "$1/Cargo.toml"
+  python3 - "$1/CHANGELOG.md" <<'PY'
+import re, sys
+p = sys.argv[1]
+s = open(p).read()
+m = re.search(r"^## Unreleased\n\s*(?=^## )", s, re.M)
+if m:
+  s = s[:m.start()] + s[m.end():]
+  s = re.sub(r"^## \d+\.\d+\.\d+ - \d{4}-\d{2}-\d{2}$", "## Unreleased", s,
+             count=1, flags=re.M)
+open(p, "w").write(s)
+PY
+}
+
 repo=$scratch/repo
 copy "$repo"
+unrelease "$repo"
 old=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' \
   "$repo/Cargo.toml")
 mkdir -p "$repo/python"
@@ -188,11 +210,12 @@ expect_meta "$repo" v1.0.0-0rc1 prerelease=true
 # The unreleased tree: only a pre-release or a dry run, from Unreleased.
 orig=$scratch/orig
 copy "$orig"
+unrelease "$orig"
 rm -f "$orig/python/pyproject.toml"
 refuse_meta "$orig" "v$old"
 expect_meta "$orig" "v$old-rc.1" prerelease=true python=false
 expect_meta "$orig" "" "version=$old" publish=false
-first=$(first_item Unreleased CHANGELOG.md)
+first=$(first_item Unreleased "$orig/CHANGELOG.md")
 expect_line "$scratch/notes" "$first"
 
 # A version section that is empty is refused.
