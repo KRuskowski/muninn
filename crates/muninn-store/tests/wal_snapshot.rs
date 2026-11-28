@@ -123,7 +123,9 @@ fn disk_bytes_counts_every_segment() {
   }
   let on_disk: u64 = std::fs::read_dir(d.path())
     .unwrap()
-    .map(|e| e.unwrap().metadata().unwrap().len())
+    // Through the path, not DirEntry::metadata: on Windows a directory
+    // listing reports the size an open file had when it was last closed.
+    .map(|e| std::fs::metadata(e.unwrap().path()).unwrap().len())
     .sum();
   assert!(wal.segment_count() > 5);
   assert_eq!(wal.disk_bytes(), on_disk);
