@@ -195,19 +195,28 @@ async fn metrics_count_requests_and_report_collections() {
     ),
     1.0
   );
-  // Histogram: cumulative buckets ending in the count.
-  let mut last = 0.0;
-  for (k, v) in
-    m.range(format!("muninn_http_request_duration_seconds_bucket{{{search}")..)
-  {
-    if !k.starts_with(&format!(
-      "muninn_http_request_duration_seconds_bucket{{{search}"
-    )) {
-      break;
-    }
-    assert!(*v >= last, "{k}");
-    last = *v;
-  }
+  // Histogram: cumulative buckets in the order of their bounds (not the
+  // map's text order, where "+Inf" and "10" come before "2.5"), never
+  // decreasing, ending in the count. Which bucket a request lands in
+  // depends on the machine, so no bucket's own value is asserted.
+  let prefix =
+    format!("muninn_http_request_duration_seconds_bucket{{{search},le=\"");
+  let mut buckets: Vec<(f64, f64)> = m
+    .iter()
+    .filter_map(|(k, v)| {
+      let le = k.strip_prefix(&prefix)?.strip_suffix("\"}")?;
+      let le = if le == "+Inf" {
+        f64::INFINITY
+      } else {
+        le.parse().ok()?
+      };
+      Some((le, *v))
+    })
+    .collect();
+  buckets.sort_by(|a, b| a.0.total_cmp(&b.0));
+  assert_eq!(buckets.len(), 19, "{buckets:?}");
+  assert_eq!(buckets[0].0, 0.0001);
+  assert!(buckets.windows(2).all(|w| w[0].1 <= w[1].1), "{buckets:?}");
   assert_eq!(
     get(&format!(
       "muninn_http_request_duration_seconds_bucket{{{search},le=\"+Inf\"}}"
@@ -649,9 +658,13 @@ async fn backup_endpoint_checks_the_data_dir_and_odd_paths() {
   let body = json!({"path": "b1", "data_dir": data}).to_string();
   let r = call(&a, "POST", "/v1/backup", body).await;
   assert_eq!(r.0, 200, "{}", r.1);
+  // The directory as users write it (no Windows `\\?\` prefix), naming
+  // the data directory.
+  let reported = r.1["data_dir"].as_str().unwrap();
+  assert!(!reported.starts_with(r"\\?\"), "{reported}");
   assert_eq!(
-    r.1["data_dir"],
-    std::fs::canonicalize(&data).unwrap().to_str().unwrap()
+    std::fs::canonicalize(reported).unwrap(),
+    std::fs::canonicalize(&data).unwrap()
   );
 
   // NUL, and a path naming an existing file: client errors, not 500.
