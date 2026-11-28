@@ -771,7 +771,12 @@ pub(crate) fn resolve_backup_path(
   if !rel.components().any(|c| matches!(c, Component::Normal(_))) {
     return Err(outside());
   }
-  let full = base_n.join(rel);
+  // Joined component by component, so that "a/b" becomes a\b on Windows
+  // instead of keeping the request's separator.
+  let full = rel.components().fold(base_n.clone(), |acc, c| match c {
+    Component::Normal(n) => acc.join(n),
+    _ => acc,
+  });
   // Everything from here on is inside `base`.
   let mut existing = full.as_path();
   while std::fs::symlink_metadata(existing).is_err() {
