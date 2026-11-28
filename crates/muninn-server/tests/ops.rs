@@ -680,15 +680,19 @@ async fn backup_endpoint_checks_the_data_dir_and_odd_paths() {
 }
 
 /// A server process, killed if the test fails before stopping it (so it
-/// never outlives the test holding its output pipes).
+/// never outlives the test holding its output pipes). Only the Unix-only
+/// server test uses it.
+#[cfg(unix)]
 struct Server(Option<std::process::Child>);
 
+#[cfg(unix)]
 impl Server {
   fn get(&mut self) -> &mut std::process::Child {
     self.0.as_mut().unwrap()
   }
 }
 
+#[cfg(unix)]
 impl Drop for Server {
   fn drop(&mut self) {
     if let Some(c) = self.0.as_mut() {
