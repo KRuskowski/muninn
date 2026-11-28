@@ -7,6 +7,9 @@ edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
+homepage.workspace = true
+keywords = ["simd", "avx512", "distance", "vector-search"]
+categories = ["algorithms", "hardware-support"]
 
 [dependencies]
 muninn-core.workspace = true
