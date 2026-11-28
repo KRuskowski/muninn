@@ -1,0 +1,36 @@
+{
+  "background_merge_seconds_after_flush": 10.000748072,
+  "batch": 1000,
+  "compact_seconds": null,
+  "dim": 128,
+  "dir_bytes": 7443526936,
+  "durability": "sync every 10 ms",
+  "flush_seconds": 34.55840817,
+  "live_docs": 10000000,
+  "n": 10000000,
+  "peak_rss_bytes": 5561970688,
+  "quantization": "none",
+  "raw_vector_bytes": 5120000000,
+  "rss_bytes_end": 650338304,
+  "segments": [
+    {
+      "docs": 3350000,
+      "index": "hnsw"
+    },
+    {
+      "docs": 3350000,
+      "index": "hnsw"
+    },
+    {
+      "docs": 3150000,
+      "index": "hnsw"
+    },
+    {
+      "docs": 150000,
+      "index": "hnsw"
+    }
+  ],
+  "total_ingest_seconds": 1320.666570594,
+  "upsert_docs_per_second": 8024.990398181726,
+  "upsert_seconds": 1246.107409956
+}

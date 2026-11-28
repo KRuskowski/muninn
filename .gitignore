@@ -8,3 +8,8 @@ __pycache__/
 .pytest_cache/
 /python/muninn_db/*.so
 /python/muninn_db/*.pyd
+/fuzz/target
+/fuzz/work
+/fuzz/corpus
+/fuzz/artifacts
+/fuzz/coverage

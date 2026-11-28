@@ -1,0 +1,45 @@
+name: fuzz
+
+# Short fuzzing runs: every target for two minutes on each pull request,
+# and for half an hour every night, starting from the corpus the last
+# run left (see docs/FUZZING.md). Long runs happen on dedicated machines.
+on:
+  pull_request:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [container, flat, hnsw, text, payload, idmap, filter_index,
+          manifest, tombstone, wal, engine_files, engine_wal, filter_json,
+          schema_json, server]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - run: cargo install cargo-fuzz --locked
+      - uses: actions/cache@v4
+        with:
+          path: fuzz/work/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      - name: fuzz
+        run: >
+          scripts/fuzz.sh
+          -t ${{ github.event_name == 'schedule' && 1800 || 120 }}
+          ${{ matrix.target }}
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crashes-${{ matrix.target }}
+          path: fuzz/work/artifacts/${{ matrix.target }}

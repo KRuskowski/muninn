@@ -166,8 +166,17 @@ pub struct Recovery {
   pub scan_start_lsn: Lsn,
   /// Records passed to the replay callback.
   pub records_replayed: u64,
-  /// Last valid LSN in the log after recovery (0 if none).
+  /// Last LSN of the log after recovery: the next append gets
+  /// `last_lsn + 1`. At least `min_next_lsn - 1`, so after a skip ahead
+  /// (see [`WalOptions::min_next_lsn`]) it can lie beyond every record
+  /// actually found; [`Recovery::end_lsn`] is where those end.
   pub last_lsn: Lsn,
+  /// Where the records found end: the LSN of the last valid record, or
+  /// the LSN before the first segment's start if it holds none (0 for a
+  /// new log). Unlike [`Recovery::last_lsn`], never raised to
+  /// `min_next_lsn - 1`, so a log cut (or lost) below the point the
+  /// engine had checkpointed is visible as `end_lsn` below it.
+  pub end_lsn: Lsn,
   /// Where the log was cut, if it was.
   pub truncated: Option<Truncation>,
   /// Later segments set aside because they followed the cut.
@@ -887,6 +896,29 @@ impl Wal {
         let bytes = region.bytes();
         check_not_newer(&seg.path, bytes)?;
         let prev_end = good.map(|g| g.2 - 1);
+        if let Some(pe) = prev_end
+          && seg.first_lsn <= pe
+        {
+          // A file whose name starts inside the records just read (a
+          // stray or misnamed file) cannot follow them: cut after the
+          // previous file and set this one and later ones aside, as for
+          // any break in the chain. Treating it as the next file would
+          // move the log's end below records already replayed, and new
+          // appends would reuse their LSNs.
+          drop(region);
+          report.truncated = Some(Truncation {
+            segment: segs[i - 1].path.clone(),
+            offset: good.unwrap().1,
+            dropped_bytes: 0,
+            reason: format!(
+              "{} starts at LSN {}, inside the log, which ends at {pe}",
+              seg.path.display(),
+              seg.first_lsn
+            ),
+          });
+          cut_after = Some(i - 1);
+          break;
+        }
         let header = decode_header(bytes).and_then(|h| {
           if h.first_lsn != seg.first_lsn {
             Err(format!("segment header says first LSN {}", h.first_lsn))
@@ -999,6 +1031,7 @@ impl Wal {
       active = Some((Active::new(file, end, next), next));
     }
 
+    report.end_lsn = active.as_ref().map_or(0, |(_, next)| next - 1);
     let min_next = opts.min_next_lsn.max(1);
     let (active, next_lsn) = match active {
       Some((a, next)) if next >= min_next => (a, next),

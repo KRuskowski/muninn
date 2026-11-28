@@ -783,3 +783,81 @@ fn open_and_recover_agree_on_mid_log_corruption() {
   let (_, got, _) = recover_all(d.path(), o, 1);
   assert_eq!(got.last().unwrap(), &(lsn, b"after open".to_vec()));
 }
+
+/// `end_lsn` is where the records found end; `last_lsn` is raised to
+/// `min_next_lsn - 1` by a skip ahead. The engine needs the former to see
+/// a log that was cut below its checkpoint.
+#[test]
+fn end_lsn_is_where_the_records_end_even_after_a_skip_ahead() {
+  let d = TestDir::new("wal-end-lsn");
+  {
+    let wal = Wal::open(d.path(), opts(Durability::NoSync)).unwrap();
+    for i in 1..=5u64 {
+      wal.append(&payload(i)).unwrap();
+    }
+  }
+  // Damage record 3: the log is cut after record 2.
+  let seg = &segment_files(d.path())[0];
+  let mut b = std::fs::read(seg).unwrap();
+  let rec3 = 32 + (8 + payload(1).len()) + (8 + payload(2).len());
+  b[rec3 + 8] ^= 0xff;
+  std::fs::write(seg, b).unwrap();
+  let mut o = opts(Durability::NoSync);
+  o.min_next_lsn = 1000;
+  let (wal, got, rec) = recover_all(d.path(), o.clone(), 1);
+  assert_eq!(got.len(), 2);
+  assert!(rec.truncated.is_some());
+  assert_eq!(rec.end_lsn, 2);
+  assert_eq!(rec.last_lsn, 999);
+  assert_eq!(wal.append(b"k").unwrap(), 1000);
+  drop(wal);
+  // The skipped-to segment holds record 1000: the log ends there now.
+  let (_, _, rec) = recover_all(d.path(), o.clone(), 1);
+  assert_eq!((rec.end_lsn, rec.last_lsn), (1000, 1000));
+  let fresh = TestDir::new("wal-end-lsn-fresh");
+  let (_, _, rec) = recover_all(fresh.path(), o, 1);
+  assert_eq!((rec.end_lsn, rec.last_lsn), (0, 999));
+}
+
+/// Found by fuzzing (`wal` target): a log file whose name puts its first
+/// LSN inside the previous file's records (a misnamed or stray file) was
+/// replaced by an empty segment starting there, so recovery reported a
+/// log end below records it had just replayed and the next append reused
+/// their LSNs.
+#[test]
+fn file_starting_inside_the_previous_one_is_set_aside() {
+  let d = TestDir::new("wal-overlap");
+  {
+    let wal = Wal::open(d.path(), opts(Durability::NoSync)).unwrap();
+    for i in 1..=10u64 {
+      wal.append(&payload(i)).unwrap();
+    }
+    wal.rotate().unwrap();
+    for i in 11..=15u64 {
+      wal.append(&payload(i)).unwrap();
+    }
+  }
+  let segs = segment_files(d.path());
+  assert_eq!(segs.len(), 2, "{segs:?}");
+  // The second file (records 11..=15) renamed to claim LSN 5.
+  let renamed = d.path().join(format!("{:020}{SEGMENT_SUFFIX}", 5));
+  std::fs::rename(&segs[1], &renamed).unwrap();
+  let (wal, got, rec) = recover_all(d.path(), opts(Durability::NoSync), 1);
+  let max = got.iter().map(|r| r.0).max().unwrap();
+  assert_eq!(max, 10);
+  assert!(
+    rec.last_lsn >= max,
+    "log end {} below record {max}",
+    rec.last_lsn
+  );
+  assert!(
+    !rec.discarded.is_empty(),
+    "the stray file must be set aside"
+  );
+  assert_eq!(wal.append(b"next").unwrap(), 11);
+  drop(wal);
+  let (_, again, rec) = recover_all(d.path(), opts(Durability::NoSync), 1);
+  let lsns: Vec<Lsn> = again.iter().map(|r| r.0).collect();
+  assert_eq!(lsns, (1..=11).collect::<Vec<_>>());
+  assert!(rec.truncated.is_none() && rec.discarded.is_empty());
+}

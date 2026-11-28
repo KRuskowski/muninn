@@ -783,12 +783,14 @@ impl Core {
       )));
     }
     // A torn tail (the normal result of a crash) is cut silently. A cut
-    // that set later log files aside, or that lands at or below the
-    // checkpoint (records that were synced before the manifest was
-    // committed), means damage in the middle of the log: acknowledged
-    // writes after it would be lost. The WAL has already repaired its
-    // files, so record the refusal in a marker that later opens honour.
-    let below_checkpoint = rec.truncated.is_some() && rec.last_lsn < cp;
+    // that set later log files aside, or that lands below the checkpoint
+    // (records that were synced before the manifest was committed, so no
+    // crash can tear them), means damage in the middle of the log:
+    // acknowledged writes after it would be lost. `end_lsn`, not
+    // `last_lsn`: the latter is never below the checkpoint, because the
+    // log skips ahead to it. The WAL has already repaired its files, so
+    // record the refusal in a marker that later opens honour.
+    let below_checkpoint = rec.truncated.is_some() && rec.end_lsn < cp;
     if !rec.discarded.is_empty() || below_checkpoint {
       let msg = format!(
         "the write-ahead log is damaged before its end: {:?}; files set \
@@ -796,7 +798,7 @@ impl Core {
          the damage are not recovered. Copy the files away for analysis; \
          delete {WAL_DAMAGED} to open the collection with the writes that \
          survived",
-        rec.truncated, rec.discarded, rec.last_lsn
+        rec.truncated, rec.discarded, rec.end_lsn
       );
       muninn_store::fs::write_atomic(&dir.join(WAL_DAMAGED), msg.as_bytes())?;
       return Err(Error::corrupt(format!("{}: {msg}", dir.display())));
