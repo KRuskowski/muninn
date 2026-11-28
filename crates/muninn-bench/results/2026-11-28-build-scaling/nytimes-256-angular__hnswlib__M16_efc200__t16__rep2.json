@@ -1,0 +1,281 @@
+{
+  "kind": "vector",
+  "engine": "hnswlib",
+  "engine_version": "0.8.0",
+  "dataset": {
+    "name": "nytimes-256-angular",
+    "metric": "cosine",
+    "n": 290000,
+    "dim": 256,
+    "queries": 10000,
+    "meta": {
+      "n": 290000,
+      "dim": 256,
+      "queries": 10000,
+      "gt_k": 100,
+      "sources": [
+        {
+          "url": "http://ann-benchmarks.com/nytimes-256-angular.hdf5",
+          "file": "nytimes-256-angular.hdf5",
+          "bytes": 315208288,
+          "sha256": "6ad5d2cde6d6a6f21528d541901304ebfd40885d6ce6afae37bccbe278254a93",
+          "verified": true
+        }
+      ],
+      "files": {
+        "base.fbin": {
+          "bytes": 296960008,
+          "sha256": "41946febafc33e004f4b74527a2da28e7d6ad2d652cc6d970c250fb54ea3474c"
+        },
+        "query.fbin": {
+          "bytes": 10240008,
+          "sha256": "672baa6adc1cf21d056f93d1b396b7efcbbcdef323d8a46cbe94c0bcb8e21af0"
+        },
+        "gt.ibin": {
+          "bytes": 4000008,
+          "sha256": "279a85141e96744df0d7bc624c43015d7f5b3e93ff3aac9bd177c051461a5d3e"
+        }
+      },
+      "prepared": "2026-11-28T06:59:02Z",
+      "origin": "ann-benchmarks",
+      "source_distance": "angular"
+    }
+  },
+  "k": 10,
+  "threads": 16,
+  "params": {
+    "M": 16,
+    "ef_construction": 200,
+    "level0_neighbours": 32,
+    "space": "cosine",
+    "random_seed": 100
+  },
+  "build": {
+    "seconds": 12.042618289999155,
+    "threads": 16,
+    "index_bytes": 340030116,
+    "rss_delta_bytes": 381431808,
+    "peak_rss_bytes": 734658560,
+    "details": {
+      "write_seconds": 1.2257661830008146
+    }
+  },
+  "results": [
+    {
+      "ef": 10,
+      "recall": 0.58973,
+      "qps_1t": 29347.068403092027,
+      "qps_nt": 241003.44967742742,
+      "latency": {
+        "mean_us": 35.1721566,
+        "p50_us": 33.528,
+        "p95_us": 53.581,
+        "p99_us": 64.183,
+        "max_us": 82.454
+      },
+      "deterministic": true,
+      "python_call_overhead_us": 1.0972028000272829
+    },
+    {
+      "ef": 16,
+      "recall": 0.67581,
+      "qps_1t": 20914.401474868053,
+      "qps_nt": 172422.2090898207,
+      "latency": {
+        "mean_us": 49.1374573,
+        "p50_us": 46.673,
+        "p95_us": 74.845,
+        "p99_us": 88.438,
+        "max_us": 115.98
+      },
+      "deterministic": true,
+      "python_call_overhead_us": 1.3235142999262237
+    },
+    {
+      "ef": 24,
+      "recall": 0.73711,
+      "qps_1t": 15427.599072865221,
+      "qps_nt": 130967.84965847015,
+      "latency": {
+        "mean_us": 65.91224030000001,
+        "p50_us": 62.772,
+        "p95_us": 99.727,
+        "p99_us": 115.611,
+        "max_us": 152.064
+      },
+      "deterministic": true,
+      "python_call_overhead_us": 1.0933404000896871
+    },
+    {
+      "ef": 32,
+      "recall": 0.77425,
+      "qps_1t": 12412.761668033123,
+      "qps_nt": 105547.4092900423,
+      "latency": {
+        "mean_us": 82.080756,
+        "p50_us": 78.448,
+        "p95_us": 122.573,
+        "p99_us": 143.252,
+        "max_us": 185.398
+      },
+      "deterministic": true,
+      "python_call_overhead_us": 1.5185067001263377
+    },
+    {
+      "ef": 48,
+      "recall": 0.8168,
+      "qps_1t": 8952.726908949895,
+      "qps_nt": 78442.36432304406,
+      "latency": {
+        "mean_us": 114.4151912,
+        "p50_us": 110.594,
+        "p95_us": 166.304,
+        "p99_us": 195.222,
+        "max_us": 245.383
+      },
+      "deterministic": true,
+      "python_call_overhead_us": 2.7173800001167194
+    },
+    {
+      "ef": 64,
+      "recall": 0.83784,
+      "qps_1t": 7104.082880888729,
+      "qps_nt": 62282.500554810984,
+      "latency": {
+        "mean_us": 143.6953297,
+        "p50_us": 140.241,
+        "p95_us": 202.611,
+        "p99_us": 241.473,
+        "max_us": 305.907
+      },
+      "deterministic": true,
+      "python_call_overhead_us": 2.9312061999517027
+    },
+    {
+      "ef": 96,
+      "recall": 0.86461,
+      "qps_1t": 5069.3746686233435,
+      "qps_nt": 45202.29752602392,
+      "latency": {
+        "mean_us": 200.5175145,
+        "p50_us": 198.096,
+        "p95_us": 274.982,
+        "p99_us": 318.413,
+        "max_us": 1113.611
+      },
+      "deterministic": true,
+      "python_call_overhead_us": 3.254525400091268
+    },
+    {
+      "ef": 128,
+      "recall": 0.87913,
+      "qps_1t": 3985.6459146510483,
+      "qps_nt": 35484.96879252732,
+      "latency": {
+        "mean_us": 255.21801319999997,
+        "p50_us": 254.712,
+        "p95_us": 340.356,
+        "p99_us": 383.045,
+        "max_us": 480.059
+      },
+      "deterministic": true,
+      "python_call_overhead_us": 4.317651899954058
+    },
+    {
+      "ef": 192,
+      "recall": 0.89538,
+      "qps_1t": 2772.608152067868,
+      "qps_nt": 25103.13907093554,
+      "latency": {
+        "mean_us": 362.853766,
+        "p50_us": 367.979,
+        "p95_us": 465.584,
+        "p99_us": 509.779,
+        "max_us": 625.079
+      },
+      "deterministic": true,
+      "python_call_overhead_us": 2.182533300139596
+    },
+    {
+      "ef": 256,
+      "recall": 0.9061,
+      "qps_1t": 2148.268636309164,
+      "qps_nt": 19421.32737336071,
+      "latency": {
+        "mean_us": 471.0382965,
+        "p50_us": 482.13,
+        "p95_us": 592.882,
+        "p99_us": 639.361,
+        "max_us": 787.09
+      },
+      "deterministic": true,
+      "python_call_overhead_us": 5.547164200060308
+    },
+    {
+      "ef": 384,
+      "recall": 0.92012,
+      "qps_1t": 1461.1918949099054,
+      "qps_nt": 13318.766474149115,
+      "latency": {
+        "mean_us": 689.0260407999999,
+        "p50_us": 711.396,
+        "p95_us": 850.988,
+        "p99_us": 897.153,
+        "max_us": 999.244
+      },
+      "deterministic": true,
+      "python_call_overhead_us": 4.653232900146122
+    },
+    {
+      "ef": 512,
+      "recall": 0.93108,
+      "qps_1t": 1105.3877193243477,
+      "qps_nt": 10145.75585632709,
+      "latency": {
+        "mean_us": 909.3207277,
+        "p50_us": 944.055,
+        "p95_us": 1109.949,
+        "p99_us": 1157.827,
+        "max_us": 1283.046
+      },
+      "deterministic": true,
+      "python_call_overhead_us": 4.660776699969347
+    }
+  ],
+  "system": {
+    "hostname": "muninn-bench-final",
+    "cpu_model": "INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz",
+    "cpu_flags": [
+      "sse4_2",
+      "avx",
+      "avx2",
+      "fma",
+      "f16c",
+      "avx512f",
+      "avx512bw",
+      "avx512vl",
+      "avx512dq",
+      "avx512_vnni",
+      "avx512_bf16",
+      "avx512_fp16",
+      "avx_vnni",
+      "amx_tile"
+    ],
+    "available_cpus": 16,
+    "cpu_pinning": "0-15",
+    "mem_total_bytes": 63206424576,
+    "kernel": "6.1.0-56-cloud-amd64",
+    "machine_type": "c4-standard-16",
+    "git_commit": null,
+    "rustflags": "-C target-cpu=native",
+    "rustc": "rustc 1.91.0 (f8297e351 2025-10-28)",
+    "label": null,
+    "python": "3.11.2",
+    "numpy": "2.4.6",
+    "timestamp": 1795879025
+  },
+  "notes": [
+    "hnswlib built from source by pip (compiled with -march=native by its setup.py).",
+    "qps_1t: one batch call with one thread; latency: one call per query, including the Python call (see python_call_overhead_us)."
+  ]
+}

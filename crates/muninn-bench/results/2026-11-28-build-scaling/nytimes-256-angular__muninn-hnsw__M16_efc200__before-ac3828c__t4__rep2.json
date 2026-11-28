@@ -1,0 +1,276 @@
+{
+  "kind": "vector",
+  "engine": "muninn-hnsw",
+  "engine_version": "0.1.0 (ac3828c8c74a)",
+  "dataset": {
+    "name": "nytimes-256-angular",
+    "metric": "cosine",
+    "n": 290000,
+    "dim": 256,
+    "queries": 10000,
+    "meta": {
+      "dim": 256,
+      "files": {
+        "base.fbin": {
+          "bytes": 296960008,
+          "sha256": "41946febafc33e004f4b74527a2da28e7d6ad2d652cc6d970c250fb54ea3474c"
+        },
+        "gt.ibin": {
+          "bytes": 4000008,
+          "sha256": "279a85141e96744df0d7bc624c43015d7f5b3e93ff3aac9bd177c051461a5d3e"
+        },
+        "query.fbin": {
+          "bytes": 10240008,
+          "sha256": "672baa6adc1cf21d056f93d1b396b7efcbbcdef323d8a46cbe94c0bcb8e21af0"
+        }
+      },
+      "gt_k": 100,
+      "n": 290000,
+      "origin": "ann-benchmarks",
+      "prepared": "2026-11-28T06:59:02Z",
+      "queries": 10000,
+      "source_distance": "angular",
+      "sources": [
+        {
+          "bytes": 315208288,
+          "file": "nytimes-256-angular.hdf5",
+          "sha256": "6ad5d2cde6d6a6f21528d541901304ebfd40885d6ce6afae37bccbe278254a93",
+          "url": "http://ann-benchmarks.com/nytimes-256-angular.hdf5",
+          "verified": true
+        }
+      ]
+    }
+  },
+  "k": 10,
+  "threads": 4,
+  "params": {
+    "M": 16,
+    "ef_construction": 200,
+    "level0_neighbours": 32,
+    "quantization": "None",
+    "rerank": null
+  },
+  "build": {
+    "seconds": 56.247427233,
+    "threads": 4,
+    "index_bytes": 341486296,
+    "rss_delta_bytes": 363110400,
+    "peak_rss_bytes": 1020334080,
+    "details": {
+      "avg_level0_degree": 28,
+      "code_bytes": 0,
+      "exact_rows": 0,
+      "graph_bytes": 41045732,
+      "graph_seconds": 56.247427174,
+      "max_level": 4,
+      "quantizer_seconds": 5.9e-8,
+      "vector_bytes": 296960000,
+      "write_seconds": 1.423237372
+    }
+  },
+  "results": [
+    {
+      "ef": 10,
+      "recall": 0.63279,
+      "qps_1t": 31947.53733878011,
+      "qps_nt": 78036.1497469389,
+      "latency": {
+        "mean_us": 31.2250331,
+        "p50_us": 29.717,
+        "p95_us": 47.877,
+        "p99_us": 57.18,
+        "max_us": 75.212
+      },
+      "deterministic": true
+    },
+    {
+      "ef": 16,
+      "recall": 0.71408,
+      "qps_1t": 23227.691215411916,
+      "qps_nt": 56288.564632483125,
+      "latency": {
+        "mean_us": 42.995671699999995,
+        "p50_us": 41.024,
+        "p95_us": 65.689,
+        "p99_us": 78.122,
+        "max_us": 107.712
+      },
+      "deterministic": true
+    },
+    {
+      "ef": 24,
+      "recall": 0.7701,
+      "qps_1t": 17436.3899396968,
+      "qps_nt": 42528.057226570345,
+      "latency": {
+        "mean_us": 57.291896200000004,
+        "p50_us": 54.589,
+        "p95_us": 86.694,
+        "p99_us": 103.147,
+        "max_us": 131.413
+      },
+      "deterministic": true
+    },
+    {
+      "ef": 32,
+      "recall": 0.80095,
+      "qps_1t": 14193.692340440213,
+      "qps_nt": 34466.153659798,
+      "latency": {
+        "mean_us": 70.3920763,
+        "p50_us": 67.516,
+        "p95_us": 104.991,
+        "p99_us": 124.55,
+        "max_us": 155.624
+      },
+      "deterministic": true
+    },
+    {
+      "ef": 48,
+      "recall": 0.83756,
+      "qps_1t": 10326.642397432308,
+      "qps_nt": 25555.133918561573,
+      "latency": {
+        "mean_us": 96.76920609999999,
+        "p50_us": 93.652,
+        "p95_us": 142.057,
+        "p99_us": 168.053,
+        "max_us": 234.454
+      },
+      "deterministic": true
+    },
+    {
+      "ef": 64,
+      "recall": 0.85697,
+      "qps_1t": 8153.560399401699,
+      "qps_nt": 20460.68525977696,
+      "latency": {
+        "mean_us": 122.5743024,
+        "p50_us": 119.814,
+        "p95_us": 175.816,
+        "p99_us": 207.246,
+        "max_us": 291.815
+      },
+      "deterministic": true
+    },
+    {
+      "ef": 96,
+      "recall": 0.87717,
+      "qps_1t": 5855.679730989324,
+      "qps_nt": 14541.682443604443,
+      "latency": {
+        "mean_us": 170.6953145,
+        "p50_us": 169.747,
+        "p95_us": 234.726,
+        "p99_us": 272.272,
+        "max_us": 353.042
+      },
+      "deterministic": true
+    },
+    {
+      "ef": 128,
+      "recall": 0.8904,
+      "qps_1t": 4607.508705165471,
+      "qps_nt": 11546.34732508964,
+      "latency": {
+        "mean_us": 216.9572044,
+        "p50_us": 218.26,
+        "p95_us": 291.529,
+        "p99_us": 330.173,
+        "max_us": 427.584
+      },
+      "deterministic": true
+    },
+    {
+      "ef": 192,
+      "recall": 0.90543,
+      "qps_1t": 3210.205014716084,
+      "qps_nt": 8060.990271389947,
+      "latency": {
+        "mean_us": 311.4263426,
+        "p50_us": 317.805,
+        "p95_us": 406.654,
+        "p99_us": 444.058,
+        "max_us": 561.586
+      },
+      "deterministic": true
+    },
+    {
+      "ef": 256,
+      "recall": 0.91694,
+      "qps_1t": 2459.9091418536973,
+      "qps_nt": 6186.8909858455345,
+      "latency": {
+        "mean_us": 406.4378501,
+        "p50_us": 418.164,
+        "p95_us": 523.816,
+        "p99_us": 566.324,
+        "max_us": 661.557
+      },
+      "deterministic": true
+    },
+    {
+      "ef": 384,
+      "recall": 0.9313,
+      "qps_1t": 1656.0908443134426,
+      "qps_nt": 4192.695727087396,
+      "latency": {
+        "mean_us": 603.7470191,
+        "p50_us": 626.889,
+        "p95_us": 768.01,
+        "p99_us": 808.21,
+        "max_us": 1404.631
+      },
+      "deterministic": true
+    },
+    {
+      "ef": 512,
+      "recall": 0.94033,
+      "qps_1t": 1252.682967411308,
+      "qps_nt": 3144.8840700599035,
+      "latency": {
+        "mean_us": 798.2038935999999,
+        "p50_us": 830.615,
+        "p95_us": 1015.461,
+        "p99_us": 1063.715,
+        "max_us": 1274.234
+      },
+      "deterministic": true
+    }
+  ],
+  "system": {
+    "hostname": "muninn-bench-final",
+    "cpu_model": "INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz",
+    "cpu_flags": [
+      "sse4_2",
+      "avx",
+      "avx2",
+      "fma",
+      "f16c",
+      "avx512f",
+      "avx512bw",
+      "avx512vl",
+      "avx512dq",
+      "avx512_vnni",
+      "avx512_bf16",
+      "avx512_fp16",
+      "avx_vnni",
+      "amx_tile"
+    ],
+    "available_cpus": 4,
+    "cpu_pinning": "0,1,8,9",
+    "mem_total_bytes": 63206424576,
+    "kernel": "6.1.0-56-cloud-amd64",
+    "machine_type": "c4-standard-16",
+    "git_commit": "ac3828c8c74ad6b01aa6b0285779c6df2fd0e952",
+    "rustflags": "-C target-cpu=native",
+    "rustc": "rustc 1.91.0 (f8297e351 2025-10-28)",
+    "label": null,
+    "muninn_simd_isa": "avx512",
+    "timestamp": 1795883400
+  },
+  "notes": [
+    "Searched from the memory-mapped index file.",
+    "Graph built in parallel with all threads; queries measured one at a time on one thread, and spread over all threads."
+  ]
+}
