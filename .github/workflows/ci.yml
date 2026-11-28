@@ -13,7 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # x86-64 Linux and Windows, AArch64 macOS (NEON paths).
+        # The supported platforms (x86-64 Linux and Windows, ARM64 Linux),
+        # plus AArch64 macOS, which is not supported but exercises NEON.
         # `require_isa` makes the muninn-simd tests fail if that SIMD path
         # is unavailable, so a job can never pass by testing scalar only.
         include:
@@ -21,6 +22,8 @@ jobs:
             require_isa: avx2
           - os: windows-latest
             require_isa: avx2
+          - os: ubuntu-24.04-arm
+            require_isa: neon
           - os: macos-latest
             require_isa: neon
     runs-on: ${{ matrix.os }}
@@ -33,5 +36,51 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
+      # `-D warnings` also makes the workspace's `missing_docs` lint fatal.
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - run: cargo doc --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  # The minimum supported Rust version (`rust-version` in Cargo.toml) builds
+  # every published crate (see docs/COMPATIBILITY.md).
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.89.0
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo +1.89.0 check --workspace --exclude muninn-bench --all-targets
+
+  # Breaking changes to the Rust API of any published crate, compared with
+  # the last release tag (see docs/COMPATIBILITY.md). Nothing to compare
+  # with until the first release is tagged.
+  semver:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Find the last release tag
+        id: base
+        shell: bash
+        run: |
+          tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD \
+            2>/dev/null || true)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ -z "$tag" ]; then
+            echo "::notice::No release tag yet: the API check starts with v1.0.0."
+          fi
+      # cargo-semver-checks needs a newer rustdoc than rust-toolchain.toml
+      # pins, so it runs on the current stable toolchain.
+      - if: steps.base.outputs.tag != ''
+        uses: dtolnay/rust-toolchain@stable
+      - if: steps.base.outputs.tag != ''
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-semver-checks
+      - if: steps.base.outputs.tag != ''
+        run: >-
+          cargo +stable semver-checks --workspace --exclude muninn-bench
+          --baseline-rev "${{ steps.base.outputs.tag }}"
