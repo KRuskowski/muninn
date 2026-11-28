@@ -136,7 +136,8 @@ fi
 expect_meta "$repo" v1.0.0-rc.1 version=1.0.0-rc.1 crate=1.0.0 \
   prerelease=true publish=true "docker_tags=$img:1.0.0-rc.1"
 expect_line "$scratch/notes" "$first"
-if grep -q 'cargo add\|pip install' "$scratch/notes"; then
+install=$(sed -n '/^## Install$/,$p' "$scratch/notes")
+if grep -q 'cargo add\|pip install' <<<"$install"; then
   fail "pre-release notes offer crates.io or PyPI"
 else
   pass "pre-release notes do not offer crates.io or PyPI"

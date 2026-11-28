@@ -46,4 +46,4 @@ Through the whole database (durable writes, flushes, merges, then search), vecto
 - [Tuning](tuning.md) and [Operations](operations/index.md) are for when you go to production.
 - [Reference](reference/index.md) lists every endpoint, command, option, error and limit.
 
-Every Rust, HTTP and command-line sample in this guide is run by muninn's test suite against a real database, and every output shown is what that run printed (timings aside). The Python chapter is the exception until the Python package is released; it says so at the top.
+Every Rust, HTTP, command-line and Python sample in this guide is run by muninn's test suite against a real database, and every output shown is what that run printed (timings aside).

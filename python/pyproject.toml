@@ -1,0 +1,47 @@
+[build-system]
+requires = ["maturin>=1.9.4,<2"]
+build-backend = "maturin"
+
+[project]
+name = "muninn-db"
+description = "Embedded vector database and full-text search engine: fast vector, keyword and hybrid search with filters, durable writes."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+keywords = ["vector-database", "search-engine", "hnsw", "bm25", "embedded", "hybrid-search"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "Operating System :: POSIX :: Linux",
+  "Operating System :: Microsoft :: Windows",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Rust",
+  "Topic :: Database",
+  "Topic :: Database :: Database Engines/Servers",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Text Processing :: Indexing",
+  "Typing :: Typed",
+]
+dependencies = ["numpy>=1.19"]
+# Taken from crates/muninn-python/Cargo.toml (the workspace version).
+dynamic = ["version"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.urls]
+Homepage = "https://github.com/KRuskowski/muninn"
+Repository = "https://github.com/KRuskowski/muninn"
+Documentation = "https://github.com/KRuskowski/muninn/blob/main/python/README.md"
+Changelog = "https://github.com/KRuskowski/muninn/blob/main/CHANGELOG.md"
+
+[tool.maturin]
+manifest-path = "../crates/muninn-python/Cargo.toml"
+module-name = "muninn_db._muninn"
+python-source = "."
+strip = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
