@@ -688,6 +688,29 @@ impl Wal {
         let bytes = region.bytes();
         check_not_newer(&seg.path, bytes)?;
         let prev_end = good.map(|g| g.2 - 1);
+        if let Some(pe) = prev_end
+          && seg.first_lsn <= pe
+        {
+          // A file whose name starts inside the records just read (a
+          // stray or misnamed file) cannot follow them: cut after the
+          // previous file and set this one and later ones aside, as for
+          // any break in the chain. Treating it as the next file would
+          // move the log's end below records already replayed, and new
+          // appends would reuse their LSNs.
+          drop(region);
+          report.truncated = Some(Truncation {
+            segment: segs[i - 1].path.clone(),
+            offset: good.unwrap().1,
+            dropped_bytes: 0,
+            reason: format!(
+              "{} starts at LSN {}, inside the log, which ends at {pe}",
+              seg.path.display(),
+              seg.first_lsn
+            ),
+          });
+          cut_after = Some(i - 1);
+          break;
+        }
         let header = decode_header(bytes).and_then(|h| {
           if h.first_lsn != seg.first_lsn {
             Err(format!("segment header says first LSN {}", h.first_lsn))
