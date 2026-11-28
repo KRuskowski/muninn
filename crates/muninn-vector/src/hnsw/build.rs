@@ -13,19 +13,21 @@ use super::search::{Scratch, beam, greedy, with_scratch};
 use crate::dist::{Dist, FullDist};
 use crate::quant::{Quantizer, with_code_dist};
 
-/// Pending nodes whose candidate parents are ranked in one parallel step
-/// of [`Builder::anchor`]; bounds that step's memory.
-const ANCHOR_CHUNK: usize = 1 << 16;
-
-/// [`Builder::anchor`] first adopts every new node a breadth-first walk
-/// of the whole graph reaches when the batch holds at least this
-/// fraction (1 / ratio) of the nodes.
-const BFS_ANCHOR_RATIO: usize = 16;
-
 /// Distance checks `select` skipped as known to pass (tests only).
 #[cfg(test)]
 pub(crate) static SKIPPED_CHECKS: std::sync::atomic::AtomicUsize =
   std::sync::atomic::AtomicUsize::new(0);
+
+/// A node [`Builder::adopt_older`] could not hang under an older node,
+/// with the candidates it tried (closest first), for
+/// [`Builder::confirm_parents`].
+struct Failed {
+  x: DocId,
+  /// Its level-0 out-neighbours.
+  near: Vec<DocId>,
+  /// What a search for its vector found.
+  found: Vec<DocId>,
+}
 
 /// Everything an insert needs, shared by all build threads.
 pub(crate) struct Builder<'a> {
@@ -296,27 +298,24 @@ impl Builder<'_> {
   /// protected in-edge from a node that was already in the tree when the
   /// edge was made (so the edges cannot form a cycle cut off from the
   /// root), and no prune or eviction ever drops a protected edge. It runs
-  /// serially after all concurrent linking of the batch has finished, so
-  /// nothing changes the graph while it works.
+  /// after all concurrent linking of the batch has finished, so no insert
+  /// changes the graph while it works.
   ///
   /// Repairing reachability after the fact was not enough: re-pruning can
   /// drop a node's last in-edge, or leave a small group linking only to
   /// each other, and a repair that links a stranded node into a full list
   /// must evict some other edge, which can strand another node.
   ///
-  /// A large batch (see [`BFS_ANCHOR_RATIO`]) first hangs every pending
-  /// node that the graph already reaches under the edge it is reached by
-  /// ([`Builder::adopt_reachable`]): one walk, no distance, no list
-  /// changed. In a healthy bulk build that is all but a few hundred
-  /// nodes. Picking each node's nearest out-neighbour instead added an
-  /// edge (and evicted another) for about a third of all nodes, serially
-  /// after the parallel inserts: on GloVe-100 at 16 threads that took
-  /// 10 s of a 44 s build, with recall unchanged without it.
-  ///
-  /// Every other node gets as parent its nearest out-neighbour already in
-  /// the tree (an edge from a node's own neighbourhood also keeps it
-  /// findable by a search for its own vector); failing that, the nearest
-  /// tree node a search finds; failing that, any tree node with room.
+  /// Taking the nodes in id order, the parent is the nearest out-neighbour
+  /// already in the tree (an edge from a node's own neighbourhood also
+  /// keeps it findable by a search for its own vector); failing that, the
+  /// nearest tree node a search finds; failing that, any tree node with
+  /// room. Done one node at a time, that was serial work after the
+  /// parallel inserts: on GloVe-100 at 16 threads it took 10 s of a 44 s
+  /// build (it adds an edge, evicting another, for about a third of all
+  /// nodes, and searches for 2% of them). The same parents are now picked
+  /// in parallel ([`Builder::adopt_older`]); only nodes that no older node
+  /// could take go through the serial steps ([`Builder::anchor_one`]).
   ///
   /// `old_root` was the entry point when the batch started. If the batch
   /// raised the entry point, the new root gets a protected edge to the old
@@ -335,97 +334,173 @@ impl Builder<'_> {
       let linked = self.adopt_under(root, old_root);
       debug_assert!(linked, "a new root always has an unprotected slot");
     }
+    self.adopt_older(root, pending, unanchored);
+  }
+
+  /// Gives `x` a protected parent in the tree: the first of `near` (its
+  /// out-neighbours, closest first) that is in the tree and can take the
+  /// edge; failing that, the nearest tree node a search finds (`found`,
+  /// closest first, if already searched); failing that, any tree node
+  /// with room.
+  fn anchor_one(
+    &self,
+    x: DocId,
+    near: &[DocId],
+    found: Option<&[DocId]>,
+    unanchored: &mut BitSet,
+  ) {
     let n = self.data.len() / self.dim;
-    if pending.len().saturating_mul(BFS_ANCHOR_RATIO) >= n {
-      self.adopt_reachable(root, unanchored);
-    }
-    for chunk in pending.chunks(ANCHOR_CHUNK) {
-      // The expensive part, ranking each node's out-neighbours by
-      // distance, runs in parallel. The ranking may be a little stale by
-      // the time the serial pass below uses it (that pass adds edges), but
-      // it only suggests parents: `adopt_under` checks each one.
-      let seen: &BitSet = unanchored;
-      let ranked: Vec<Vec<DocId>> = chunk
-        .par_iter()
-        .map(|&x| {
-          if !seen.contains(x) {
-            return Vec::new();
-          }
-          let mut out = Vec::new();
-          {
-            let _g = self.view.lock(x);
-            if let Some((rec, cap)) = self.view.record(x, 0) {
-              read_record(rec, cap, n, &mut out);
-            }
-          }
-          let mut near = self.d_pairs(x, out.into_iter().filter(|&e| e != x));
-          Self::sort_cands(&mut near);
-          near.into_iter().map(|(e, _)| e).collect()
-        })
-        .collect();
-      for (&x, near) in chunk.iter().zip(ranked) {
-        if !unanchored.contains(x) {
-          continue;
-        }
-        let in_tree = |e: DocId| e != x && !unanchored.contains(e);
-        let done = near.iter().any(|&e| in_tree(e) && self.adopt_under(e, x))
-          || self
-            .search_level0(x)
-            .into_iter()
-            .any(|(e, _)| in_tree(e) && self.adopt_under(e, x))
-          || (0..n as DocId).any(|e| in_tree(e) && self.adopt_under(e, x));
-        // Protected edges number fewer than the nodes, so some tree node
-        // always has an unprotected slot.
-        debug_assert!(done, "no tree node could take {x}");
-        if done {
-          unanchored.remove(x);
-        }
+    let in_tree = |e: DocId| e != x && !unanchored.contains(e);
+    let searched: Vec<DocId>;
+    let found = match found {
+      Some(f) => f,
+      None => {
+        searched = self.search_level0(x).into_iter().map(|c| c.0).collect();
+        &searched
       }
+    };
+    let done = near.iter().any(|&e| in_tree(e) && self.adopt_under(e, x))
+      || found.iter().any(|&e| in_tree(e) && self.adopt_under(e, x))
+      || (0..n as DocId).any(|e| in_tree(e) && self.adopt_under(e, x));
+    // Protected edges number fewer than the nodes, so some tree node
+    // always has an unprotected slot.
+    debug_assert!(done, "no tree node could take {x}");
+    if done {
+      unanchored.remove(x);
     }
   }
 
-  /// Walks level 0 breadth-first from `root` and makes every node of
-  /// `unanchored` that the walk reaches the protected child of the node
-  /// it was first reached from, through the edge already there. Every
-  /// node the walk visits is in the tree when its edges are followed, so
-  /// each new parent was in the tree before its child. Changes no list
-  /// and computes no distance.
-  fn adopt_reachable(&self, root: DocId, unanchored: &mut BitSet) {
-    let n = self.view.levels.len();
-    let mut seen = vec![0u64; n.div_ceil(64)];
-    let mut queue = Vec::with_capacity(n);
-    let mut buf = Vec::new();
-    seen[root as usize >> 6] |= 1 << (root & 63);
-    queue.push(root);
-    let mut head = 0;
-    while let Some(&v) = queue.get(head) {
-      head += 1;
-      if let Some((rec, cap)) = self.view.record(v, 0) {
-        read_record(rec, cap, n, &mut buf);
-      }
-      for &y in &buf {
-        let (w, bit) = (y as usize >> 6, 1u64 << (y & 63));
-        if seen[w] & bit != 0 {
-          continue;
+  /// Hangs each node of `pending` under its nearest older neighbour
+  /// (smaller id, so in the graph before it): the nearest older node in
+  /// its level-0 list, or failing that the nearest older node a search
+  /// for its vector finds, takes it into its list through
+  /// [`Builder::force_link`] (appended, or replacing its farthest
+  /// unprotected neighbour) and becomes its protected parent. In
+  /// parallel, once all inserts of the batch are done.
+  ///
+  /// In id order, the nodes in the tree before `x` are exactly the older
+  /// ones (and the root), so this is the parent [`Builder::anchor_one`]
+  /// picks for a node taken in id order. The edge helps recall: the heuristic
+  /// leaves many nodes out of the lists of the nodes they link to, and a
+  /// node that few lists point to is hard to find. Without it (parents
+  /// taken from a graph walk alone) recall@10 at ef 384 and 512 fell by
+  /// about 0.001 on GloVe-100 and NYTimes-256; as an unprotected edge,
+  /// which later evictions remove from about one node in twenty, part of
+  /// that loss remained.
+  ///
+  /// Parents have smaller ids (or are the root), so the edges cannot form
+  /// a cycle; [`Builder::confirm_parents`] then settles the nodes in id
+  /// order and anchors the few that no candidate could take. `pending` is
+  /// sorted. Tasks are at most 64 nodes: the few nodes that
+  /// need a search cost a thousand times more than the rest, and with
+  /// rayon's default splitting the pass took 3.5 s instead of 0.7 s on
+  /// GloVe-100.
+  fn adopt_older(
+    &self,
+    root: DocId,
+    pending: &[DocId],
+    unanchored: &mut BitSet,
+  ) {
+    debug_assert!(pending.is_sorted());
+    let n = self.data.len() / self.dim;
+    let open: &BitSet = unanchored;
+    let failed: Vec<Failed> = pending
+      .par_iter()
+      .with_max_len(64)
+      .filter_map(|&x| {
+        if x == root || !open.contains(x) {
+          return None;
         }
-        seen[w] |= bit;
-        queue.push(y);
-        if unanchored.contains(y) {
-          self.prot[y as usize].store(v, Relaxed);
-          unanchored.remove(y);
+        let mut out = Vec::new();
+        {
+          let _g = self.view.lock(x);
+          if let Some((rec, cap)) = self.view.record(x, 0) {
+            read_record(rec, cap, n, &mut out);
+          }
         }
+        // Candidates closest first, exact distances.
+        let ranked = |ids: Vec<DocId>| -> Vec<DocId> {
+          let mut c = self.d_pairs(x, ids.into_iter().filter(|&e| e != x));
+          Self::sort_cands(&mut c);
+          c.into_iter().map(|c| c.0).collect()
+        };
+        let older = |e: DocId| e < x || e == root;
+        let adopt = |c: &[DocId]| {
+          c.iter().any(|&e| older(e) && self.force_link(e, x, true))
+        };
+        let near = ranked(out);
+        if adopt(&near) {
+          return None;
+        }
+        let found = ranked(
+          self
+            .search_level0_coded(x)
+            .into_iter()
+            .map(|c| c.0)
+            .collect(),
+        );
+        if adopt(&found) {
+          return None;
+        }
+        Some(Failed { x, near, found })
+      })
+      .collect();
+    self.confirm_parents(root, pending, &failed, unanchored);
+  }
+
+  /// After [`Builder::adopt_older`] gave nodes of `pending` (sorted)
+  /// parents with smaller ids (or the root): settles the nodes in id
+  /// order, so a parent is settled before its children. A node whose
+  /// parent is in the tree joins it; any other (no candidate could take
+  /// it, so no parent, or a parent that did not join) has its parent
+  /// cleared, so that a protected edge always belongs to the tree, and is
+  /// anchored on the spot with [`Builder::anchor_one`], where every node
+  /// before it is settled, exactly as in the serial pass. Its children
+  /// then still find their parent in the tree. `failed` lists the nodes
+  /// `adopt_older` could not place, sorted, with the candidates it
+  /// ranked, so their searches are not repeated here (a few thousand on
+  /// GloVe-100: 1.5 s serially).
+  fn confirm_parents(
+    &self,
+    root: DocId,
+    pending: &[DocId],
+    failed: &[Failed],
+    unanchored: &mut BitSet,
+  ) {
+    let n = self.data.len() / self.dim;
+    let mut failed = failed.iter().peekable();
+    for &x in pending {
+      // `failed` is sorted like `pending`.
+      while failed.next_if(|f| f.x < x).is_some() {}
+      if let Some(f) = failed.next_if(|f| f.x == x) {
+        if unanchored.contains(x) {
+          self.anchor_one(x, &f.near, Some(&f.found), unanchored);
+        }
+        continue;
       }
+      if x == root || !unanchored.contains(x) {
+        continue;
+      }
+      let p = self.prot[x as usize].load(Relaxed);
+      if p != NONE && (p < x || p == root) && !unanchored.contains(p) {
+        unanchored.remove(x);
+        continue;
+      }
+      self.prot[x as usize].store(NONE, Relaxed);
+      let mut out = Vec::new();
+      if let Some((rec, cap)) = self.view.record(x, 0) {
+        read_record(rec, cap, n, &mut out);
+      }
+      let mut near = self.d_pairs(x, out.into_iter().filter(|&e| e != x));
+      Self::sort_cands(&mut near);
+      let near: Vec<DocId> = near.into_iter().map(|c| c.0).collect();
+      self.anchor_one(x, &near, None, unanchored);
     }
   }
 
   /// Makes `e` the protected parent of `x` if `e` can take the edge.
   fn adopt_under(&self, e: DocId, x: DocId) -> bool {
-    if self.force_link(e, x) {
-      self.prot[x as usize].store(e, Relaxed);
-      true
-    } else {
-      false
-    }
+    self.force_link(e, x, true)
   }
 
   /// The nodes closest to `x` that a search from the entry point finds at
@@ -437,16 +512,38 @@ impl Builder<'_> {
       query: self.row(x),
       data: self.data,
     };
+    self.search_level0_with(&dist)
+  }
+
+  /// [`Builder::search_level0`] scoring with the build's codes, when it
+  /// has any: the distances returned are then approximate.
+  fn search_level0_coded(&self, x: DocId) -> Vec<(DocId, f32)> {
+    let full = FullDist {
+      metric: self.metric,
+      dim: self.dim,
+      query: self.row(x),
+      data: self.data,
+    };
+    match self.codes {
+      Some(qz) => {
+        let qc = qz.prepare(self.metric, self.row(x));
+        with_code_dist!(qz.dist(&qc, full), |d| self.search_level0_with(&d))
+      }
+      None => self.search_level0_with(&full),
+    }
+  }
+
+  fn search_level0_with<D: Dist>(&self, dist: &D) -> Vec<(DocId, f32)> {
     let (ep, top) = *self.entry.lock().unwrap_or_else(|e| e.into_inner());
     let mut cur = (ep, dist.dist(ep));
     let mut buf = Vec::new();
     for lc in (1..=top as usize).rev() {
-      cur = greedy(&self.view, &dist, cur, lc, &mut buf);
+      cur = greedy(&self.view, dist, cur, lc, &mut buf);
     }
     let found = with_scratch(|s: &mut Scratch| {
       beam(
         &self.view,
-        &dist,
+        dist,
         &[cur],
         self.ef_construction,
         0,
@@ -462,7 +559,11 @@ impl Builder<'_> {
   /// else replacing `e`'s farthest neighbour whose edge is not protected
   /// (dropping an unprotected edge never disconnects anything, since every
   /// node keeps its protected one). Returns whether `e` now links to `x`.
-  fn force_link(&self, e: DocId, x: DocId) -> bool {
+  ///
+  /// With `parent`, `e` also becomes `x`'s protected parent, set while
+  /// `e`'s list is still locked, so that no concurrent `force_link` into
+  /// `e` can evict the edge before it is protected.
+  fn force_link(&self, e: DocId, x: DocId, parent: bool) -> bool {
     let n = self.data.len() / self.dim;
     let _g = self.view.lock(e);
     let Some((rec, cap)) = self.view.record(e, 0) else {
@@ -470,23 +571,25 @@ impl Builder<'_> {
     };
     let mut ids = Vec::with_capacity(cap + 1);
     read_record(rec, cap, n, &mut ids);
-    if ids.contains(&x) {
-      return true;
+    if !ids.contains(&x) {
+      if ids.len() < cap {
+        ids.push(x);
+      } else {
+        let d = self.d_pairs(e, ids.iter().copied());
+        let victim = (0..ids.len())
+          .filter(|&i| !self.protected(ids[i], e))
+          .max_by(|&a, &b| d[a].1.total_cmp(&d[b].1));
+        let Some(i) = victim else {
+          return false;
+        };
+        ids[i] = x;
+        self.set_heur(e, self.heur(e).min(i));
+      }
+      write_record(rec, cap, &ids);
     }
-    if ids.len() < cap {
-      ids.push(x);
-    } else {
-      let d = self.d_pairs(e, ids.iter().copied());
-      let victim = (0..ids.len())
-        .filter(|&i| !self.protected(ids[i], e))
-        .max_by(|&a, &b| d[a].1.total_cmp(&d[b].1));
-      let Some(i) = victim else {
-        return false;
-      };
-      ids[i] = x;
-      self.set_heur(e, self.heur(e).min(i));
+    if parent {
+      self.prot[x as usize].store(e, Relaxed);
     }
-    write_record(rec, cap, &ids);
     true
   }
 
@@ -663,9 +766,43 @@ mod tests {
       b.set_merged(0, 0, &[1, 2, 3, 4], 4);
       assert_eq!(b.heur(0), 4);
       assert!(known_prefix_holds(b, 0));
-      assert!(b.force_link(0, 5));
+      assert!(b.force_link(0, 5, false));
       assert!(b.heur(0) < 4);
       assert!(known_prefix_holds(b, 0), "prefix holds an unchecked entry");
+    });
+  }
+
+  /// A node that no older node could take (no parent after the parallel
+  /// step) is anchored on the spot, in id order, so that the nodes hanging
+  /// below it still have their parent in the tree afterwards.
+  #[test]
+  fn nodes_without_a_parent_are_anchored_before_their_children() {
+    let p = HnswParams::default().with_m(2);
+    let mut idx = HnswIndex::new(1, Metric::L2, p).unwrap();
+    idx.append(&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0]).unwrap();
+    idx.with_builder(1, 1, |b| {
+      // As left by the parallel step: 1 under the root 0, 2 without a
+      // parent, 3 under 2, 4 under 3, 5 under 1.
+      for (x, p) in [(1, 0), (3, 2), (4, 3), (5, 1)] {
+        b.prot[x].store(p, Relaxed);
+      }
+      let pending = [1, 2, 3, 4, 5];
+      let mut unanchored = BitSet::new(6);
+      for x in pending {
+        unanchored.insert(x);
+      }
+      b.confirm_parents(0, &pending, &[], &mut unanchored);
+      assert_eq!(unanchored.count(), 0);
+      // 2 now hangs under the root (the only node a search can reach),
+      // through a real edge.
+      assert_eq!(b.prot[2].load(Relaxed), 0);
+      let (rec, cap) = b.view.record(0, 0).unwrap();
+      let mut ids = Vec::new();
+      read_record(rec, cap, 6, &mut ids);
+      assert!(ids.contains(&2));
+      for (x, p) in [(1, 0), (3, 2), (4, 3), (5, 1)] {
+        assert_eq!(b.prot[x].load(Relaxed), p, "node {x}");
+      }
     });
   }
 

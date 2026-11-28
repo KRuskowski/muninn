@@ -622,11 +622,14 @@ impl HnswIndex {
         unanchored.insert(x as DocId);
       }
       unanchored.remove(old_root);
-      let pending: Vec<DocId> = reanchor
+      // Sorted, each node once (`check_tree` also reports the new nodes).
+      let mut pending: Vec<DocId> = reanchor
         .iter()
         .copied()
         .chain(first as DocId..end as DocId)
         .collect();
+      pending.sort_unstable();
+      pending.dedup();
       b.anchor(old_root, &pending, &mut unanchored);
     });
   }
@@ -1222,55 +1225,113 @@ mod tests {
     });
   }
 
-  /// Anchoring a bulk build hangs every node that the graph already
-  /// reaches under the edge it is reached by: it adds and evicts no edge.
-  /// (Linking each node under its nearest out-neighbour instead rewrote
-  /// about a third of all lists on GloVe-100, serially.)
+  /// Anchoring hangs every node under its nearest older neighbour (the
+  /// nearest node with a smaller id in its level-0 list), as the serial
+  /// pass in id order did, or under the next older one when that one's
+  /// list is full of protected edges (when all are, a search picks the
+  /// parent, again as before): that edge helps recall. Hanging
+  /// nodes under whatever edge a graph walk reaches them by instead cost
+  /// about 0.001 recall@10 at high `ef` on GloVe-100. One thread, so the
+  /// lists are read in id order (deterministic).
   #[test]
-  fn anchoring_a_reachable_batch_changes_no_list() {
+  fn anchoring_hangs_nodes_under_their_nearest_older_neighbour() {
     let (n, dim) = (3000usize, 8);
-    let p = HnswParams::default().with_m(8);
+    let p = HnswParams::default().with_m(4);
     let mut idx = HnswIndex::new(dim, Metric::L2, p).unwrap();
     idx.append(&data(n, dim, 5)).unwrap();
-    idx.with_builder(n.next_power_of_two(), n, |b| {
-      for id in 1..n as DocId {
-        b.insert(id);
-      }
-      let lists = |b: &Builder<'_>| -> Vec<Vec<u32>> {
-        (0..n as DocId)
+    let pool = rayon::ThreadPoolBuilder::new()
+      .num_threads(1)
+      .build()
+      .unwrap();
+    pool.install(|| {
+      idx.with_builder(n.next_power_of_two(), n, |b| {
+        for id in 1..n as DocId {
+          b.insert(id);
+        }
+        let root = b.entry.lock().unwrap().0;
+        // Per node, its older out-neighbours, nearest first.
+        let older: Vec<Vec<DocId>> = (0..n as DocId)
           .map(|x| {
             let (rec, cap) = b.view.record(x, 0).unwrap();
             let mut ids = Vec::new();
             graph::read_record(rec, cap, n, &mut ids);
-            ids
+            let row = |i: DocId| &b.data[i as usize * dim..][..dim];
+            let mut c: Vec<(f32, DocId)> = ids
+              .into_iter()
+              .filter(|&e| e < x || e == root)
+              .map(|e| (muninn_simd::l2sq(row(x), row(e)), e))
+              .collect();
+            c.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            c.into_iter().map(|c| c.1).collect()
           })
-          .collect()
-      };
-      let before = lists(b);
-      let root = b.entry.lock().unwrap().0;
-      let mut seen = vec![false; n];
-      let mut stack = vec![root];
-      seen[root as usize] = true;
-      while let Some(v) = stack.pop() {
-        for &y in &before[v as usize] {
-          if !std::mem::replace(&mut seen[y as usize], true) {
-            stack.push(y);
+          .collect();
+        let pending: Vec<DocId> = (1..n as DocId).collect();
+        let mut unanchored = BitSet::new(n);
+        for &x in &pending {
+          unanchored.insert(x);
+        }
+        b.anchor(0, &pending, &mut unanchored);
+        assert_eq!(unanchored.count(), 0);
+        let (mut with_older, mut older_parent, mut nearest) = (0, 0, 0);
+        for x in (1..n as DocId).filter(|&x| x != root) {
+          let cands = &older[x as usize];
+          if cands.is_empty() {
+            continue;
           }
+          with_older += 1;
+          let p = b.prot[x as usize].load(Relaxed);
+          older_parent += cands.contains(&p) as usize;
+          nearest += (p == cands[0]) as usize;
+        }
+        assert!(with_older > n * 8 / 10, "{with_older}");
+        let share = |k: usize| k as f64 / with_older as f64;
+        assert!(share(older_parent) > 0.98, "{older_parent} of {with_older}");
+        assert!(share(nearest) > 0.95, "{nearest} of {with_older}");
+      });
+    });
+    assert_eq!(outside_tree(&idx), 0);
+  }
+
+  /// Nodes (other than the first inserted) that no node inserted before
+  /// them links to at level 0, by insertion order (caller ids).
+  fn without_older_in_edge(idx: &HnswIndex) -> usize {
+    let n = idx.len();
+    let g = idx.view();
+    let mut has = vec![false; n];
+    let mut buf = Vec::new();
+    for j in 0..n as DocId {
+      for &i in g.neighbors(j, 0, &mut buf) {
+        if idx.ids.ext(j) < idx.ids.ext(i) {
+          has[i as usize] = true;
         }
       }
-      assert!(seen.iter().all(|&s| s), "test data must be fully reachable");
-      // As if the batch started at today's entry point (a raised entry
-      // point would otherwise get one protected edge to the old one).
-      let pending: Vec<DocId> =
-        (0..n as DocId).filter(|&x| x != root).collect();
-      let mut unanchored = BitSet::new(n);
-      for &x in &pending {
-        unanchored.insert(x);
-      }
-      b.anchor(root, &pending, &mut unanchored);
-      assert_eq!(unanchored.count(), 0);
-      assert!(lists(b) == before, "anchoring changed lists");
-    });
+    }
+    (0..n as DocId)
+      .filter(|&i| idx.ids.ext(i) != 0 && !has[i as usize])
+      .count()
+  }
+
+  /// A bulk build on many threads hangs nodes under older neighbours
+  /// (`Builder::adopt_older`), and protected edges are never evicted, so
+  /// nearly every node keeps an in-edge from an older node: 3 of 6000 on
+  /// this data lack one, against about 700 with parents taken from a
+  /// graph walk.
+  #[test]
+  fn bulk_builds_link_nodes_from_older_neighbours() {
+    let (n, dim) = (6000, 8);
+    let pool = rayon::ThreadPoolBuilder::new()
+      .num_threads(8)
+      .build()
+      .unwrap();
+    let p = HnswParams::default().with_m(4).with_ef_construction(32);
+    let idx = pool
+      .install(|| HnswIndex::build(dim, Metric::L2, p, &data(n, dim, 7)))
+      .unwrap();
+    let lacking = without_older_in_edge(&idx);
+    assert!(
+      lacking < n / 100,
+      "{lacking} nodes without an older in-edge"
+    );
     assert_eq!(outside_tree(&idx), 0);
   }
 
