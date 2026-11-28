@@ -3,6 +3,9 @@
 //! ```text
 //! <dir>/LOCK                         exclusive lock (one process at a time)
 //! <dir>/collections/<name>/          one collection (see muninn-store)
+//! <dir>/INCOMPLETE                   unfinished backup or restore: the
+//!                                    directory is refused
+//! <dir>/BACKUP.json                  description of a finished backup
 //! ```
 
 use std::collections::BTreeMap;
@@ -14,13 +17,14 @@ use muninn_core::{Error, Result};
 use muninn_store::DirLock;
 use muninn_store::fs::sync_dir;
 
+use crate::backup::{BackupOptions, BackupReport, INCOMPLETE_MARKER};
 use crate::collection::{
   Collection, Core, DROPPED_MARKER, Handle, remove_collection_dir,
 };
 use crate::options::Options;
 use crate::schema::Schema;
 
-const COLLECTIONS_DIR: &str = "collections";
+pub(crate) const COLLECTIONS_DIR: &str = "collections";
 
 /// Prefix of a dropped collection's directory, renamed aside until its
 /// files are released. Never a valid collection name.
@@ -49,8 +53,17 @@ impl std::fmt::Debug for Database {
   }
 }
 
+/// Directory names in `collections/` left by an interrupted
+/// `create_collection` or by a dropped collection whose files were still
+/// in use; deleted at the next open.
+pub(crate) fn is_leftover_name(name: &str) -> bool {
+  name.starts_with(DROPPED_PREFIX)
+    || name.ends_with(".creating")
+    || name.ends_with(".dropped")
+}
+
 /// Collection names: 1 to 64 ASCII letters, digits, `_` or `-`.
-fn check_name(name: &str) -> Result<()> {
+pub(crate) fn check_name(name: &str) -> Result<()> {
   let ok = !name.is_empty()
     && name.len() <= 64
     && name
@@ -66,10 +79,17 @@ fn check_name(name: &str) -> Result<()> {
 
 impl Database {
   /// Opens (creating if needed) the database in `dir`. Fails if another
-  /// process (or another `Database` in this one) has it open.
+  /// process (or another `Database` in this one) has it open, and for an
+  /// unfinished backup or restore (see [`Database::backup_to`]).
   pub fn open(dir: impl AsRef<Path>, opts: Options) -> Result<Database> {
     opts.validate()?;
     let dir = dir.as_ref().to_path_buf();
+    if dir.join(INCOMPLETE_MARKER).exists() {
+      return Err(Error::corrupt(format!(
+        "{} is an unfinished backup or restore ({INCOMPLETE_MARKER}          exists) and cannot be opened; delete it and make it again",
+        dir.display()
+      )));
+    }
     std::fs::create_dir_all(&dir)?;
     let lock = Arc::new(DirLock::acquire(&dir)?);
     let cdir = dir.join(COLLECTIONS_DIR);
@@ -91,10 +111,7 @@ impl Database {
       if check_name(&name).is_err() {
         // Interrupted create_collection, or a dropped collection whose
         // files were still in use when it was dropped.
-        if name.starts_with(DROPPED_PREFIX)
-          || name.ends_with(".creating")
-          || name.ends_with(".dropped")
-        {
+        if is_leftover_name(&name) {
           leftovers.push(e.path());
         }
         continue;
@@ -250,6 +267,73 @@ impl Database {
     }
     drop(c);
     Ok(())
+  }
+
+  /// Writes a consistent copy of the database to `target` while it keeps
+  /// serving reads and writes. `target` must not exist or be an empty
+  /// directory, outside this database's directory.
+  ///
+  /// The copy is itself a database directory: [`Database::open`] on it
+  /// (or [`crate::restore`] into a new directory) restores the data.
+  /// Each collection holds every write acknowledged before this call
+  /// began, and each batch entirely or not at all; collections are
+  /// captured one after another, each at its own instant. Writes are not
+  /// blocked; flushes and merges are not blocked either, but the files
+  /// they make obsolete stay on disk until the backup is done.
+  ///
+  /// Segment files are hard-linked when the target is on the same file
+  /// system (instant, no extra space; see [`BackupOptions::copy`]), log
+  /// files are copied. If the backup fails or the process dies, the
+  /// target holds a marker file that makes [`Database::open`],
+  /// [`crate::check`] and [`crate::restore`] refuse it, and the source is
+  /// untouched. Collections that could not be opened are not backed up;
+  /// they are listed in [`BackupReport::skipped`].
+  pub fn backup_to(&self, target: impl AsRef<Path>) -> Result<BackupReport> {
+    self.backup_with(target, &BackupOptions::default())
+  }
+
+  /// [`Database::backup_to`] with options. Naming a collection that does
+  /// not exist or could not be opened is an error.
+  pub fn backup_with(
+    &self,
+    target: impl AsRef<Path>,
+    opts: &BackupOptions,
+  ) -> Result<BackupReport> {
+    let entries = match &opts.collections {
+      Some(names) => {
+        let mut names = names.clone();
+        names.sort();
+        names.dedup();
+        let mut v = Vec::with_capacity(names.len());
+        for n in names {
+          let c = self.collection(&n)?;
+          v.push((n, Ok(c)));
+        }
+        v
+      }
+      None => {
+        let mut v: Vec<(String, Result<Collection>)> = self
+          .list_collections()?
+          .into_iter()
+          .map(|n| {
+            let c = self.collection(&n);
+            (n, c)
+          })
+          .collect();
+        for (n, why) in self.open_failures() {
+          v.push((n, Err(Error::corrupt(why))));
+        }
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+      }
+    };
+    crate::backup::backup_collections(
+      target.as_ref(),
+      &self.dir,
+      &self.opts,
+      entries,
+      opts,
+    )
   }
 
   /// Renames a collection directory to a hidden, unique name, durably.

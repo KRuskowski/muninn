@@ -64,32 +64,54 @@
 //! removed by the manifest store's gc, only from the worker, which is the
 //! only thread that creates segments.
 //!
+//! # Online backup
+//!
+//! [`Core::backup_into`] copies a consistent state while writes, flushes
+//! and merges go on. Holding `disk` only for a moment, it takes the
+//! committed manifest and *pins* it: until the backup is done, gc keeps
+//! the files the manifest names and log truncation keeps every record
+//! after its checkpoint (see [`Core::tidy`]). It then takes a
+//! [`muninn_store::WalSnapshot`]: the log's files and the length of
+//! whole records in the active one, which covers every write
+//! acknowledged before the backup started. Segment and tombstone files
+//! are immutable once named by a manifest, so they are hard-linked (or
+//! copied); log files are always copied, the active one only up to the
+//! snapshot's length, because the backup's own recovery and appends must
+//! never touch the source's files. Opening the copy replays the log from
+//! the manifest's checkpoint: the state as of the snapshot, every batch
+//! whole or absent, like a crash at that instant. Nothing is written to
+//! the source directory.
+//!
 //! # Locks
 //!
-//! Order: `disk` → `state` → memtable `inner` → `current`. Readers take
-//! only memtable `inner` (read) and then `current` (read).
+//! Order: `disk` → `state` → memtable `inner` → `current`; `pins` is
+//! taken alone or under `disk`. Readers take only memtable `inner` (read)
+//! and then `current` (read).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use muninn_core::{BitSet, DocId, Error, Result};
 use muninn_store::wal::MAX_RECORD_LEN;
 use muninn_store::{
-  Lsn, Manifest, ManifestStore, Wal, WalOptions, read_tombstones,
-  write_tombstones,
+  Lsn, Manifest, ManifestStore, Wal, WalOptions, manifest_file_name,
+  read_tombstones, write_tombstones,
 };
 use muninn_text::DELETED;
 
+use crate::backup::{CollectionBackup, Transfer};
 use crate::codec::{self, Op};
 use crate::memtable::{MemInner, Memtable, read, write};
 use crate::options::{Failpoint, Options};
 use crate::schema::{IndexKind, Schema};
 use crate::segment::{self, Segment};
-use crate::types::{CollectionStats, Document, Id, SegmentStats};
+use crate::types::{
+  CollectionMetrics, CollectionStats, Document, Id, SegmentStats,
+};
 use crate::version::{Source, Version, View};
 
 /// Name of the WAL directory inside a collection directory.
@@ -158,6 +180,43 @@ struct Disk {
   tombs: HashMap<u64, (u64, Option<Arc<BitSet>>)>,
 }
 
+/// Files running backups still copy; see [`Core::backup_into`].
+#[derive(Default)]
+struct Pins {
+  next: u64,
+  /// Per backup: the segment ids of its manifest, and the first log
+  /// record it needs.
+  active: HashMap<u64, (Vec<u64>, Lsn)>,
+}
+
+/// Releases a backup's pin when dropped, also on errors and panics.
+struct PinGuard<'a> {
+  core: &'a Core,
+  id: u64,
+}
+
+impl Drop for PinGuard<'_> {
+  fn drop(&mut self) {
+    let mut p = self.core.pins.lock().unwrap_or_else(|e| e.into_inner());
+    p.active.remove(&self.id);
+  }
+}
+
+/// Background work counters, for monitoring. Durations in nanoseconds.
+#[derive(Default)]
+struct Counters {
+  flushes: AtomicU64,
+  flush_nanos: AtomicU64,
+  flush_failures: AtomicU64,
+  merges: AtomicU64,
+  merge_nanos: AtomicU64,
+  merge_failures: AtomicU64,
+}
+
+fn nanos(d: Duration) -> u64 {
+  u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)
+}
+
 /// The shared core of a collection.
 pub(crate) struct Core {
   pub dir: PathBuf,
@@ -176,6 +235,8 @@ pub(crate) struct Core {
   pub(crate) current: RwLock<Arc<Version>>,
   disk: Mutex<Disk>,
   dropped: AtomicBool,
+  pins: Mutex<Pins>,
+  counters: Counters,
   /// Must stay the last field: fields drop in declaration order, so this
   /// runs after the WAL and the segment maps owned above are released.
   remover: DirRemover,
@@ -754,6 +815,8 @@ impl Core {
         tombs,
       }),
       dropped: AtomicBool::new(false),
+      pins: Mutex::new(Pins::default()),
+      counters: Counters::default(),
       remover: DirRemover(Mutex::new(None)),
     })
   }
@@ -773,6 +836,15 @@ impl Core {
       .cv
       .wait(g)
       .map_err(|_| poisoned_err("a thread panicked while writing"))
+  }
+
+  /// The database directory this collection lives in.
+  pub(crate) fn db_dir(&self) -> PathBuf {
+    self
+      .dir
+      .parent()
+      .and_then(Path::parent)
+      .map_or_else(|| self.dir.clone(), Path::to_path_buf)
   }
 
   /// The newest snapshot.
@@ -1103,6 +1175,7 @@ impl Core {
         }
       };
       flushed_last = matches!(job, Job::Flush(_));
+      let started = Instant::now();
       // A panic in a job is a broken invariant: poison the collection and
       // wake everyone waiting on the worker instead of leaving them
       // waiting for a thread that is gone.
@@ -1126,6 +1199,7 @@ impl Core {
         }
       };
       retry_wait = false;
+      self.count_job(&job, &res, started.elapsed());
       let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
       if st.poisoned.is_some() {
         self.cv.notify_all();
@@ -1170,6 +1244,34 @@ impl Core {
       }
       drop(st);
       self.cv.notify_all();
+    }
+  }
+
+  /// Counts a finished background job for [`Core::metrics`].
+  fn count_job(
+    &self,
+    job: &Job,
+    res: &Result<Option<(bool, u64, bool)>>,
+    took: Duration,
+  ) {
+    let c = &self.counters;
+    let add = |n: &AtomicU64, v: u64| n.fetch_add(v, Ordering::Relaxed);
+    match (job, res) {
+      (Job::Flush(_), Ok(_)) => {
+        add(&c.flushes, 1);
+        add(&c.flush_nanos, nanos(took));
+      }
+      (Job::Flush(_), Err(_)) => {
+        add(&c.flush_failures, 1);
+      }
+      (Job::Compact { .. }, Ok(Some((_, _, true)))) => {
+        add(&c.merges, 1);
+        add(&c.merge_nanos, nanos(took));
+      }
+      (Job::Compact { .. }, Ok(_)) => {}
+      (Job::Compact { .. }, Err(_)) => {
+        add(&c.merge_failures, 1);
+      }
     }
   }
 
@@ -1359,9 +1461,10 @@ impl Core {
   }
 
   /// Deletes log files below the oldest retained manifest's checkpoint
-  /// and segment files no retained manifest names. Cleanup only: the
-  /// change is already durable and visible, and a failure leaves extra
-  /// files that the next flush or merge removes.
+  /// and segment files no retained manifest names, except what running
+  /// backups pinned. Cleanup only: the change is already durable and
+  /// visible, and a failure leaves extra files that the next flush or
+  /// merge removes.
   fn tidy(&self, disk: &Disk) {
     let oldest = disk
       .store
@@ -1370,10 +1473,12 @@ impl Core {
       .map(|m| m.wal_checkpoint_lsn)
       .min()
       .unwrap_or(0);
-    if let Err(e) = self.with_wal(|w| w.truncate_before(oldest + 1)) {
+    let (pinned, pinned_from) = self.pinned();
+    let keep_from = (oldest + 1).min(pinned_from);
+    if let Err(e) = self.with_wal(|w| w.truncate_before(keep_from)) {
       self.warn(&format!("WAL truncation failed: {e}"));
     }
-    if let Err(e) = disk.store.gc(true, &[]) {
+    if let Err(e) = disk.store.gc(true, &pinned) {
       self.warn(&format!("removing obsolete files failed: {e}"));
     }
   }
@@ -1558,6 +1663,119 @@ impl Core {
     Ok(true)
   }
 
+  /// Segment ids running backups pinned, and the first log record they
+  /// need (`Lsn::MAX` if none).
+  fn pinned(&self) -> (Vec<u64>, Lsn) {
+    let p = self.pins.lock().unwrap_or_else(|e| e.into_inner());
+    let ids = p.active.values().flat_map(|(s, _)| s.iter().copied());
+    let from = p.active.values().map(|(_, l)| *l).min();
+    (ids.collect(), from.unwrap_or(Lsn::MAX))
+  }
+
+  /// Pins the files of `m` (see the module docs) until the guard drops.
+  /// Call with `disk` held, so no tidy runs in between.
+  fn pin(&self, m: &Manifest) -> PinGuard<'_> {
+    let mut p = self.pins.lock().unwrap_or_else(|e| e.into_inner());
+    p.next += 1;
+    let id = p.next;
+    let segs = m.segments.iter().map(|e| e.id).collect();
+    p.active.insert(id, (segs, m.wal_checkpoint_lsn + 1));
+    PinGuard { core: self, id }
+  }
+
+  /// Writes a consistent copy of the collection into `dst` (a new, empty
+  /// directory) while it keeps serving reads and writes; see the module
+  /// docs. The copy holds every write acknowledged before the call.
+  /// `xfer` decides between hard links and copies for segment files.
+  pub(crate) fn backup_into(
+    &self,
+    dst: &Path,
+    xfer: &Transfer,
+  ) -> Result<CollectionBackup> {
+    self.check_live()?;
+    let (m, _pin) = {
+      let disk = self.disk.lock().map_err(|_| poisoned_err("disk lock"))?;
+      let m = disk.manifest.clone();
+      let pin = self.pin(&m);
+      (m, pin)
+    };
+    let snap = self.with_wal(|w| Ok(w.snapshot()))?;
+    if self.opts.failpoint == Some(Failpoint::SlowBackup) {
+      std::thread::sleep(Duration::from_millis(500));
+    }
+    let wal_dst = dst.join(WAL_DIR);
+    std::fs::create_dir_all(&wal_dst)?;
+    let mut out = CollectionBackup {
+      name: self.name.clone(),
+      last_lsn: snap.last_lsn.max(m.wal_checkpoint_lsn),
+      checkpoint_lsn: m.wal_checkpoint_lsn,
+      segments: m.segments.len(),
+      ..CollectionBackup::default()
+    };
+    for name in m.referenced_files() {
+      let bytes = xfer.link_or_copy(&self.dir.join(name), &dst.join(name))?;
+      out.files += 1;
+      out.bytes += bytes.0;
+      if bytes.1 {
+        out.linked += 1;
+      }
+    }
+    // The log from the segment holding the checkpoint's successor on, as
+    // `Wal::truncate_before(checkpoint + 1)` would leave it.
+    let from = m.wal_checkpoint_lsn + 1;
+    let segs = &snap.segments;
+    for (i, (_, path)) in segs.iter().enumerate() {
+      if segs.get(i + 1).is_some_and(|n| n.0 <= from) {
+        continue;
+      }
+      let name = path
+        .file_name()
+        .ok_or_else(|| Error::invalid("log segment without a file name"))?;
+      let len = (i + 1 == segs.len()).then_some(snap.active_len);
+      out.bytes += crate::backup::copy_file(path, &wal_dst.join(name), len)?;
+      out.files += 1;
+    }
+    let manifest = m.encode()?;
+    muninn_store::fs::write_atomic(
+      &dst.join(manifest_file_name(m.generation)),
+      &manifest,
+    )?;
+    out.files += 1;
+    out.bytes += manifest.len() as u64;
+    muninn_store::fs::sync_dir(&wal_dst)?;
+    muninn_store::fs::sync_dir(dst)?;
+    Ok(out)
+  }
+
+  /// Counters of background work and disk use.
+  pub(crate) fn metrics(&self) -> Result<CollectionMetrics> {
+    self.check_live()?;
+    let v = self.snapshot();
+    let segment_bytes = v.views[..v.nseg]
+      .iter()
+      .filter_map(View::segment)
+      .map(|s| s.bytes)
+      .sum();
+    let (wal_bytes, ws) = self.with_wal(|w| Ok((w.disk_bytes(), w.stats())))?;
+    let refusing = self.lock().map(|st| st.poisoned.is_some()).unwrap_or(true);
+    let c = &self.counters;
+    let get = |n: &AtomicU64| n.load(Ordering::Relaxed);
+    let secs = |n: &AtomicU64| get(n) as f64 / 1e9;
+    Ok(CollectionMetrics {
+      flushes: get(&c.flushes),
+      flush_seconds: secs(&c.flush_nanos),
+      flush_failures: get(&c.flush_failures),
+      compactions: get(&c.merges),
+      compaction_seconds: secs(&c.merge_nanos),
+      compaction_failures: get(&c.merge_failures),
+      segment_bytes,
+      wal_bytes,
+      wal_appended_bytes: ws.bytes,
+      wal_syncs: ws.syncs,
+      refusing_writes: refusing,
+    })
+  }
+
   /// Sizes and counters.
   pub(crate) fn stats(&self) -> Result<CollectionStats> {
     self.check_live()?;
@@ -1718,6 +1936,37 @@ impl Collection {
   /// Sizes and counters.
   pub fn stats(&self) -> Result<CollectionStats> {
     self.h.core.stats()
+  }
+
+  /// Counters of background work and disk use, for monitoring.
+  pub fn metrics(&self) -> Result<CollectionMetrics> {
+    self.h.core.metrics()
+  }
+
+  /// Writes a consistent copy of this collection to `target` while it
+  /// keeps serving reads and writes: a database directory holding only
+  /// this collection, which [`crate::Database::open`] opens like any
+  /// other. See [`crate::Database::backup_to`].
+  pub fn backup_to(
+    &self,
+    target: impl AsRef<Path>,
+  ) -> Result<crate::BackupReport> {
+    self.backup_with(target, &crate::BackupOptions::default())
+  }
+
+  /// [`Collection::backup_to`] with options (`collections` is ignored).
+  pub fn backup_with(
+    &self,
+    target: impl AsRef<Path>,
+    opts: &crate::BackupOptions,
+  ) -> Result<crate::BackupReport> {
+    crate::backup::backup_collections(
+      target.as_ref(),
+      &self.h.core.db_dir(),
+      &self.h.core.opts,
+      vec![(self.name().to_string(), Ok(self.clone()))],
+      opts,
+    )
   }
 }
 

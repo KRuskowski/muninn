@@ -32,6 +32,11 @@ muninn search --data ./data --collection docs --text "fast database" \
 # Statistics of every collection, and merging a collection's on-disk parts
 muninn stats --data ./data
 muninn compact --data ./data --collection docs
+
+# Consistent backups (also of a running server), verification, restore
+muninn backup --data ./data --to ./backups/today
+muninn check --data ./backups/today
+muninn restore --from ./backups/today --data ./data-restored
 ```
 
 A schema file, and one line of a JSONL file:
@@ -44,7 +49,7 @@ A schema file, and one line of a JSONL file:
 {"id": 1, "vector": [0.1, 0.2, 0.3], "text": {"title": "hello world"}, "payload": {"lang": "en"}}
 ```
 
-`--durability each` (the default) confirms a write once it is on disk; `batch` writes to disk at least every `--sync-interval-ms` (10 ms); `none` leaves it to the operating system. `muninn <command> --help` lists every option. The direct commands (`import`, `search`, `stats`, `compact`) need the data directory to themselves, so stop the server first or use the HTTP API.
+`--durability each` (the default) confirms a write once it is on disk; `batch` writes to disk at least every `--sync-interval-ms` (10 ms); `none` leaves it to the operating system. `muninn <command> --help` lists every option. The direct commands (`import`, `search`, `stats`, `compact`, `restore`, `check`) need the data directory to themselves, so stop the server first or use the HTTP API. `muninn backup` also works while a server runs on the directory: it asks the server, which must have been started with `--backup-dir`. [docs/OPERATIONS.md](docs/OPERATIONS.md) covers backups, restores, integrity checks and Prometheus metrics (`GET /metrics`).
 
 ## Performance
 

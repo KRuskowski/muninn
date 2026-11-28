@@ -6,6 +6,7 @@
 //! fsync or a large body.
 
 use std::collections::HashMap;
+use std::path::{Component, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -19,14 +20,15 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use muninn::{Collection, Database};
-use serde::Serialize;
+use muninn::{BackupOptions, BackupReport, Collection, Database};
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::Semaphore;
 
 use crate::error::{ApiError, ErrorCode};
 use crate::guard::{self, Limits};
+use crate::metrics::{self, Metrics};
 use crate::model::{self, DocOut, SearchRequest, SearchResponse};
 
 /// Server settings. The defaults suit a server on 127.0.0.1.
@@ -68,6 +70,9 @@ pub struct ServerConfig {
   /// When set, every request except `GET /v1/health` must carry
   /// `Authorization: Bearer <api_key>`.
   pub api_key: Option<String>,
+  /// Directory `POST /v1/backup` writes backups into (paths in requests
+  /// are resolved inside it). `None` turns the endpoint off.
+  pub backup_dir: Option<PathBuf>,
 }
 
 impl Default for ServerConfig {
@@ -88,6 +93,7 @@ impl Default for ServerConfig {
         .map(String::from)
         .to_vec(),
       api_key: None,
+      backup_dir: None,
     }
   }
 }
@@ -128,6 +134,7 @@ pub struct AppState {
   pub(crate) db: Arc<Database>,
   pub(crate) cfg: Arc<ServerConfig>,
   pub(crate) limits: Arc<Limits>,
+  pub(crate) metrics: Arc<Metrics>,
   handles: Arc<Handles>,
 }
 
@@ -156,6 +163,7 @@ impl AppState {
       db,
       cfg: Arc::new(cfg),
       limits: Arc::new(limits),
+      metrics: Arc::new(Metrics::default()),
       handles: Arc::new(handles),
     }
   }
@@ -218,12 +226,15 @@ impl AppState {
   }
 }
 
-/// The HTTP API under `/v1` (see `docs/API.md`), with its guards: Host
-/// and Origin check, API key, and the cap on requests in flight.
+/// The HTTP API under `/v1` and the Prometheus metrics at `/metrics`
+/// (see `docs/API.md`), with their guards: Host and Origin check, API
+/// key, and the cap on requests in flight.
 pub fn router(state: AppState) -> Router {
   Router::new()
+    .route("/metrics", get(prometheus))
     .route("/v1/health", get(health))
     .route("/v1/stats", get(stats))
+    .route("/v1/backup", post(backup))
     .route("/v1/collections", get(list_collections))
     .route(
       "/v1/collections/{name}",
@@ -259,6 +270,10 @@ pub fn router(state: AppState) -> Router {
       guard::check_host,
     ))
     .layer(middleware::from_fn(log_request))
+    .layer(middleware::from_fn_with_state(
+      state.clone(),
+      metrics::track,
+    ))
     .with_state(state)
 }
 
@@ -583,6 +598,143 @@ async fn flush(
     let start = Instant::now();
     c.flush()?;
     json_response(StatusCode::OK, &json!({"took_us": micros(start.elapsed())}))
+  })
+  .await
+}
+
+async fn prometheus(State(st): State<AppState>) -> Result<Response, ApiError> {
+  let text = blocking(move || Ok(metrics::render(&st.metrics, &st.db))).await?;
+  Ok(
+    (
+      StatusCode::OK,
+      [(
+        CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8"),
+      )],
+      text,
+    )
+      .into_response(),
+  )
+}
+
+/// The body of `POST /v1/backup`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BackupRequest {
+  path: String,
+  #[serde(default)]
+  collections: Option<Vec<String>>,
+  #[serde(default)]
+  copy: bool,
+}
+
+/// Resolves a backup target inside `base`: a relative path is taken
+/// relative to it, an absolute one must lie within it, `..` is refused,
+/// and symbolic links may not lead out of it.
+pub(crate) fn resolve_backup_path(
+  base: &std::path::Path,
+  path: &str,
+) -> Result<PathBuf, ApiError> {
+  let p = std::path::Path::new(path);
+  if path.is_empty() || p.components().any(|c| c == Component::ParentDir) {
+    return Err(ApiError::invalid(format!(
+      "path {path:?} must name a directory without \"..\" components"
+    )));
+  }
+  let full = if p.is_absolute() {
+    p.to_path_buf()
+  } else {
+    base.join(p)
+  };
+  let base_c = std::fs::canonicalize(base).map_err(|e| {
+    ApiError::internal(format!("backup directory {}: {e}", base.display()))
+  })?;
+  let mut existing = full.as_path();
+  while std::fs::symlink_metadata(existing).is_err() {
+    match existing.parent() {
+      Some(parent) => existing = parent,
+      None => break,
+    }
+  }
+  let inside = std::fs::canonicalize(existing)
+    .is_ok_and(|e| e.starts_with(&base_c) && (e != base_c || existing != full));
+  if !inside {
+    return Err(ApiError::new(
+      ErrorCode::Forbidden,
+      format!(
+        "{} is not inside the backup directory {}; name a new directory \
+         in it",
+        full.display(),
+        base.display()
+      ),
+    ));
+  }
+  Ok(full)
+}
+
+pub(crate) fn backup_json(r: &BackupReport) -> Value {
+  let collections: Map<String, Value> = r
+    .collections
+    .iter()
+    .map(|c| {
+      (
+        c.name.clone(),
+        json!({
+          "last_lsn": c.last_lsn,
+          "checkpoint_lsn": c.checkpoint_lsn,
+          "segments": c.segments,
+          "files": c.files,
+          "linked": c.linked,
+          "bytes": c.bytes,
+        }),
+      )
+    })
+    .collect();
+  let skipped: Map<String, Value> = r
+    .skipped
+    .iter()
+    .map(|(n, why)| (n.clone(), Value::String(why.clone())))
+    .collect();
+  json!({
+    "path": r.path,
+    "collections": collections,
+    "skipped": skipped,
+    "took_us": micros(r.elapsed),
+  })
+}
+
+async fn backup(
+  State(st): State<AppState>,
+  headers: HeaderMap,
+  body: Body,
+) -> Result<Response, ApiError> {
+  let body = guard::read_json(&st, &headers, body).await?;
+  blocking(move || {
+    let req: BackupRequest = serde_json::from_slice(&body.bytes)
+      .map_err(|e| model::json_error("request body", e))?;
+    let Some(base) = &st.cfg.backup_dir else {
+      return Err(ApiError::new(
+        ErrorCode::Forbidden,
+        "backups over HTTP are turned off; start the server with \
+         --backup-dir DIR to allow them into DIR",
+      ));
+    };
+    let target = resolve_backup_path(base, &req.path)?;
+    let opts = BackupOptions {
+      copy: req.copy,
+      collections: req.collections,
+    };
+    let start = Instant::now();
+    let r = st.db.backup_with(&target, &opts);
+    let millis = u64::try_from(start.elapsed().as_millis()).unwrap_or(0);
+    st.metrics.backup_done(r.is_ok(), millis);
+    let r = r?;
+    tracing::info!(
+      "backup of {} collection(s) written to {} in {millis} ms",
+      r.collections.len(),
+      r.path.display()
+    );
+    json_response(StatusCode::OK, &backup_json(&r))
   })
   .await
 }

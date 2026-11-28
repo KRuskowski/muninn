@@ -41,6 +41,8 @@
 //! See `docs/ARCHITECTURE.md` for the design.
 
 mod arena;
+mod backup;
+mod check;
 mod codec;
 mod collection;
 mod database;
@@ -60,6 +62,11 @@ pub use muninn_store as store;
 pub use muninn_text as text;
 pub use muninn_vector as vector;
 
+pub use backup::{
+  BACKUP_INFO, BackupOptions, BackupReport, CollectionBackup,
+  INCOMPLETE_MARKER, RestoreReport, restore,
+};
+pub use check::{CheckReport, CollectionCheck, check};
 pub use collection::Collection;
 pub use database::Database;
 pub use idfilter::{IdFilter, IdRef};
@@ -70,7 +77,9 @@ pub use options::Failpoint;
 pub use options::{Durability, Options};
 pub use query::{Fusion, Query};
 pub use schema::{FieldKind, FieldSpec, IndexKind, Schema, VectorField};
-pub use types::{CollectionStats, Document, Id, SearchHit, SegmentStats};
+pub use types::{
+  CollectionMetrics, CollectionStats, Document, Id, SearchHit, SegmentStats,
+};
 
 pub use muninn_core::{BitSet, DocId, Error, Metric, Result};
 pub use muninn_text::AnalyzerConfig;

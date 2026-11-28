@@ -102,6 +102,35 @@ pub struct CollectionStats {
   pub checkpoint_lsn: u64,
 }
 
+/// Counters of a collection's background work and disk use since it was
+/// opened, for monitoring (see [`crate::Collection::metrics`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CollectionMetrics {
+  /// Memtables written to segments.
+  pub flushes: u64,
+  /// Time spent on them, in seconds.
+  pub flush_seconds: f64,
+  /// Flush attempts that failed (each is retried).
+  pub flush_failures: u64,
+  /// Merges of segments (background and explicit compaction).
+  pub compactions: u64,
+  /// Time spent on them, in seconds.
+  pub compaction_seconds: f64,
+  /// Merges that failed.
+  pub compaction_failures: u64,
+  /// Bytes of the live segments' files on disk.
+  pub segment_bytes: u64,
+  /// Bytes of the write-ahead log on disk.
+  pub wal_bytes: u64,
+  /// Bytes appended to the write-ahead log.
+  pub wal_appended_bytes: u64,
+  /// Write-ahead log fsyncs.
+  pub wal_syncs: u64,
+  /// The collection refuses writes after a disk failure until it is
+  /// reopened.
+  pub refusing_writes: bool,
+}
+
 /// One segment, as reported by [`CollectionStats`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SegmentStats {

@@ -50,4 +50,6 @@ pub use tombstone::{
   TOMBSTONE_KIND, TOMBSTONE_VERSION, Tombstones, latest_tombstones,
   read_tombstones, tombstone_file_name, write_tombstones,
 };
-pub use wal::{Durability, Lsn, Recovery, Wal, WalOptions, WalStats};
+pub use wal::{
+  Durability, Inspection, Lsn, Recovery, Wal, WalOptions, WalSnapshot, WalStats,
+};

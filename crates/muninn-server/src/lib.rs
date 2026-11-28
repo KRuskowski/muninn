@@ -24,9 +24,11 @@
 
 mod bulk;
 pub mod cli;
+mod client;
 mod error;
 mod guard;
 mod linger;
+mod metrics;
 pub mod model;
 mod server;
 

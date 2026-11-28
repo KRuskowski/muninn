@@ -1,6 +1,6 @@
 # muninn HTTP API
 
-`muninn serve --data <dir>` exposes one database over HTTP/1.1 with JSON bodies. Every endpoint is under `/v1`. Responses are `application/json`.
+`muninn serve --data <dir>` exposes one database over HTTP/1.1 with JSON bodies. Every endpoint is under `/v1`, except the Prometheus metrics at [`/metrics`](#metrics-get-metrics). Responses are `application/json`. Backups, restores, integrity checks and monitoring are covered in [OPERATIONS.md](OPERATIONS.md).
 
 Every request needs:
 
@@ -32,11 +32,11 @@ Every failure returns the same body, with a matching status code:
 |---|---|---|
 | `invalid_argument` | 400 | malformed JSON, unknown keys, a wrong vector dimension, an invalid schema or filter, an undeclared text or filter field |
 | `unauthenticated` | 401 | an API key is set and the request lacks it or has a wrong one |
-| `forbidden` | 403 | the `Host` or `Origin` header names a host that is not allowed |
+| `forbidden` | 403 | the `Host` or `Origin` header names a host that is not allowed; a backup while backups over HTTP are off, or into a path outside `--backup-dir` |
 | `not_found` | 404 | unknown collection, document or route |
 | `method_not_allowed` | 405 | the route exists but not with this method |
 | `request_timeout` | 408 | the body did not arrive within `--body-timeout`, or a bulk import paused longer than `--bulk-idle-timeout` |
-| `already_exists` | 409 | creating a collection whose name is taken |
+| `already_exists` | 409 | creating a collection whose name is taken; a backup into a directory that is not empty |
 | `payload_too_large` | 413 | the body exceeds `--body-limit` (default 16 MiB); for the bulk endpoint, one line exceeds `--bulk-line-limit` (default 1 MiB) |
 | `unsupported_media_type` | 415 | a body without `Content-Type: application/json` |
 | `internal` | 500 | disk errors, corrupt data, a collection that could not be opened |
@@ -219,6 +219,49 @@ Fields must be declared `filterable` in the schema. A field holding a list match
 `POST /v1/collections/{name}/flush` writes the documents held in memory to an on-disk segment and shortens the write-ahead log. Not needed for durability; useful before a backup or to make the next start faster. Response: `{"took_us": 1520}`.
 
 `POST /v1/collections/{name}/compact` flushes, then merges all segments into one, removing deleted and replaced documents for good. Searches and writes continue meanwhile. Response: `{"took_us": 250000}`.
+
+## Backup: `POST /v1/backup`
+
+Writes a consistent backup of the database (or of some collections) into a new directory on the server's machine, while searches and writes continue. The backup is a data directory: restore it with `muninn restore` or by starting a server on it (see [OPERATIONS.md](OPERATIONS.md#backups)).
+
+Backups over HTTP are off unless the server runs with `--backup-dir DIR`; then every backup goes into a new directory inside `DIR`. Like every other endpoint, this one needs the API key when one is set.
+
+```json
+{"path": "2026-11-28", "collections": ["docs"], "copy": false}
+```
+
+| key | meaning | default |
+|---|---|---|
+| `path` | the new directory: relative to `--backup-dir`, or an absolute path inside it. It must not exist or be empty; `..` is refused, and so are symbolic links that lead out of `--backup-dir` | required |
+| `collections` | back up only these collections; naming one that does not exist (404) or could not be opened (500) fails the request | all |
+| `copy` | copy segment files even where they could be hard-linked (hard links are instant and take no space, but share the disk with the database) | `false` |
+
+The response comes when the backup is complete and on disk:
+
+```json
+{"path": "/backups/2026-11-28",
+ "collections": {"docs": {"last_lsn": 57, "checkpoint_lsn": 41, "segments": 3,
+                          "files": 19, "linked": 15, "bytes": 52428800}},
+ "skipped": {},
+ "took_us": 81234}
+```
+
+- `last_lsn`: the last write in the backup. Every write acknowledged before the request arrived is included, and every batch is there entirely or not at all.
+- `checkpoint_lsn`: writes up to here are in segments; the rest is replayed from the backup's log when it is opened.
+- `files`, `linked`, `bytes`: files in the backup, how many of them are hard links, and their total size.
+- `skipped`: collections that could not be opened when the server started, with the reason; they are not in the backup.
+
+If the backup fails, or the server dies during it, the database is not affected and the directory holds a file named `INCOMPLETE`, which makes muninn refuse to open or restore it. Delete the directory and try again.
+
+## Metrics: `GET /metrics`
+
+Prometheus metrics in the text exposition format (`text/plain; version=0.0.4`): requests by route, method and status code, a latency histogram per route, requests in flight, per-collection documents, segments, bytes on disk, log size, flush and compaction counts and durations, failures, and backups. The list of metrics and suggested alerts are in [OPERATIONS.md](OPERATIONS.md#monitoring-with-prometheus).
+
+The endpoint is guarded like every other: it needs `Authorization: Bearer <key>` when the server has an API key, and an allowed `Host`.
+
+```sh
+curl -sS http://127.0.0.1:7700/metrics
+```
 
 ## Shutdown
 

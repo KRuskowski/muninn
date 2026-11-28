@@ -150,4 +150,12 @@ pub enum Failpoint {
   /// A flush reports an error right after its manifest commit, as when
   /// the directory fsync after the rename fails.
   FailAfterCommit,
+  /// Not a crash: a backup pauses 500 ms after it pinned the files it
+  /// copies and took its log snapshot, before copying, so a test can
+  /// flush and merge meanwhile.
+  SlowBackup,
+  /// A database backup stops dead after copying its first collection,
+  /// as if the process had been killed there: it returns an error and
+  /// leaves the target as it is.
+  CrashDuringBackup,
 }
