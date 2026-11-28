@@ -36,6 +36,7 @@ mod guard;
 mod linger;
 mod metrics;
 mod model;
+mod paths;
 mod server;
 
 use std::future::Future;

@@ -737,6 +737,9 @@ pub(crate) fn resolve_backup_path(
   let base_c = std::fs::canonicalize(base).map_err(|e| {
     ApiError::internal(format!("backup directory {}: {e}", base.display()))
   })?;
+  // The form users write (on Windows without `\\?\`); used for the
+  // target and in messages, `base_c` for comparisons with canonical paths.
+  let base_n = crate::paths::display(&base_c);
   let outside = || {
     ApiError::new(
       ErrorCode::Forbidden,
@@ -751,6 +754,7 @@ pub(crate) fn resolve_backup_path(
   let rel = if p.is_absolute() {
     let abs_base = std::path::absolute(base).unwrap_or_else(|_| base.into());
     p.strip_prefix(&base_c)
+      .or_else(|_| p.strip_prefix(&base_n))
       .or_else(|_| p.strip_prefix(&abs_base))
       .map_err(|_| outside())?
   } else {
@@ -767,7 +771,12 @@ pub(crate) fn resolve_backup_path(
   if !rel.components().any(|c| matches!(c, Component::Normal(_))) {
     return Err(outside());
   }
-  let full = base_c.join(rel);
+  // Joined component by component, so that "a/b" becomes a\b on Windows
+  // instead of keeping the request's separator.
+  let full = rel.components().fold(base_n.clone(), |acc, c| match c {
+    Component::Normal(n) => acc.join(n),
+    _ => acc,
+  });
   // Everything from here on is inside `base`.
   let mut existing = full.as_path();
   while std::fs::symlink_metadata(existing).is_err() {
@@ -814,7 +823,7 @@ pub(crate) fn backup_json(r: &BackupReport) -> Value {
     .map(|(n, why)| (n.clone(), Value::String(why.clone())))
     .collect();
   json!({
-    "path": r.path,
+    "path": crate::paths::display(&r.path),
     "collections": collections,
     "skipped": skipped,
     "took_us": micros(r.elapsed),
@@ -837,11 +846,13 @@ async fn backup(
          --backup-dir DIR to allow them into DIR",
       ));
     };
-    let served = std::fs::canonicalize(st.db.path())
+    let served_c = std::fs::canonicalize(st.db.path())
       .unwrap_or_else(|_| st.db.path().to_path_buf());
+    let served = crate::paths::display(&served_c);
     if let Some(want) = &req.data_dir {
-      let want_c = std::fs::canonicalize(want).ok();
-      if want_c.as_deref() != Some(served.as_path()) {
+      let same = std::fs::canonicalize(want)
+        .is_ok_and(|w| crate::paths::same(&w, &served_c));
+      if !same {
         return Err(ApiError::invalid(format!(
           "this server serves {}, not {want}",
           served.display()

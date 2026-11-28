@@ -893,7 +893,8 @@ pub fn backup(a: BackupArgs) -> CliResult {
   let mut body = json!({"path": to, "copy": a.copy});
   // The server refuses if it serves another directory than --data.
   if let Some(data) = &a.data {
-    body["data_dir"] = json!(std::fs::canonicalize(data)?);
+    body["data_dir"] =
+      json!(crate::paths::display(&std::fs::canonicalize(data)?));
   }
   if let Some(c) = &opts.collections {
     body["collections"] = json!(c);
