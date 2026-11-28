@@ -1083,8 +1083,7 @@ async fn cross_site_requests_are_refused() {
 
   // Extra host names are configurable, or the check can be turned off.
   let dir2 = TestDir::new("csrf-hosts");
-  let mut cfg = ServerConfig::default();
-  cfg.allow_host("DB.internal:7700");
+  let cfg = ServerConfig::default().allow_host("DB.internal:7700");
   let b = app(dir2.path(), cfg);
   let r =
     call_with(&b, "GET", "/v1/health", &[("host", "db.internal")], "").await;
@@ -1093,8 +1092,7 @@ async fn cross_site_requests_are_refused() {
     call_with(&b, "GET", "/v1/health", &[("host", "evil.example")], "").await;
   assert_eq!(r.0, 403);
   drop(b);
-  let mut cfg = ServerConfig::default();
-  cfg.allow_host("*");
+  let cfg = ServerConfig::default().allow_host("*");
   let b = app(dir2.path(), cfg);
   let r =
     call_with(&b, "GET", "/v1/health", &[("host", "evil.example")], "").await;

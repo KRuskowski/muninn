@@ -54,7 +54,7 @@ impl Schema {
   }
 
   /// Adds text fields.
-  pub fn with_text_fields<S: Into<String>>(
+  pub fn text_fields<S: Into<String>>(
     mut self,
     fields: impl IntoIterator<Item = S>,
   ) -> Self {
@@ -63,13 +63,13 @@ impl Schema {
   }
 
   /// Sets the analyzer.
-  pub fn with_analyzer(mut self, analyzer: AnalyzerConfig) -> Self {
+  pub fn analyzer(mut self, analyzer: AnalyzerConfig) -> Self {
     self.analyzer = analyzer;
     self
   }
 
   /// Declares a filterable payload field.
-  pub fn with_filterable(mut self, field: FieldSpec) -> Self {
+  pub fn filterable(mut self, field: FieldSpec) -> Self {
     self.filterable.push(field);
     self
   }
@@ -509,8 +509,8 @@ fn parse_quant(s: &str) -> Option<Quantization> {
 /// ```
 /// use muninn::{IndexKind, Metric, Quantization, VectorField};
 /// let f = VectorField::hnsw(384, Metric::Cosine)
-///   .with_index(IndexKind::hnsw(32, 400))
-///   .with_quantization(Quantization::Sq8);
+///   .index(IndexKind::hnsw(32, 400))
+///   .quantization(Quantization::Sq8);
 /// # let _ = f;
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -553,13 +553,13 @@ impl VectorField {
   }
 
   /// Sets the quantisation.
-  pub fn with_quantization(mut self, q: Quantization) -> Self {
+  pub fn quantization(mut self, q: Quantization) -> Self {
     self.quantization = q;
     self
   }
 
   /// Sets the index kind, for example HNSW with other parameters.
-  pub fn with_index(mut self, index: IndexKind) -> Self {
+  pub fn index(mut self, index: IndexKind) -> Self {
     self.index = index;
     self
   }
@@ -698,15 +698,14 @@ mod tests {
   #[test]
   fn json_round_trip() {
     let s = Schema::vector(
-      VectorField::hnsw(64, Metric::Cosine)
-        .with_quantization(Quantization::Sq8),
+      VectorField::hnsw(64, Metric::Cosine).quantization(Quantization::Sq8),
     )
-    .with_text_fields(["title", "body"])
-    .with_analyzer(AnalyzerConfig::english())
-    .with_filterable(FieldSpec::keyword("lang"))
-    .with_filterable(FieldSpec::integer("year"))
-    .with_filterable(FieldSpec::float("price"))
-    .with_filterable(FieldSpec::boolean("meta.ok"));
+    .text_fields(["title", "body"])
+    .analyzer(AnalyzerConfig::english())
+    .filterable(FieldSpec::keyword("lang"))
+    .filterable(FieldSpec::integer("year"))
+    .filterable(FieldSpec::float("price"))
+    .filterable(FieldSpec::boolean("meta.ok"));
     s.validate().unwrap();
     assert_eq!(Schema::from_json(&s.to_json()).unwrap(), s);
     let t = Schema::text(["a"]);
@@ -741,7 +740,7 @@ mod tests {
     assert_eq!(
       s,
       Schema::vector(VectorField::hnsw(3, Metric::Cosine))
-        .with_text_fields(["title"])
+        .text_fields(["title"])
     );
     // The stored form needs its format version.
     assert!(matches!(

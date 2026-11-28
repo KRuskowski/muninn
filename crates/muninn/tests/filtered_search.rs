@@ -234,8 +234,8 @@ fn run(metric: Metric, quant: Quantization, seed: u64) {
     .hnsw_min_docs(500);
   let db = Database::open(dir.path(), opts).unwrap();
   let schema =
-    Schema::vector(VectorField::hnsw(DIM, metric).with_quantization(quant))
-      .with_filterable(FieldSpec::integer("g"));
+    Schema::vector(VectorField::hnsw(DIM, metric).quantization(quant))
+      .filterable(FieldSpec::integer("g"));
   let c = db.create_collection("r", schema).unwrap();
   let mut rng = Rng::new(seed);
   let mut live = Live {
@@ -354,9 +354,8 @@ fn quantised_flat_selective_filter_is_exact() {
       .memtable_max_docs(100_000)
       .auto_compact(false);
     let db = Database::open(dir.path(), opts).unwrap();
-    let schema = Schema::vector(
-      VectorField::flat(DIM, Metric::L2).with_quantization(quant),
-    );
+    let schema =
+      Schema::vector(VectorField::flat(DIM, Metric::L2).quantization(quant));
     let c = db.create_collection("r", schema).unwrap();
     let mut rng = Rng::new(3);
     let mut vecs = Vec::new();

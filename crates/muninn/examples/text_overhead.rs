@@ -61,7 +61,7 @@ fn main() {
     Database::open(&dir, Options::default().durability(Durability::NoSync))
       .unwrap();
   let c = db
-    .create_collection("c", Schema::text(["text"]).with_analyzer(config))
+    .create_collection("c", Schema::text(["text"]).analyzer(config))
     .unwrap();
   let t = Instant::now();
   for (b, chunk) in docs.chunks(1000).enumerate() {

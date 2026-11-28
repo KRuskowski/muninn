@@ -67,7 +67,9 @@ impl Document {
   }
 }
 
-/// One search result. More fields may be added in minor versions.
+/// One search result. More fields may be added in minor versions; build
+/// one (for example in tests of code that consumes results) with
+/// [`SearchHit::new`] and the builder methods.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SearchHit {
@@ -85,6 +87,37 @@ pub struct SearchHit {
   /// The stored payload, when the query asked for it
   /// ([`crate::Query::with_payload`]).
   pub payload: Option<serde_json::Value>,
+}
+
+impl SearchHit {
+  /// A hit on `id` with final `score` and nothing else.
+  pub fn new(id: impl Into<Id>, score: f32) -> Self {
+    Self {
+      id: id.into(),
+      score,
+      vector_score: None,
+      text_score: None,
+      payload: None,
+    }
+  }
+
+  /// Sets [`SearchHit::vector_score`].
+  pub fn vector_score(mut self, score: f32) -> Self {
+    self.vector_score = Some(score);
+    self
+  }
+
+  /// Sets [`SearchHit::text_score`].
+  pub fn text_score(mut self, score: f32) -> Self {
+    self.text_score = Some(score);
+    self
+  }
+
+  /// Sets [`SearchHit::payload`].
+  pub fn payload(mut self, payload: serde_json::Value) -> Self {
+    self.payload = Some(payload);
+    self
+  }
 }
 
 /// Sizes and counters of one collection, for monitoring. More counters
@@ -123,4 +156,16 @@ pub struct SegmentStats {
   pub deleted: u64,
   /// `"hnsw"`, `"flat"` or `"none"` (no vector field).
   pub vector_index: &'static str,
+}
+
+impl Default for SegmentStats {
+  /// An empty segment without a vector index (`vector_index` `"none"`).
+  fn default() -> Self {
+    Self {
+      id: 0,
+      docs: 0,
+      deleted: 0,
+      vector_index: "none",
+    }
+  }
 }

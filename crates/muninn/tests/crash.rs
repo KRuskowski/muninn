@@ -25,7 +25,7 @@ use serde_json::json;
 const DIM: usize = 8;
 
 fn schema() -> Schema {
-  Schema::vector(VectorField::flat(DIM, Metric::L2)).with_text_fields(["body"])
+  Schema::vector(VectorField::flat(DIM, Metric::L2)).text_fields(["body"])
 }
 
 fn doc(id: u64, version: u64) -> Document {

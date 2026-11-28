@@ -74,6 +74,30 @@ impl Default for AnalyzerConfig {
 }
 
 impl AnalyzerConfig {
+  /// Sets [`AnalyzerConfig::fold_diacritics`].
+  pub fn fold_diacritics(mut self, on: bool) -> Self {
+    self.fold_diacritics = on;
+    self
+  }
+
+  /// Sets [`AnalyzerConfig::english_stop_words`].
+  pub fn english_stop_words(mut self, on: bool) -> Self {
+    self.english_stop_words = on;
+    self
+  }
+
+  /// Sets [`AnalyzerConfig::stemmer`].
+  pub fn stemmer(mut self, stemmer: StemmerChoice) -> Self {
+    self.stemmer = stemmer;
+    self
+  }
+
+  /// Sets [`AnalyzerConfig::max_token_bytes`].
+  pub fn max_token_bytes(mut self, n: u16) -> Self {
+    self.max_token_bytes = n;
+    self
+  }
+
   /// English: diacritic folding, stop words and Porter stemming.
   pub fn english() -> Self {
     Self {

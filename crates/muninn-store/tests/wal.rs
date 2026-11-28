@@ -272,6 +272,44 @@ fn segment_from_a_newer_version_is_refused_untouched() {
   assert!(rec.truncated.is_none());
 }
 
+/// A damaged header on a segment that holds records (one flipped bit)
+/// must not make recovery empty the file: that silently dropped the
+/// segment's records, and when it was the last segment nothing reported
+/// the cut. The file is set aside and listed in `discarded`, for the
+/// first, a middle and the last segment alike.
+#[test]
+fn damaged_header_of_a_segment_with_records_is_set_aside() {
+  for target in 0..3 {
+    let d = TestDir::new("wal-damaged-header");
+    {
+      let wal = Wal::open(d.path(), opts(Durability::NoSync)).unwrap();
+      for i in 1..=9u64 {
+        wal.append(&payload(i)).unwrap();
+        if i % 3 == 0 && i < 9 {
+          wal.rotate().unwrap();
+        }
+      }
+    }
+    let files = segment_files(d.path());
+    assert_eq!(files.len(), 3);
+    let mut b = std::fs::read(&files[target]).unwrap();
+    b[20] ^= 0x04; // a bit of first_lsn: the header checksum fails
+    std::fs::write(&files[target], &b).unwrap();
+    let (wal, got, rec) = recover_all(d.path(), opts(Durability::NoSync), 1);
+    drop(wal);
+    assert_eq!(got.len(), 3 * target, "segment {target}: records replayed");
+    let aside = |f: &PathBuf| {
+      let mut a = f.clone().into_os_string();
+      a.push(DISCARDED_SUFFIX);
+      PathBuf::from(a)
+    };
+    let want: Vec<PathBuf> = files[target..].iter().map(aside).collect();
+    assert_eq!(rec.discarded, want, "segment {target}: discarded");
+    assert_eq!(std::fs::read(&want[0]).unwrap(), b, "damaged file kept");
+    assert!(rec.truncated.is_some());
+  }
+}
+
 #[test]
 fn torn_segment_header_is_reinitialised() {
   let d = TestDir::new("wal-torn-header");

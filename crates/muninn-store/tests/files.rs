@@ -224,6 +224,34 @@ fn payload_rejects_corrupt_files() {
   assert!(s.get(20).is_ok());
 }
 
+/// Tombstones are small, so their checksum is checked before the format
+/// version: a damaged version field is damage (`Corrupt`), only an intact
+/// file with a newer version is `Unsupported`. And `latest_tombstones`
+/// must not fall back past a file from a newer muninn: the older version
+/// would bring deleted documents back.
+#[test]
+fn tombstone_versions_are_checked_after_the_checksum() {
+  let d = TestDir::new("tomb-version");
+  let mut del = BitSet::new(100);
+  del.insert(3);
+  let n1 = write_tombstones(d.path(), 4, 1, &del).unwrap();
+  del.insert(5);
+  let n2 = write_tombstones(d.path(), 4, 2, &del).unwrap();
+  let p2 = d.path().join(&n2);
+  let good = std::fs::read(&p2).unwrap();
+  let mut damaged = good.clone();
+  damaged[16..20].copy_from_slice(&7u32.to_le_bytes());
+  std::fs::write(&p2, &damaged).unwrap();
+  let err = read_tombstones(&p2).unwrap_err();
+  assert!(matches!(err, Error::Corrupt(_)), "{err:?}");
+  assert_eq!(latest_tombstones(d.path(), 4).unwrap().unwrap().0, n1);
+  std::fs::write(&p2, with_version(&good, 7)).unwrap();
+  let err = read_tombstones(&p2).unwrap_err();
+  assert!(matches!(err, Error::Unsupported(_)), "{err:?}");
+  let err = latest_tombstones(d.path(), 4).unwrap_err();
+  assert!(matches!(err, Error::Unsupported(_)), "{err:?}");
+}
+
 #[test]
 fn tombstones_round_trip_and_newest_version_wins() {
   let d = TestDir::new("tomb");
@@ -421,6 +449,46 @@ fn manifest_from_a_newer_version_is_refused_not_skipped() {
   torn[100] ^= 1;
   std::fs::write(&p, &torn).unwrap();
   assert_eq!(ManifestStore::open(d.path()).unwrap().1, Some(a));
+}
+
+/// A manifest key this version does not know (checksum intact) comes
+/// from a newer muninn: refused, not ignored. Before, the key was dropped
+/// silently and lost at the next commit.
+#[test]
+fn manifest_with_unknown_keys_is_refused() {
+  for (at, key) in [("top", "sparse_vectors"), ("segment", "checksums")] {
+    let d = TestDir::new("manifest-unknown-key");
+    let (mut store, _) = ManifestStore::open(d.path()).unwrap();
+    let mut a = manifest_with(&[1]);
+    store.commit(&mut a).unwrap();
+    let p = d.path().join(manifest_file_name(1));
+    let mut v: serde_json::Value = serde_json::from_slice(
+      Container::open(Region::new(std::fs::read(&p).unwrap()))
+        .unwrap()
+        .section(tag("json"))
+        .unwrap()
+        .bytes(),
+    )
+    .unwrap();
+    match at {
+      "top" => v[key] = serde_json::json!(true),
+      _ => v["segments"][0][key] = serde_json::json!([1, 2]),
+    }
+    let mut w = muninn_core::container::ContainerWriter::new(
+      Vec::new(),
+      muninn_store::MANIFEST_KIND,
+      muninn_store::MANIFEST_VERSION,
+    )
+    .unwrap();
+    w.section(tag("json"), &serde_json::to_vec(&v).unwrap())
+      .unwrap();
+    let bytes = w.finish().unwrap();
+    std::fs::write(&p, &bytes).unwrap();
+    let err = ManifestStore::open(d.path()).unwrap_err();
+    assert!(matches!(err, Error::Unsupported(_)), "{at}: {err:?}");
+    assert!(err.to_string().contains(key), "{at}: {err}");
+    assert_eq!(std::fs::read(&p).unwrap(), bytes);
+  }
 }
 
 #[test]

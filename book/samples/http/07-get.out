@@ -1,0 +1,6 @@
+{
+  "id": 3,
+  "vector": [0.1078, 0.2157, 0.9705],
+  "text": {"title": "Keyword search with BM25 ranking"},
+  "payload": {"lang": "en", "year": 2024}
+}

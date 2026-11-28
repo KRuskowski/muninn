@@ -138,10 +138,10 @@ fn doc(d: &Data, i: usize) -> Document {
 
 fn schema(dim: usize) -> Schema {
   Schema::vector(
-    VectorField::hnsw(dim, Metric::L2).with_index(IndexKind::hnsw(16, 100)),
+    VectorField::hnsw(dim, Metric::L2).index(IndexKind::hnsw(16, 100)),
   )
-  .with_text_fields(["body"])
-  .with_filterable(FieldSpec::integer("group"))
+  .text_fields(["body"])
+  .filterable(FieldSpec::integer("group"))
 }
 
 fn fresh(dir: &Path, name: &str) -> PathBuf {

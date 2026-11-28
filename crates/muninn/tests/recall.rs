@@ -87,8 +87,8 @@ fn run(metric: Metric, quant: Quantization) {
     .auto_compact(false);
   let db = Database::open(dir.path(), opts).unwrap();
   let field = VectorField::hnsw(DIM, metric)
-    .with_index(muninn::IndexKind::hnsw(16, 100))
-    .with_quantization(quant);
+    .index(muninn::IndexKind::hnsw(16, 100))
+    .quantization(quant);
   let c = db.create_collection("r", Schema::vector(field)).unwrap();
   for (chunk_i, chunk) in docs.chunks(1000).enumerate() {
     let batch: Vec<Document> = chunk
@@ -156,8 +156,8 @@ fn bulk_load_builds_graphs_in_merges() {
     .merge_idle_delay(Duration::from_millis(50));
   let db = Database::open(dir.path(), opts).unwrap();
   let field = VectorField::hnsw(DIM, Metric::L2)
-    .with_index(muninn::IndexKind::hnsw(16, 100))
-    .with_quantization(Quantization::None);
+    .index(muninn::IndexKind::hnsw(16, 100))
+    .quantization(Quantization::None);
   let c = db.create_collection("r", Schema::vector(field)).unwrap();
   let mut flat_seen = false;
   for (chunk_i, chunk) in docs.chunks(500).enumerate() {

@@ -75,8 +75,9 @@ pub struct SegmentEntry {
   pub id: u64,
   /// Number of docs (live or deleted) in the segment.
   pub doc_count: u64,
-  /// The segment's files by role (e.g. `"idmap"`, `"hnsw"`), as plain file
-  /// names relative to the collection directory.
+  /// The segment's files by role (the engine uses `"vectors"`, `"docs"`,
+  /// `"ids"`, `"pindex"` and `"text:<field>"`), as plain file names
+  /// relative to the collection directory.
   pub files: BTreeMap<String, String>,
   /// Current tombstone file, if any docs were deleted.
   #[serde(default)]
@@ -209,12 +210,60 @@ impl Manifest {
       )));
     }
     let json = c.section(tag("json"))?;
-    let m: Manifest = serde_json::from_slice(json.bytes())
+    let v: serde_json::Value = serde_json::from_slice(json.bytes())
+      .map_err(|e| Error::corrupt(format!("manifest JSON: {e}")))?;
+    check_known_keys(&v)?;
+    let m: Manifest = serde_json::from_value(v)
       .map_err(|e| Error::corrupt(format!("manifest JSON: {e}")))?;
     m.validate()
       .map_err(|e| Error::corrupt(format!("manifest: {e}")))?;
     Ok(m)
   }
+}
+
+/// Keys of the manifest JSON and of its segment entries.
+const MANIFEST_KEYS: &[&str] = &[
+  "generation",
+  "schema",
+  "segments",
+  "next_segment_id",
+  "wal_checkpoint_lsn",
+];
+const SEGMENT_KEYS: &[&str] =
+  &["id", "doc_count", "files", "tombstones", "meta"];
+
+/// A key this version does not know, in a manifest whose checksum is
+/// intact, was written by a newer muninn: [`Error::Unsupported`]. Ignoring
+/// it would drop it at the next commit (and whatever it refers to at the
+/// next garbage collection).
+fn check_known_keys(v: &serde_json::Value) -> Result<()> {
+  let unknown = |o: &serde_json::Map<String, serde_json::Value>,
+                 known: &[&str],
+                 at: &str| {
+    match o.keys().find(|k| !known.contains(&k.as_str())) {
+      Some(k) => Err(Error::Unsupported(format!(
+        "manifest {at}has the key {k:?}, which this version of muninn does \
+         not know; it was written by a newer muninn"
+      ))),
+      None => Ok(()),
+    }
+  };
+  let Some(o) = v.as_object() else {
+    return Err(Error::corrupt("manifest JSON is not an object"));
+  };
+  unknown(o, MANIFEST_KEYS, "")?;
+  for (i, s) in o
+    .get("segments")
+    .and_then(|s| s.as_array())
+    .into_iter()
+    .flatten()
+    .enumerate()
+  {
+    if let Some(s) = s.as_object() {
+      unknown(s, SEGMENT_KEYS, &format!("segment {i} "))?;
+    }
+  }
+  Ok(())
 }
 
 /// The segment id in a `seg-<id>...` file name (also temporary ones).

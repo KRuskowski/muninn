@@ -1,11 +1,19 @@
 //! Shared vocabulary for every muninn crate.
 //!
+//! A component of [muninn](https://crates.io/crates/muninn-db), an embedded
+//! vector database and full-text search engine. Applications normally
+//! depend on `muninn-db`, which re-exports this crate as `muninn::core`.
+//!
 //! Nothing in here allocates on a hot path or depends on another crate.
 //! Index crates code against these types so they can be composed by the
 //! engine without adapters.
 //!
 //! muninn files store numbers in native byte order and are read in place,
 //! so muninn supports little-endian targets only (x86-64, AArch64).
+
+// Every public item is documented. A warning locally; CI and
+// scripts/check.sh run clippy with `-D warnings`, which makes it an error.
+#![warn(missing_docs)]
 
 #[cfg(not(target_endian = "little"))]
 compile_error!("muninn supports little-endian targets only");

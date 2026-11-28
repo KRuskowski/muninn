@@ -174,8 +174,8 @@ impl ServerConfig {
   }
 
   /// Also accepts `host` (a name or address, optionally with a port) in
-  /// `Host` and `Origin` headers.
-  pub fn allow_host(&mut self, host: &str) {
+  /// `Host` and `Origin` headers; `"*"` accepts any.
+  pub fn allow_host(mut self, host: &str) -> Self {
     let h = if host.trim() == "*" {
       "*".to_string()
     } else {
@@ -184,6 +184,7 @@ impl ServerConfig {
     if !h.is_empty() && !self.allowed_hosts.contains(&h) {
       self.allowed_hosts.push(h);
     }
+    self
   }
 }
 

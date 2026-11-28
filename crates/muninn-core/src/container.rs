@@ -272,7 +272,11 @@ impl Container {
       )));
     }
     if c.version > version {
-      return Err(Error::newer_format(&tag_str(&kind), c.version, version));
+      return Err(Error::newer_format_unverified(
+        &tag_str(&kind),
+        c.version,
+        version,
+      ));
     }
     if c.version != version {
       return Err(Error::corrupt(format!(

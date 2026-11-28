@@ -168,7 +168,11 @@ impl FlatIndex {
       return Err(Error::corrupt("not a flat index file"));
     }
     if c.version() > FLAT_VERSION {
-      return Err(Error::newer_format("flat", c.version(), FLAT_VERSION));
+      return Err(Error::newer_format_unverified(
+        "flat",
+        c.version(),
+        FLAT_VERSION,
+      ));
     }
     if !(1..=FLAT_VERSION).contains(&c.version()) {
       return Err(Error::corrupt(format!(

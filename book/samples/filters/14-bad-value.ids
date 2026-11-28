@@ -1,0 +1,1 @@
+error: invalid argument: filter at $.and[1].range.price.gte: range bound must be a number, got a string

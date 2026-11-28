@@ -190,7 +190,7 @@ fn sweep(
 ) -> Result<Vec<SweepPoint>> {
   let mut out = Vec::new();
   for &ef in efs {
-    let p = SearchParams::new(k).with_ef(ef);
+    let p = SearchParams::new(k).ef(ef);
     let m = measure(pools, qs, runs, |q| {
       idx
         .search(q, &p, None)
@@ -235,8 +235,8 @@ pub fn run_hnsw(cfg: &HnswRun, pools: &Pools) -> Result<Vec<PathBuf>> {
     pools.threads
   );
   let params = HnswParams::default()
-    .with_m(cfg.m)
-    .with_ef_construction(cfg.ef_construction);
+    .m(cfg.m)
+    .ef_construction(cfg.ef_construction);
   let rss0 = rss_bytes();
   let t = Instant::now();
   let reused = cfg

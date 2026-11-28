@@ -607,9 +607,9 @@ fn opts(rng: &mut Rng, auto_compact: bool) -> Options {
 
 fn schema() -> Schema {
   let mut s =
-    Schema::vector(VectorField::flat(DIM, Metric::L2)).with_text_fields(FIELDS);
+    Schema::vector(VectorField::flat(DIM, Metric::L2)).text_fields(FIELDS);
   for (name, kind) in PFIELDS {
-    s = s.with_filterable(FieldSpec::new(name, kind));
+    s = s.filterable(FieldSpec::new(name, kind));
   }
   s
 }

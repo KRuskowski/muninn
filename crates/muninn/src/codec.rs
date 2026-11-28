@@ -402,7 +402,7 @@ pub(crate) fn decode_stored(b: &[u8]) -> Result<Stored<'_>> {
   let mut r = Reader::new(b);
   let format = r.u8()?;
   if format > STORED_FORMAT {
-    return Err(Error::newer_format(
+    return Err(Error::newer_format_unverified(
       "stored record",
       u32::from(format),
       u32::from(STORED_FORMAT),
@@ -443,7 +443,7 @@ mod tests {
 
   fn schema() -> Schema {
     Schema::vector(VectorField::flat(3, Metric::L2))
-      .with_text_fields(["title", "body"])
+      .text_fields(["title", "body"])
   }
 
   #[test]

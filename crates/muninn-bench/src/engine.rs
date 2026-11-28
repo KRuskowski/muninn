@@ -272,7 +272,7 @@ pub fn run_engine_vector(
     ds.base.rows, cfg.batch, cfg.durability, cfg.m, cfg.ef_construction
   );
   let field = VectorField::hnsw(ds.dim(), metric)
-    .with_index(IndexKind::hnsw(cfg.m, cfg.ef_construction));
+    .index(IndexKind::hnsw(cfg.m, cfg.ef_construction));
   let durability = parse_durability(&cfg.durability)?;
   let (dir, db, coll, ing) = pools.all.install(|| {
     ingest(
@@ -385,7 +385,7 @@ pub fn run_engine_text(cfg: &EngineTextRun, pools: &Pools) -> Result<PathBuf> {
     tc.analyzer.name()
   );
   let durability = parse_durability(&cfg.durability)?;
-  let schema = Schema::text(["text"]).with_analyzer(tc.analyzer.config());
+  let schema = Schema::text(["text"]).analyzer(tc.analyzer.config());
   let (dir, db, coll, ing) = pools.all.install(|| {
     ingest(
       &tc.work_dir,

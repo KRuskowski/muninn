@@ -50,7 +50,9 @@ Some types are marked `#[non_exhaustive]` so that later 1.x versions can extend 
 | choices | `Error`, `Fusion`, `IndexKind`, `FieldKind`, `Quantization`, `StemmerChoice`, `Durability`, `Filter`, `filter::Value`, `filter::FieldType`, `FilterStrategy`, `Isa`, `Advice`, `muninn_server::ErrorCode` | a `match` needs a `_ =>` arm; constructing variants works as usual |
 | `IndexKind::Hnsw` | its fields | build it with `IndexKind::hnsw(m, ef_construction)`; patterns need `..` (`IndexKind::Hnsw { m, .. }`) |
 
-Before 1.0.0 these types could be built with struct literals; see the changelog for the replacements.
+Before 1.0.0 these types could be built with struct literals; see the changelog for the replacements. Result types have constructors too, for code that wants to build them in its own tests: `SearchHit::new(id, score)` with `vector_score`, `text_score` and `payload` setters, and `Default` for `CollectionStats`, `SegmentStats` and `HnswStats`.
+
+Builder methods follow one rule: a method that sets a setting takes `self`, returns `Self` and is named exactly like the setting (`Options::memtable_max_docs`, `Schema::analyzer`, `VectorField::quantization`, `Query::k`, `ServerConfig::allow_host` adds one host). The `with_` prefix is kept for constructors (`AlignedBuf::with_capacity`, `Analyzer::with_stemmer`) and for the query setting whose name is `with_payload` (as in the HTTP API).
 
 A few enums are deliberately closed: `Metric` (L2, dot, cosine), the document id `Id` (`U64`, `Str`) and `IdRef`. Matching them exhaustively is fine; a new metric or id kind would come with a major release.
 
@@ -99,13 +101,16 @@ Going back to an older version is not supported in general. It works as long as 
 - opens every golden database and returns every recorded document, statistic and search result;
 - can write to, compact and reopen every golden database;
 - writes exactly the formats of the newest golden directory, so that a format change cannot ship without a new golden directory;
-- refuses data from a newer version (a newer manifest, log or index file) without changing it.
+- refuses data from a newer version (a newer manifest, log or index file, unknown manifest keys or segment file roles) without changing it;
+- refuses, rather than silently drops, a log file whose header is damaged.
+
+`the_newest_golden_directory_covers_every_layout` makes sure the newest golden directory keeps containing every layout the formats allow (for example text postings with full blocks, payload postings both as lists and as bitsets, id maps with mixed ids, and each kind of vector compression), and the format check compares the section tags of every file as well as version numbers, so a section added without a version bump is caught too.
 
 Golden directories are added, never changed or removed, within 1.x.
 
 ### Changing a format (for contributors)
 
-1. Bump the version constant of the format (see the table in `docs/FORMAT.md`). Never change what an existing version means.
+1. Bump the version constant of the format (see the table in `docs/FORMAT.md`). Never change what an existing version means, and never change the parts listed under "Frozen for 1.x" there. A new format of the records inside a file (stored records) comes with a new version of the file (`PAYLOAD_VERSION`), since records are only checked when they are read.
 2. Keep reading every version written by any earlier 1.x release. The reader must accept the old layout explicitly: missing sections or fields of old versions take the meaning they had.
 3. A higher version than the reader knows is `Error::Unsupported`, never damage: the reader must not skip, repair or delete the file. This is what makes older releases refuse newer data safely.
 4. Generate a golden directory for the release that introduces the format: `cargo run -p muninn-db --example golden -- tests/data/golden/<version>` from the repository root, and commit it. `this_version_writes_the_formats_of_the_newest_golden_directory` fails until you do.

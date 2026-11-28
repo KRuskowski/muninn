@@ -147,6 +147,18 @@ fn vector(rng: &mut Rng, dim: usize) -> Vec<f32> {
     .collect()
 }
 
+/// Heavy-tailed components, `±10^(k/2)` for `k` in -12..=12: one-byte
+/// (SQ8) codes cannot resolve them, so such an index stores no codes
+/// (the `qcoarse` layout).
+fn heavy_vector(rng: &mut Rng, dim: usize) -> Vec<f32> {
+  (0..dim)
+    .map(|_| {
+      let m = 10f32.powf((rng.below(25) as f32 - 12.0) / 2.0);
+      if rng.below(2) == 0 { m } else { -m }
+    })
+    .collect()
+}
+
 fn words(rng: &mut Rng, n: usize) -> String {
   (0..n)
     .map(|_| WORDS[rng.below(WORDS.len() as u64) as usize])
@@ -177,34 +189,47 @@ enum Step {
   Flush,
 }
 
+/// How a collection's vectors are drawn.
+#[derive(Clone, Copy, PartialEq)]
+enum Vectors {
+  /// [`vector`].
+  Grid,
+  /// [`vector`], but documents 17 and 90 hold components of ±1e4, far
+  /// outside the others: their SQ8 codes are marked (`qexact`).
+  Outliers,
+  /// [`heavy_vector`].
+  Heavy,
+}
+
 struct Spec {
   name: &'static str,
   schema: Schema,
   shape: Shape,
   dim: usize,
+  vectors: Vectors,
   steps: Vec<Step>,
 }
 
 fn specs() -> Vec<Spec> {
   use Step::*;
-  let hnsw8 = |dim, metric| {
-    VectorField::hnsw(dim, metric).with_index(IndexKind::hnsw(8, 64))
-  };
+  let hnsw8 =
+    |dim, metric| VectorField::hnsw(dim, metric).index(IndexKind::hnsw(8, 64));
   vec![
     Spec {
       name: "articles",
       schema: Schema::vector(
-        hnsw8(16, Metric::Cosine).with_quantization(Quantization::Sq8),
+        hnsw8(16, Metric::Cosine).quantization(Quantization::Sq8),
       )
-      .with_text_fields(["title", "body"])
-      .with_analyzer(AnalyzerConfig::english())
-      .with_filterable(FieldSpec::keyword("lang"))
-      .with_filterable(FieldSpec::integer("year"))
-      .with_filterable(FieldSpec::float("price"))
-      .with_filterable(FieldSpec::boolean("meta.ok"))
-      .with_filterable(FieldSpec::keyword("tags")),
+      .text_fields(["title", "body"])
+      .analyzer(AnalyzerConfig::english())
+      .filterable(FieldSpec::keyword("lang"))
+      .filterable(FieldSpec::integer("year"))
+      .filterable(FieldSpec::float("price"))
+      .filterable(FieldSpec::boolean("meta.ok"))
+      .filterable(FieldSpec::keyword("tags")),
       shape: Shape::Articles,
       dim: 16,
+      vectors: Vectors::Grid,
       steps: vec![
         Upsert(0..100),
         Upsert(100..200),
@@ -221,9 +246,10 @@ fn specs() -> Vec<Spec> {
     Spec {
       name: "vectors_l2",
       schema: Schema::vector(hnsw8(16, Metric::L2))
-        .with_filterable(FieldSpec::integer("n")),
+        .filterable(FieldSpec::integer("n")),
       shape: Shape::Vectors,
       dim: 16,
+      vectors: Vectors::Grid,
       steps: vec![
         Upsert(0..150),
         Flush,
@@ -236,46 +262,61 @@ fn specs() -> Vec<Spec> {
     Spec {
       name: "binary_dot",
       schema: Schema::vector(
-        hnsw8(32, Metric::Dot).with_quantization(Quantization::Binary),
+        hnsw8(16, Metric::Dot).quantization(Quantization::Binary),
       ),
       shape: Shape::Vectors,
-      dim: 32,
+      dim: 16,
+      vectors: Vectors::Grid,
       steps: vec![Upsert(0..160), Flush],
     },
     Spec {
       name: "flat_plain",
       schema: Schema::vector(VectorField::flat(8, Metric::L2))
-        .with_text_fields(["body"]),
+        .text_fields(["body"]),
       shape: Shape::VectorText,
       dim: 8,
+      vectors: Vectors::Grid,
       steps: vec![Upsert(0..120), Flush, Upsert(120..140), Delete(vec![7])],
     },
     Spec {
       name: "flat_sq8",
       schema: Schema::vector(
-        VectorField::flat(16, Metric::Dot).with_quantization(Quantization::Sq8),
+        VectorField::flat(16, Metric::L2).quantization(Quantization::Sq8),
       ),
       shape: Shape::Vectors,
       dim: 16,
+      vectors: Vectors::Outliers,
       steps: vec![Upsert(0..120), Flush],
     },
     Spec {
       name: "flat_binary",
       schema: Schema::vector(
-        VectorField::flat(32, Metric::Cosine)
-          .with_quantization(Quantization::Binary),
+        VectorField::flat(16, Metric::Cosine)
+          .quantization(Quantization::Binary),
       ),
       shape: Shape::Vectors,
-      dim: 32,
+      dim: 16,
+      vectors: Vectors::Grid,
       steps: vec![Upsert(0..120), Flush],
+    },
+    Spec {
+      name: "sq8_coarse",
+      schema: Schema::vector(
+        hnsw8(8, Metric::L2).quantization(Quantization::Sq8),
+      ),
+      shape: Shape::Vectors,
+      dim: 8,
+      vectors: Vectors::Heavy,
+      steps: vec![Upsert(0..100), Flush],
     },
     Spec {
       name: "notes",
       schema: Schema::text(["title", "body"])
-        .with_filterable(FieldSpec::integer("n"))
-        .with_filterable(FieldSpec::boolean("even")),
+        .filterable(FieldSpec::integer("n"))
+        .filterable(FieldSpec::boolean("even")),
       shape: Shape::Notes,
       dim: 0,
+      vectors: Vectors::Grid,
       steps: vec![
         Upsert(0..150),
         Flush,
@@ -287,10 +328,24 @@ fn specs() -> Vec<Spec> {
   ]
 }
 
+/// Articles have string ids; notes mix numeric ids with string ids (every
+/// tenth), so their id maps hold both kinds; the rest are numeric.
 fn id_of(shape: Shape, i: u64) -> Id {
   match shape {
     Shape::Articles => Id::from(format!("art-{i}")),
+    Shape::Notes if i.is_multiple_of(10) => Id::from(format!("note-{i}")),
     _ => Id::from(i),
+  }
+}
+
+/// Bodies start with "muninn" nine times in ten, so that segments hold a
+/// term in more than 128 documents: text postings then have full blocks
+/// (the "lanes" layout), skip records and impacts.
+fn common_word(rng: &mut Rng, body: String) -> String {
+  if rng.below(10) < 9 {
+    format!("muninn {body}")
+  } else {
+    body
   }
 }
 
@@ -299,18 +354,31 @@ fn doc(spec: &Spec, i: u64, rev: u64) -> Document {
   let mut rng = Rng::new((i << 8) ^ rev ^ (spec.name.len() as u64) << 40);
   let mut d = Document::new(id_of(spec.shape, i));
   if spec.dim > 0 {
-    d = d.vector(vector(&mut rng, spec.dim));
+    let v = match spec.vectors {
+      Vectors::Heavy => heavy_vector(&mut rng, spec.dim),
+      Vectors::Outliers if i == 17 || i == 90 => (0..spec.dim)
+        .map(|j| if j % 3 == 0 { -1e4 } else { 1e4 })
+        .collect(),
+      _ => vector(&mut rng, spec.dim),
+    };
+    d = d.vector(v);
   }
   match spec.shape {
     Shape::Articles => {
       let langs = ["en", "de", "fr"];
-      let tags: Vec<&str> = (0..rng.below(3))
+      let mut tags: Vec<&str> = (0..rng.below(3))
         .map(|_| ["a", "b", "c"][rng.below(3) as usize])
         .collect();
+      // In fewer than 1 in 32 documents: the payload index stores its
+      // documents as a sorted list rather than a bitset.
+      if i.is_multiple_of(50) {
+        tags.push("rare");
+      }
       let n = 2 + rng.below(3) as usize;
       let title = words(&mut rng, n);
       let n = 5 + rng.below(12) as usize;
       let body = words(&mut rng, n);
+      let body = common_word(&mut rng, body);
       d = d.text("title", title).text("body", body).payload(json!({
         "lang": langs[(i % 3) as usize],
         "year": 2000 + (i % 25),
@@ -329,6 +397,7 @@ fn doc(spec: &Spec, i: u64, rev: u64) -> Document {
       let title = words(&mut rng, n);
       let n = 4 + rng.below(10) as usize;
       let body = words(&mut rng, n);
+      let body = common_word(&mut rng, body);
       d = d
         .text("title", title)
         .text("body", body)
@@ -502,15 +571,38 @@ pub fn hit_to_json(h: &SearchHit) -> Value {
   o
 }
 
+/// A document as `docs/<collection>.jsonl` records it. The vector is the
+/// hex of its `f32` values' little-endian bytes (`"vector_f32le"`): exact
+/// and about half as long as decimal numbers.
 pub fn doc_to_json(d: &Option<Document>) -> Value {
   match d {
     None => Value::Null,
     Some(d) => json!({
-      "vector": d.vector,
+      "vector_f32le": d.vector.as_ref().map(|v| {
+        v.iter()
+          .flat_map(|x| x.to_le_bytes())
+          .map(|b| format!("{b:02x}"))
+          .collect::<String>()
+      }),
       "text": d.text,
       "payload": d.payload,
     }),
   }
+}
+
+/// The vector of a recorded document, if it has one.
+pub fn doc_vector(doc: &Value) -> Option<Vec<f32>> {
+  let hex = doc["vector_f32le"].as_str()?;
+  let bytes: Vec<u8> = (0..hex.len())
+    .step_by(2)
+    .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+    .collect();
+  Some(
+    bytes
+      .chunks_exact(4)
+      .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+      .collect(),
+  )
 }
 
 /// What a file is, as recorded in `files.json`: its kind, format version
@@ -528,14 +620,16 @@ pub fn describe(path: &Path) -> Result<Value> {
   let region = map_file(path)?;
   let c = Container::open(region.clone())?;
   c.verify_checksum()?;
-  let kind = String::from_utf8_lossy(&c.kind())
-    .trim_end_matches('\0')
-    .to_string();
-  let facts = match kind.as_str() {
+  let kind = tag_name(&c.kind());
+  let sections: Vec<String> = c.tags().map(|t| tag_name(&t)).collect();
+  let mut facts = match kind.as_str() {
     "manifest" => {
       let m = Manifest::decode(region)?;
+      let roles: BTreeSet<&String> =
+        m.segments.iter().flat_map(|s| s.files.keys()).collect();
       json!({
         "generation": m.generation,
+        "roles": roles,
         "segments": m.segments.len(),
         "wal_checkpoint_lsn": m.wal_checkpoint_lsn,
         "schema_format": m.schema["format"],
@@ -557,14 +651,24 @@ pub fn describe(path: &Path) -> Result<Value> {
     }
     "text" => {
       let t = TextIndex::open(region)?;
+      // meta: num_docs u32, 0 u32, doc_count, total_doc_len, num_terms,
+      // num_skips (docs/FORMAT.md, section 9). Skip records exist for
+      // terms with more than one block of 128 documents, whose full
+      // blocks use the "lanes" layout in version 2.
+      let meta = c.section(muninn::core::container::tag("meta"))?;
       json!({
         "num_docs": t.num_docs(), "doc_count": t.doc_count(),
         "num_terms": t.num_terms(), "total_doc_len": t.total_doc_len(),
+        "num_skips": meta.read::<u64>(32)?,
       })
     }
     "pindex" => {
       let p = FrozenIndex::open(region)?;
-      json!({"doc_count": p.doc_count(), "fields": p.schema().len()})
+      let (lists, bitsets) = pindex_postings(&c)?;
+      json!({
+        "doc_count": p.doc_count(), "fields": p.schema().len(),
+        "list_postings": lists, "bitset_postings": bitsets,
+      })
     }
     "idmap" => {
       let m = FrozenIdMap::open(region)?;
@@ -589,7 +693,66 @@ pub fn describe(path: &Path) -> Result<Value> {
     }
     _ => json!({}),
   };
-  Ok(json!({"kind": kind, "version": c.version(), "facts": facts}))
+  if matches!(kind.as_str(), "hnsw" | "flat") && facts["quantization"] == 1 {
+    facts["sq8"] = sq8_layout(&c)?;
+  }
+  Ok(json!({
+    "kind": kind,
+    "version": c.version(),
+    "sections": sections,
+    "facts": facts,
+  }))
+}
+
+fn tag_name(t: &[u8; 8]) -> String {
+  String::from_utf8_lossy(t)
+    .trim_end_matches('\0')
+    .to_string()
+}
+
+/// The SQ8 layout of a vector index (docs/FORMAT.md, "Quantisation
+/// sections"): squared code norms stored (L2), vectors marked for exact
+/// scoring, and whether the codes were given up as too coarse.
+fn sq8_layout(c: &Container) -> Result<Value> {
+  use muninn::core::container::tag;
+  let qsq = c.section(tag("qsq"))?.len() / 4;
+  let exact: u32 = match c.try_section(tag("qexact")) {
+    Some(r) => r.cast::<u64>()?.iter().map(|w| w.count_ones()).sum(),
+    None => 0,
+  };
+  let coarse = match c.try_section(tag("qcoarse")) {
+    Some(r) => r.read::<u64>(0)?,
+    None => 0,
+  };
+  Ok(json!({"qsq": qsq, "qexact_bits": exact, "qcoarse": coarse}))
+}
+
+/// Posting descriptors of a payload index (docs/FORMAT.md, section 10)
+/// holding documents, by form: sorted id lists and bitsets.
+fn pindex_postings(c: &Container) -> Result<(u64, u64)> {
+  use muninn::core::container::tag;
+  let (mut lists, mut bitsets) = (0, 0);
+  let mut count = |off: u64, n: u64| {
+    if n > 0 {
+      if off >> 63 == 1 {
+        bitsets += 1;
+      } else {
+        lists += 1;
+      }
+    }
+  };
+  let fields = c.section(tag("fields"))?;
+  for (i, f) in fields.cast::<u64>()?.chunks_exact(12).enumerate() {
+    for d in [3, 5, 7] {
+      count(f[d], f[d + 1]);
+    }
+    if let Some(r) = c.try_section(tag(&format!("D{i:04x}"))) {
+      for d in r.cast::<u64>()?.chunks_exact(2) {
+        count(d[0], d[1]);
+      }
+    }
+  }
+  Ok((lists, bitsets))
 }
 
 /// A WAL segment: header version, record count and the record format

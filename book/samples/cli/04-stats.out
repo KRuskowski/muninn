@@ -1,0 +1,33 @@
+{
+  "collections": {
+    "docs": {
+      "schema": {
+        "analyzer": {
+          "english_stop_words": false,
+          "fold_diacritics": false,
+          "max_token_bytes": 255,
+          "stemmer": "none"
+        },
+        "filterable": [{"kind": "keyword", "name": "lang"}, {"kind": "integer", "name": "year"}],
+        "text_fields": ["title"],
+        "vector": {
+          "dim": 3,
+          "index": {"ef_construction": 200, "kind": "hnsw", "m": 16},
+          "metric": "cosine",
+          "quantization": "none"
+        }
+      },
+      "stats": {
+        "checkpoint_lsn": 1,
+        "deleted_docs": 0,
+        "durable_lsn": 1,
+        "last_lsn": 1,
+        "live_docs": 5,
+        "memtable_docs": 0,
+        "pending_flushes": 0,
+        "segments": [{"deleted": 0, "docs": 5, "id": 1, "vector_index": "flat"}]
+      }
+    }
+  },
+  "unavailable": {}
+}

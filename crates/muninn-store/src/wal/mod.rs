@@ -32,7 +32,11 @@
 //! validation. The file is truncated there and any later segments are set
 //! aside (renamed to `*.wal.discarded`), so the log is always a gap-free
 //! prefix of what was written (point-in-time recovery). A partially written
-//! tail, the normal result of a crash, is therefore never an error.
+//! tail, the normal result of a crash, is therefore never an error. A
+//! segment whose header is damaged is emptied only if it is no longer than
+//! a header (a creation torn by a crash); a longer one holds records and is
+//! set aside like the segments after it, so the loss is reported in
+//! [`Recovery::discarded`].
 
 mod format;
 
@@ -684,11 +688,25 @@ impl Wal {
         });
         let header = match header {
           Ok(h) => h,
-          Err(reason) => {
-            // Unusable header: keep the file as an empty segment (its name
-            // still fixes its first LSN) and drop everything after it.
+          Err(mut reason) => {
+            // Unusable header: start an empty segment under the same name
+            // (it still fixes the first LSN) and drop everything after it.
+            // A file no longer than a header is a creation the crash tore,
+            // holding no records. A longer one holds records behind a
+            // damaged header: set it aside, never empty it, so the cut is
+            // reported (`Recovery::discarded`) and the records kept for
+            // analysis.
             let len = bytes.len() as u64;
             drop(region);
+            if len > HEADER_LEN as u64 {
+              let mut aside = seg.path.clone().into_os_string();
+              aside.push(DISCARDED_SUFFIX);
+              let aside = PathBuf::from(aside);
+              rename(&seg.path, &aside)?;
+              reason =
+                format!("{reason}; file set aside as {}", aside.display());
+              report.discarded.push(aside);
+            }
             let prev = prev_end.unwrap_or(seg.first_lsn - 1);
             reinit_segment(&seg.path, seg.first_lsn, prev)?;
             report.truncated = Some(Truncation {
@@ -1104,9 +1122,13 @@ fn create_dir_durably(dir: &Path, counters: &Counters) -> Result<()> {
   Ok(())
 }
 
-/// Rewrites a segment as just its header.
+/// Rewrites (or creates) a segment as just its header.
 fn reinit_segment(path: &Path, first_lsn: Lsn, prev_lsn: Lsn) -> Result<()> {
-  let mut f = OpenOptions::new().write(true).open(path)?;
+  let mut f = OpenOptions::new()
+    .write(true)
+    .create(true)
+    .truncate(true)
+    .open(path)?;
   f.set_len(0)?;
   f.write_all(&encode_header(SegmentHeader {
     first_lsn,

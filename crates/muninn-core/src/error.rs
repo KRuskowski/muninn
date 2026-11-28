@@ -47,12 +47,27 @@ impl Error {
   }
 
   /// An [`Error::Unsupported`] for a file of `kind` (for example
-  /// `"hnsw"`) at format `version`, when this build reads versions up to
-  /// `newest`.
+  /// `"manifest"`) at format `version`, when this build reads versions up
+  /// to `newest` and the file's checksum is intact.
   pub fn newer_format(kind: &str, version: u32, newest: u32) -> Self {
     Self::Unsupported(format!(
       "{kind} format version {version} is newer than this version of \
        muninn can read (up to {newest}); it was written by a newer muninn"
+    ))
+  }
+
+  /// Like [`Error::newer_format`], for a file whose checksum was not
+  /// verified (large files are not read completely on open), so the
+  /// version field itself may be damaged.
+  pub fn newer_format_unverified(
+    kind: &str,
+    version: u32,
+    newest: u32,
+  ) -> Self {
+    Self::Unsupported(format!(
+      "{kind} format version {version} is newer than this version of \
+       muninn can read (up to {newest}): the file was written by a newer \
+       muninn, or it is damaged"
     ))
   }
 }

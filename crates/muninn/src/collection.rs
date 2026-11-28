@@ -637,6 +637,11 @@ impl Core {
       Error::corrupt(format!("{} has no manifest", dir.display()))
     })?;
     let schema = Schema::from_stored(&m.schema)?;
+    for r in store.retained() {
+      for e in &r.segments {
+        crate::segment::check_roles(e, &schema)?;
+      }
+    }
     remove_uncommitted(dir, m.next_segment_id)?;
     store.gc(true, &[])?;
     let mut views = Vec::with_capacity(m.segments.len() + 1);

@@ -345,7 +345,11 @@ impl TextIndex {
       return Err(Error::corrupt("not a text index file"));
     }
     if c.version() > TEXT_VERSION {
-      return Err(Error::newer_format("text index", c.version(), TEXT_VERSION));
+      return Err(Error::newer_format_unverified(
+        "text index",
+        c.version(),
+        TEXT_VERSION,
+      ));
     }
     if !(TEXT_MIN_VERSION..=TEXT_VERSION).contains(&c.version()) {
       return Err(Error::corrupt(format!(

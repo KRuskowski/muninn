@@ -13,8 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The supported platforms (x86-64 Linux and Windows, ARM64 Linux),
-        # plus AArch64 macOS, which is not supported but exercises NEON.
+        # The supported platforms: x86-64 Linux and Windows, ARM64 Linux
+        # (NEON). macOS is not supported (docs/COMPATIBILITY.md).
         # `require_isa` makes the muninn-simd tests fail if that SIMD path
         # is unavailable, so a job can never pass by testing scalar only.
         include:
@@ -23,8 +23,6 @@ jobs:
           - os: windows-latest
             require_isa: avx2
           - os: ubuntu-24.04-arm
-            require_isa: neon
-          - os: macos-latest
             require_isa: neon
     runs-on: ${{ matrix.os }}
     env:
@@ -37,11 +35,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
       # `-D warnings` also makes the workspace's `missing_docs` lint fatal.
+      # The API docs build with `-D warnings` in docs.yml.
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
-      - run: cargo doc --workspace --no-deps
-        env:
-          RUSTDOCFLAGS: -D warnings
 
   # The minimum supported Rust version (`rust-version` in Cargo.toml) builds
   # every published crate (see docs/COMPATIBILITY.md).

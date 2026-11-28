@@ -1,32 +1,98 @@
 //! muninn: an embedded vector database and full-text search engine.
 //!
-//! ```no_run
-//! use muninn::{Database, Document, FieldSpec, Filter, Metric, Options,
-//!              Query, Schema, VectorField};
+//! muninn stores documents that carry a vector, text fields and a JSON
+//! payload in a local directory, and finds them by vector similarity, by
+//! keyword relevance (BM25), or by both at once (hybrid search), with
+//! filters on payload fields. It runs inside your process; every write
+//! goes to a write-ahead log first.
+//!
+//! The package is published as `muninn-db` and imported as `muninn`:
+//!
+//! ```toml
+//! [dependencies]
+//! muninn-db = "1"
+//! ```
+//!
+//! The [user guide](https://kruskowski.github.io/muninn/) explains the
+//! concepts, tuning and operations; `crates/muninn/examples/` in the
+//! repository holds complete programs.
+//!
+//! # Example
+//!
+//! ```
+//! use muninn::{
+//!   Database, Document, FieldSpec, Filter, Metric, Options, Query, Schema,
+//!   VectorField,
+//! };
 //! use serde_json::json;
 //!
 //! # fn main() -> muninn::Result<()> {
-//! let db = Database::open("data", Options::default())?;
+//! # let dir = std::env::temp_dir()
+//! #   .join(format!("muninn-doc-lib-{}", std::process::id()));
+//! # let _ = std::fs::remove_dir_all(&dir);
+//! // A database is a directory; a collection has a fixed schema.
+//! let db = Database::open(&dir, Options::default())?;
 //! let docs = db.create_collection(
 //!   "docs",
 //!   Schema::vector(VectorField::hnsw(3, Metric::Cosine))
-//!     .with_text_fields(["title"])
-//!     .with_filterable(FieldSpec::keyword("lang")),
+//!     .text_fields(["title"])
+//!     .filterable(FieldSpec::keyword("lang")),
 //! )?;
-//! docs.upsert(&[Document::new("a")
-//!   .vector(vec![0.1, 0.2, 0.3])
-//!   .text("title", "an embedded database")
-//!   .payload(json!({"lang": "en"}))])?;
+//!
+//! // Each upsert is one atomic batch, searchable and on disk on return.
+//! docs.upsert(&[
+//!   Document::new("a")
+//!     .vector([0.9, 0.1, 0.0])
+//!     .text("title", "an embedded database")
+//!     .payload(json!({"lang": "en"})),
+//!   Document::new("b")
+//!     .vector([0.1, 0.9, 0.0])
+//!     .text("title", "eine Datenbank")
+//!     .payload(json!({"lang": "de"})),
+//! ])?;
+//!
+//! // Vector and keyword search at once, only English documents.
 //! let hits = docs.search(
-//!   &Query::hybrid(vec![0.1, 0.2, 0.3], "database")
+//!   &Query::hybrid([1.0, 0.0, 0.0], "database")
 //!     .k(10)
 //!     .filter(Filter::eq("lang", "en"))
 //!     .with_payload(true),
 //! )?;
-//! # let _ = hits;
+//! assert_eq!(hits.len(), 1);
+//! assert_eq!(hits[0].id, "a".into());
+//! # drop(docs);
+//! # drop(db);
+//! # let _ = std::fs::remove_dir_all(&dir);
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! # Main types
+//!
+//! - [`Database`]: a directory of collections, open in one process at a
+//!   time. [`Options`] sets [`Durability`], memory limits and background
+//!   merging for all of them.
+//! - [`Collection`]: a cheap, cloneable handle used from any number of
+//!   threads: [`Collection::upsert`], [`Collection::delete`],
+//!   [`Collection::get`], [`Collection::search`], [`Collection::flush`],
+//!   [`Collection::compact`] and [`Collection::stats`].
+//! - [`Schema`]: what a collection's documents contain, fixed at
+//!   creation: a [`VectorField`] (dimensions, [`Metric`], [`IndexKind`],
+//!   [`Quantization`]), text fields with an [`AnalyzerConfig`], and
+//!   filterable payload fields ([`FieldSpec`]).
+//! - [`Document`]: an [`Id`] (a number or a string), a vector, text
+//!   fields and a JSON payload.
+//! - [`Query`]: a vector, keyword or hybrid search with `k`, a payload
+//!   [`Filter`], an [`IdFilter`], [`Fusion`] for hybrid results and
+//!   tuning parameters; it returns [`SearchHit`]s, best first.
+//! - [`Error`]: every failure. It is non-exhaustive: match it with a
+//!   catch-all arm.
+//!
+//! The component crates are re-exported as [`muninn::core`](crate::core),
+//! [`muninn::simd`](crate::simd), [`muninn::vector`](crate::vector),
+//! [`muninn::text`](crate::text), [`muninn::filter`](crate::filter) and
+//! [`muninn::store`](crate::store) for advanced use, such as using an
+//! index on its own.
 //!
 //! # How it works
 //!
@@ -39,6 +105,10 @@
 //! background too. Searches run on an immutable snapshot, in parallel
 //! over all parts, and never block or get blocked by flushes and merges.
 //! See `docs/ARCHITECTURE.md` for the design.
+
+// Every public item is documented. A warning locally; CI and
+// scripts/check.sh run clippy with `-D warnings`, which makes it an error.
+#![warn(missing_docs)]
 
 mod arena;
 mod codec;

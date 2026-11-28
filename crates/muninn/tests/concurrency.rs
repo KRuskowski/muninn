@@ -143,8 +143,8 @@ fn readers_writers_flushes_and_merges_run_together() {
     // cannot happen).
     .max_pending_flushes(16);
   let db = Database::open(dir.path(), opts.clone()).unwrap();
-  let schema = Schema::vector(VectorField::hnsw(DIM, Metric::L2))
-    .with_text_fields(["body"]);
+  let schema =
+    Schema::vector(VectorField::hnsw(DIM, Metric::L2)).text_fields(["body"]);
   let c = db.create_collection("c", schema).unwrap();
   let stop = Arc::new(AtomicBool::new(false));
   let reads = Arc::new(AtomicU64::new(0));

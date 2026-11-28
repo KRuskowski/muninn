@@ -93,7 +93,7 @@ fn main() {
     .find(|p| p.extension().is_some_and(|e| e == "vec"))
     .expect("segment vector file");
   let raw = HnswIndex::open(map_file(&vec_file).unwrap()).unwrap();
-  let params = SearchParams::new(10).with_ef(ef);
+  let params = SearchParams::new(10).ef(ef);
   let engine = |q: &[f32]| {
     std::hint::black_box(
       c.search(&Query::vector(q.to_vec()).k(10).ef(ef)).unwrap(),
@@ -149,7 +149,7 @@ fn compare_fresh(
   let fresh = HnswIndex::build(
     dim,
     Metric::L2,
-    HnswParams::default().with_m(16).with_ef_construction(200),
+    HnswParams::default().m(16).ef_construction(200),
     base,
   )
   .unwrap();

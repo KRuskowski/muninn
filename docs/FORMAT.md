@@ -36,6 +36,17 @@ Every reader treats a version **above** the newest it knows as a file from a new
 
 There is no database-level or collection-level version file. Versioning is per file only.
 
+## Frozen for 1.x
+
+Version detection relies on parts that never change within 1.x, so that every 1.x release can recognise a file from a later one:
+
+- the container header (magic `MUNINN\0\x01` at bytes 0..8, kind tag at 8..16, `u32` version at 16..20), the footer (table offset, section count, CRC-32C at bytes 12..16, magic at 56..64), the section table entry layout and the CRC-32C variant and coverage (section 1);
+- the WAL segment header: magic `MUNWAL\0\x01` at bytes 0..8, `u32` version at 8..12, header CRC-32C at 12..16 over bytes 0..12 and 16..32 (section 3);
+- the first byte of every WAL record payload and of every stored record, which is its format;
+- the manifest's container kind `"manifest"`, its single `json` section, and the `"format"` key of the schema JSON.
+
+A change to any of these would make files of the new layout look damaged to older releases (which would then fall back or cut the log), so it can only come with a major release.
+
 ## 1. The container format
 
 Every index, id map, payload, tombstone and manifest file is a container (`crates/muninn-core/src/container.rs`). WAL segments are not.
@@ -146,6 +157,8 @@ The collection directory has no `LOCK` file in the engine: only the database roo
 
 Which files a segment has (`crates/muninn/src/segment.rs`):
 
+The engine knows exactly these roles; any other role in a manifest (or `vectors`, `pindex` or `text:<field>` where the schema has no such part) is `Error::Unsupported`, checked before garbage collection runs, so a file named by a newer muninn is never deleted.
+
 | role key in manifest | file written | present when | container |
 |---|---|---|---|
 | `vectors` | `seg-<id>.vec` | schema has a vector field | `"flat"` or `"hnsw"`; the reader dispatches on the kind tag |
@@ -208,7 +221,7 @@ A segment is closed and a new one started when the next write would take it past
 `Wal::recover(dir, opts, from, replay)`:
 
 1. List segments sorted by `first_lsn`. Segments wholly below `from` (all but the last segment with `first_lsn <= from`) are not read at all.
-2. For each remaining segment in order: decode the header. A header with the right magic and a matching CRC but a version above `SEGMENT_VERSION` was written by a newer muninn: recovery fails with `Error::Unsupported` before changing any file. Otherwise, if the header is unusable (short, bad magic, bad CRC, unknown version, or `first_lsn` differing from the name), the file is rewritten as just a fresh header (its name fixes `first_lsn`; `prev_lsn` = end of the log so far), and the log is cut after it.
+2. For each remaining segment in order: decode the header. A header with the right magic and a matching CRC but a version above `SEGMENT_VERSION` was written by a newer muninn: recovery fails with `Error::Unsupported` before changing any file. Otherwise, if the header is unusable (short, bad magic, bad CRC, unknown version, or `first_lsn` differing from the name), the log is cut there and a fresh segment holding just a header takes the file's name (its name fixes `first_lsn`; `prev_lsn` = end of the log so far). A file no longer than a header (32 bytes) is a creation torn by a crash and holds no records: it is simply rewritten. A longer file holds records behind a damaged header: it is first renamed to `<name>.discarded` and listed in `Recovery::discarded`, never emptied, so the engine refuses the collection with `WAL-DAMAGED` instead of losing the records silently.
 3. If the previous segment was read and this header's `prev_lsn` differs from the previous segment's last LSN, the log is cut at the end of the previous segment ("lost records").
 4. Scan records. Each record must have a complete 8-byte header, `len <= 2^30`, a complete payload and a matching masked CRC; and its LSN must not exceed `MAX_LSN`. The first record that fails stops the scan; the file is truncated to the end of the last valid record and fsynced, and the log is cut there. Valid records with `lsn >= from` are passed to `replay`; records below `from` are still CRC-checked but not passed.
 5. After a cut, every later segment is renamed to `<name>.discarded` and the directory is fsynced. The log is therefore always a gap-free prefix of what was written.
@@ -256,7 +269,7 @@ The `stored` part of a logged document, kept verbatim behind a one-byte format t
 stored_record = 0x01 stored
 ```
 
-It is what the `.docs` file holds per document (section 6) and what `get` decodes. Trailing bytes are an error. A format byte above 1 is `Error::Unsupported`.
+It is what the `.docs` file holds per document (section 6) and what `get` decodes. Trailing bytes are an error. A format byte above 1 is `Error::Unsupported` (reported when that document is read; records are not checked at open). A new stored record format must therefore come with a new `PAYLOAD_VERSION`, so that older versions refuse the segment when they open it.
 
 ## 4. Manifest
 
@@ -268,7 +281,7 @@ It is what the `.docs` file holds per document (section 6) and what `get` decode
 
 The checksum is verified on every load, and the JSON's `generation` must equal the generation in the file name.
 
-JSON object (field order as written; serde ignores unknown keys on read):
+JSON object (field order as written). A key not listed here, at the top level or in a segment entry, makes the load fail with `Error::Unsupported`: the checksum is intact, so it was written by a newer muninn, and ignoring it would drop it at the next commit.
 
 | key | type | meaning |
 |---|---|---|
@@ -648,5 +661,5 @@ The rules for changing a format within 1.x are in `docs/COMPATIBILITY.md`. What 
 Caveats visible in the code:
 
 - Optional sections are detected by presence, not by version, in the flat and HNSW readers, so the version number does not fully identify the layout (HNSW v3 exists with and without `qexact`/`qcoarse`). Within 1.x, a new section is introduced with a version bump.
-- Schema JSON rejects unknown keys; manifest JSON ignores them. A 1.x version that adds manifest keys older versions must not drop (they rewrite the manifest on every flush) bumps `MANIFEST_VERSION`.
+- Schema JSON and manifest JSON reject unknown keys, and the engine rejects unknown segment file roles (all as `Error::Unsupported`), so additions there are refused by older versions instead of being dropped at their next commit and garbage collection. A 1.x version that adds one should still bump the version it belongs to, so the error names the format.
 - The text index records the analyzer settings but not the analysis itself (tokenisation rules, Unicode tables, stop words, stemmer). Changing what an existing setting does would silently mismatch existing indexes, so it needs a new setting value or a new text format version.

@@ -18,8 +18,8 @@ const DIM: usize = 4;
 
 fn schema() -> Schema {
   Schema::vector(VectorField::flat(DIM, Metric::L2))
-    .with_text_fields(["t"])
-    .with_filterable(FieldSpec::keyword("tag"))
+    .text_fields(["t"])
+    .filterable(FieldSpec::keyword("tag"))
 }
 
 fn doc(id: u64, v: u64) -> Document {

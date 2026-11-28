@@ -16,8 +16,8 @@ use std::path::Path;
 
 use common::{TestDir, copy_dir, files_with_prefix};
 use golden::{
-  describe, doc_to_json, generate, golden_dirs, hit_to_json, id_from_json,
-  list_files, query_from_json, read_json, read_options,
+  describe, doc_to_json, doc_vector, generate, golden_dirs, hit_to_json,
+  id_from_json, list_files, query_from_json, read_json, read_options,
 };
 use muninn::{Collection, Database, Document, Error, Options, Schema};
 use serde_json::{Value, json};
@@ -135,11 +135,7 @@ fn same_doc(got: &Value, want: &Value, vectors: Vectors) -> bool {
   if got.is_null() || want.is_null() {
     return got.is_null() && want.is_null();
   }
-  let vec = |v: &Value| -> Option<Vec<f32>> {
-    v.as_array()
-      .map(|a| a.iter().map(|x| x.as_f64().unwrap() as f32).collect())
-  };
-  let same_vectors = match (vec(&got["vector"]), vec(&want["vector"])) {
+  let same_vectors = match (doc_vector(got), doc_vector(want)) {
     (None, None) => true,
     (Some(g), Some(w)) => {
       g.len() == w.len()
@@ -256,12 +252,8 @@ fn golden_databases_take_writes_compact_and_reopen() {
         // deletion of the last live one.
         let (_, first) = docs.iter().find(|d| !d.1.is_null()).unwrap().clone();
         let mut d = Document::new("compat-new");
-        if let Some(v) = first["vector"].as_array() {
-          d = d.vector(
-            v.iter()
-              .map(|x| x.as_f64().unwrap() as f32)
-              .collect::<Vec<_>>(),
-          );
+        if let Some(v) = doc_vector(&first) {
+          d = d.vector(v);
         }
         for (f, t) in first["text"].as_object().unwrap() {
           d = d.text(f, t.as_str().unwrap());
@@ -317,20 +309,29 @@ fn golden_databases_take_writes_compact_and_reopen() {
           .take(kept.len())
           .cloned()
           .collect();
-        assert_eq!(got_kept, kept, "{ctx}: query {query}");
+        // The copy can take one of the k places.
+        assert!(got_kept.len() + 1 >= kept.len(), "{ctx}: {got:?}");
+        assert_eq!(got_kept, kept[..got_kept.len()], "{ctx}: query {query}");
       }
     }
   }
 }
 
-/// The formats a `files.json` covers: `<kind>@<version>` per file, plus
-/// the record formats inside log and payload files and the schema
-/// format inside manifests.
+/// The formats a `files.json` covers: `<kind>@<version>` per file with
+/// its section tags (a section added without a version bump changes
+/// them), the segment file roles inside manifests, the record formats
+/// inside log and payload files and the schema format.
 fn formats(files: &Value) -> BTreeSet<String> {
   let mut out = BTreeSet::new();
   for f in files.as_array().unwrap() {
     let kind = f["kind"].as_str().unwrap();
     out.insert(format!("{kind}@{}", f["version"]));
+    if let Some(s) = f.get("sections") {
+      out.insert(format!("{kind}@{} sections {s}", f["version"]));
+    }
+    if let Some(r) = f["facts"].get("roles") {
+      out.insert(format!("{kind}@{} roles {r}", f["version"]));
+    }
     for r in f["facts"]["record_formats"]
       .as_array()
       .into_iter()
@@ -364,6 +365,87 @@ fn this_version_writes_the_formats_of_the_newest_golden_directory() {
      the result (see docs/COMPATIBILITY.md)",
     rel(&newest)
   );
+}
+
+/// Every layout the formats allow is present in the newest golden
+/// directory, so its guard covers them: text postings with full blocks
+/// ("lanes"), skip records and impacts; payload postings both as sorted
+/// lists and as bitsets; id maps with numeric, string and mixed ids;
+/// flat and HNSW indexes without compression, with SQ8 and with binary
+/// codes; SQ8 with stored code norms (L2), with marked vectors and given
+/// up as coarse; tombstones; a log with records; every segment role.
+#[test]
+fn the_newest_golden_directory_covers_every_layout() {
+  let g = golden_dirs().pop().unwrap();
+  let files = read_json(&g.join("files.json"));
+  let files = files.as_array().unwrap();
+  let of = |kind: &str| -> Vec<&Value> {
+    files.iter().filter(|f| f["kind"] == kind).collect()
+  };
+  let has = |kind: &str, what: &str, p: &dyn Fn(&Value) -> bool| {
+    assert!(
+      of(kind).iter().any(|f| p(f)),
+      "{}: no {kind} file {what}",
+      rel(&g)
+    );
+  };
+  let sections = |f: &Value| -> Vec<String> {
+    f["sections"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|s| s.as_str().unwrap().to_string())
+      .collect()
+  };
+  let n = |f: &Value, k: &str| f["facts"][k].as_u64().unwrap_or(0);
+  has("text", "with skip records (full blocks)", &|f| {
+    n(f, "num_skips") > 0
+  });
+  has("pindex", "with list postings", &|f| {
+    n(f, "list_postings") > 0
+  });
+  has("pindex", "with bitset postings", &|f| {
+    n(f, "bitset_postings") > 0
+  });
+  has("idmap", "with mixed ids", &|f| {
+    sections(f).contains(&"is_str".to_string())
+  });
+  has("idmap", "with numeric ids only", &|f| {
+    let s = sections(f);
+    s.contains(&"fwd_u64".to_string()) && !s.contains(&"str_off".to_string())
+  });
+  has("idmap", "with string ids only", &|f| {
+    let s = sections(f);
+    s.contains(&"str_off".to_string()) && !s.contains(&"fwd_u64".to_string())
+  });
+  for kind in ["hnsw", "flat"] {
+    for q in 0..3 {
+      has(kind, &format!("with quantization {q}"), &|f| {
+        n(f, "quantization") == q
+      });
+    }
+  }
+  for k in ["qsq", "qexact_bits", "qcoarse"] {
+    assert!(
+      of("hnsw")
+        .iter()
+        .chain(of("flat").iter())
+        .any(|f| f["facts"]["sq8"][k].as_u64() > Some(0)),
+      "{}: no SQ8 index with {k}",
+      rel(&g)
+    );
+  }
+  has("tomb", "with deletes", &|f| n(f, "deleted") > 0);
+  has("wal", "with records", &|f| n(f, "records") > 0);
+  let roles: BTreeSet<String> = of("manifest")
+    .iter()
+    .flat_map(|f| f["facts"]["roles"].as_array().unwrap().iter())
+    .map(|r| r.as_str().unwrap().split(':').next().unwrap().to_string())
+    .collect();
+  let want: BTreeSet<String> = ["docs", "ids", "pindex", "text", "vectors"]
+    .map(String::from)
+    .into();
+  assert_eq!(roles, want, "{}: segment roles", rel(&g));
 }
 
 /// Sets the format version of container file `p` and fixes its footer
@@ -459,6 +541,94 @@ fn data_from_a_newer_version_is_refused_and_left_alone() {
       assert!(&after[f] == b, "{target}: {f} was changed");
     }
   }
+}
+
+/// One flipped bit in the header of a log segment that holds records
+/// must stop the collection from opening (`WAL-DAMAGED`), not drop the
+/// segment's records silently. Before, the segment was emptied and the
+/// collection opened without them (articles: 378 documents became 331).
+#[test]
+fn damaged_log_segment_header_is_reported_not_dropped() {
+  for g in golden_dirs() {
+    let files = read_json(&g.join("files.json"));
+    let damaged: BTreeSet<String> = files
+      .as_array()
+      .unwrap()
+      .iter()
+      .filter(|f| {
+        f["kind"] == "wal" && f["facts"]["records"].as_u64() > Some(0)
+      })
+      .map(|f| {
+        f["path"]
+          .as_str()
+          .unwrap()
+          .split('/')
+          .nth(1)
+          .unwrap()
+          .into()
+      })
+      .collect();
+    assert!(!damaged.is_empty(), "{}: no log with records", rel(&g));
+    let dir = TestDir::new("golden-wal-header");
+    copy_dir(&g.join("db"), dir.path());
+    for f in files.as_array().unwrap() {
+      let path = f["path"].as_str().unwrap();
+      if f["kind"] == "wal" && f["facts"]["records"].as_u64() > Some(0) {
+        let p = dir.path().join(path);
+        let mut b = std::fs::read(&p).unwrap();
+        b[20] ^= 0x04;
+        std::fs::write(&p, b).unwrap();
+      }
+    }
+    let db = Database::open(dir.path(), read_options()).unwrap();
+    let expected = read_json(&g.join("expected.json"));
+    for name in expected["collections"].as_object().unwrap().keys() {
+      let ctx = format!("{}/{name}", rel(&g));
+      match db.collection(name) {
+        Ok(c) => {
+          assert!(!damaged.contains(name), "{ctx}: opened with a damaged log");
+          check_docs(&c, &recorded_docs(&g, name), Vectors::Exact, &ctx);
+        }
+        Err(e) => {
+          assert!(damaged.contains(name), "{ctx}: {e}");
+          assert!(e.to_string().contains("damaged"), "{ctx}: {e}");
+          let marker = dir.path().join("collections").join(name);
+          assert!(marker.join("WAL-DAMAGED").exists(), "{ctx}");
+        }
+      }
+    }
+  }
+}
+
+/// A segment file role this version does not know (written by a newer
+/// muninn into an intact manifest) refuses the collection and keeps the
+/// file. Before, the role was ignored: the collection opened, and the next
+/// compaction and garbage collection deleted the file.
+#[test]
+fn unknown_segment_file_roles_are_refused_and_kept() {
+  let g = golden_dirs().pop().unwrap();
+  let dir = TestDir::new("golden-role");
+  copy_dir(&g.join("db"), dir.path());
+  let cdir = dir.path().join("collections").join("articles");
+  let newest = files_with_prefix(&cdir, "MANIFEST-").pop().unwrap();
+  let mut m =
+    muninn::store::Manifest::decode(muninn::store::map_file(&newest).unwrap())
+      .unwrap();
+  let seg = m.segments[0].id;
+  let extra = format!("seg-{seg:010}.sparse");
+  m.segments[0].files.insert("sparse".into(), extra.clone());
+  let bytes = m.encode().unwrap();
+  std::fs::write(&newest, bytes).unwrap();
+  std::fs::write(cdir.join(&extra), b"from a newer muninn").unwrap();
+  {
+    let db = Database::open(dir.path(), read_options()).unwrap();
+    match db.collection("articles") {
+      Err(Error::Unsupported(m)) => assert!(m.contains("sparse"), "{m}"),
+      other => panic!("{other:?}"),
+    }
+    assert!(db.collection("notes").is_ok());
+  }
+  assert!(cdir.join(&extra).exists(), "the newer file was deleted");
 }
 
 /// `Error::Unsupported` reaches users of the engine as itself.

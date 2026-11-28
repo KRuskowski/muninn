@@ -367,8 +367,8 @@ pub fn schema_from_json(v: &Value) -> Result<Schema> {
     Some(v) => Schema::vector(v),
     None => Schema::text(Vec::<String>::new()),
   }
-  .with_text_fields(text_fields)
-  .with_analyzer(analyzer);
+  .text_fields(text_fields)
+  .analyzer(analyzer);
   s.filterable = filterable;
   s.validate()?;
   Ok(s)
