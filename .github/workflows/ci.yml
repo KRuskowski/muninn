@@ -32,7 +32,7 @@ jobs:
       MUNINN_TEST_REQUIRE_ISA: ${{ matrix.require_isa }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.120.0
+      - uses: dtolnay/rust-toolchain@1.91.0
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
@@ -48,7 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.120.0
+      - uses: dtolnay/rust-toolchain@1.89.0
       - uses: Swatinem/rust-cache@v2
       - run: cargo +1.89.0 check --workspace --exclude muninn-bench --all-targets
 
@@ -117,7 +117,7 @@ jobs:
       - uses: actions/checkout@v7
       # Components up front: rust-toolchain.toml asks for rustfmt and
       # clippy, and installing them mid-build races with cargo.
-      - uses: dtolnay/rust-toolchain@1.120.0
+      - uses: dtolnay/rust-toolchain@1.91.0
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2

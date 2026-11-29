@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v7
       # Components up front: rust-toolchain.toml asks for rustfmt and
       # clippy, and installing them mid-build races with cargo.
-      - uses: dtolnay/rust-toolchain@1.120.0
+      - uses: dtolnay/rust-toolchain@1.91.0
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
