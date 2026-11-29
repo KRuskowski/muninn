@@ -81,7 +81,19 @@ for t in "${targets[@]}"; do
   tail -n 3 "$work/logs/$t.log"
   if compgen -G "$work/artifacts/$t/*" > /dev/null; then
     failed+=("$t")
-    ls "$work/artifacts/$t"
+    # In -fork mode the inner process's output (the panic message) is
+    # lost. Replay each new input on its own and keep what it prints next
+    # to it; an input that runs clean then failed only in context.
+    for a in "$work/artifacts/$t"/*; do
+      case $a in *.log) continue ;; esac
+      [ -e "$a.log" ] && continue
+      set +e
+      RUST_BACKTRACE=1 timeout 300 "$bin/$t" "$a" > "$a.log" 2>&1
+      rc=$?
+      set -e
+      echo "== $(basename "$a"): replay exit $rc"
+      grep -E -A3 "panicked|ERROR|SUMMARY" "$a.log" | head -n 12 || true
+    done
   fi
 done
 if [ ${#failed[@]} -gt 0 ]; then
