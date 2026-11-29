@@ -824,3 +824,32 @@ fn idmap_seeded_writes_are_reproducible() {
   let f = FrozenIdMap::open(Region::copy_from(&a)).unwrap();
   assert_eq!(f.get_u64(1_000_003), Some(1));
 }
+
+#[test]
+fn shared_locks_exclude_the_writer_but_not_each_other() {
+  let d = TestDir::new("lock-shared");
+  // No lock file yet: nothing was ever opened for writing.
+  match DirLock::acquire_shared(d.path()).unwrap_err() {
+    Error::Io(e) => assert_eq!(e.kind(), std::io::ErrorKind::NotFound),
+    other => panic!("unexpected {other:?}"),
+  }
+  let writer = DirLock::acquire(d.path()).unwrap();
+  match DirLock::acquire_shared(d.path()).unwrap_err() {
+    Error::Io(e) => assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock),
+    other => panic!("unexpected {other:?}"),
+  }
+  drop(writer);
+  let before = std::fs::read(d.path().join("LOCK")).unwrap();
+  let a = DirLock::acquire_shared(d.path()).unwrap();
+  let b = DirLock::acquire_shared(d.path()).unwrap();
+  match DirLock::acquire(d.path()).unwrap_err() {
+    Error::Io(e) => assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock),
+    other => panic!("unexpected {other:?}"),
+  }
+  // Shared holders never write the lock file.
+  assert_eq!(std::fs::read(d.path().join("LOCK")).unwrap(), before);
+  drop(a);
+  assert!(DirLock::acquire(d.path()).is_err());
+  drop(b);
+  DirLock::acquire(d.path()).unwrap();
+}

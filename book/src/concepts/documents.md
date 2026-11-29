@@ -21,6 +21,8 @@ A document has:
 
 **Batch sizes.** Each batch costs one write to the log and, with the default durability, one disk flush. Batches of hundreds to thousands of documents load data much faster than single documents. Several threads writing at once share disk flushes, so total throughput grows with the number of writers. The HTTP bulk endpoint and `muninn import` split a stream of documents into batches of 1000 by themselves.
 
+**Deleting and writing in one batch.** `write(upserts, deletes)` deletes some documents and adds or replaces others as one atomic batch: a search sees all of it or none of it, and after a crash all of it is there or none of it. The deletes come first, so an id in both lists ends up with its new document. Older muninn releases cannot open a collection whose log still holds such a batch (they report it as data from a newer version); after a flush the log no longer holds it.
+
 ## Fetching
 
 `get` returns the current version of a document, or nothing if there is none. In a cosine collection the vector comes back normalised to length 1, because that is how it is stored. Over HTTP: `GET /v1/collections/{name}/documents/{id}`; an id made only of digits is read as a number, add `?id_type=string` to fetch the string id `"12"`.
@@ -32,6 +34,10 @@ A document has:
 ```rust,ignore
 {{#include ../../../crates/muninn/examples/documents.rs:delete}}
 ```
+
+## Listing
+
+`scan(filter)` returns every live document, or every one whose payload matches a [filter](filters.md), in the order they were written (a replaced document at the place of its last write). It reads one consistent state and loads all matches into memory at once, so use it for small collections or selective filters.
 
 A deleted or replaced document stops being found at once. Its space is reclaimed later, when background merging rewrites the part of the collection that held it; see [Segments, flushes and compaction](storage.md).
 

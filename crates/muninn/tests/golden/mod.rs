@@ -186,6 +186,9 @@ enum Step {
   /// Writes these documents again with different contents.
   Replace(std::ops::Range<u64>),
   Delete(Vec<u64>),
+  /// Deletes some documents and writes others again, in one combined
+  /// write (a WAL record of format 2).
+  Write(std::ops::Range<u64>, Vec<u64>),
   Flush,
 }
 
@@ -323,6 +326,7 @@ fn specs() -> Vec<Spec> {
         Delete(vec![0, 1, 2, 50]),
         Flush,
         Upsert(150..170),
+        Write(160..165, vec![151, 152]),
       ],
     },
   ]
@@ -850,6 +854,19 @@ pub fn generate(out: &Path) -> Result<()> {
             let ids: Vec<Id> =
               ids.iter().map(|&i| id_of(spec.shape, i)).collect();
             c.delete(&ids)?;
+          }
+          Step::Write(r, ids) => {
+            let docs: Vec<Document> = r
+              .clone()
+              .map(|i| {
+                let v = rev.entry(i).or_insert(0u64);
+                *v += 1;
+                doc(spec, i, *v)
+              })
+              .collect();
+            let ids: Vec<Id> =
+              ids.iter().map(|&i| id_of(spec.shape, i)).collect();
+            c.write(&docs, &ids)?;
           }
           Step::Flush => c.flush()?,
         }

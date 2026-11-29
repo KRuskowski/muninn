@@ -150,6 +150,7 @@ pub use options::Failpoint;
 pub use options::{Durability, Options};
 pub use query::{Fusion, Query};
 pub use schema::{FieldKind, FieldSpec, IndexKind, Schema, VectorField};
+pub use search::fuse;
 pub use types::{
   CollectionMetrics, CollectionStats, Document, Id, SearchHit, SegmentStats,
 };

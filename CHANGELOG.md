@@ -4,6 +4,12 @@ All notable changes to muninn are recorded here, written for people who use muni
 
 ## Unreleased
 
+- Several programs can now read the same database at once: `Database::open_read_only` opens it for reading only, alongside any number of other readers, and changes nothing on disk, so it also works on read-only folders and inside sandboxes that forbid writing. While any reader has the database open, opening it for writing fails with "already open", and the other way round.
+- Deleting some documents and adding or replacing others can now be done in one all-or-nothing step (`Collection::write`): searches and crash recovery see either the whole change or none of it. Data written this way uses a newer log format: muninn 1.0 cannot open a collection while its log still holds such a step (it reports the data as written by a newer version and leaves it untouched); once the collection has been flushed, 1.0 opens it again.
+- `Collection::scan` lists every document of a collection, or only those matching a filter, in the order they were written.
+- Keyword searches over several text fields can weight the fields: `Query::boost("title", 4.0)` makes a match in the title count four times as much as before.
+- Results of two separate searches, for example a vector search in one collection and a keyword search in another, can be combined exactly the way a hybrid search combines its two halves (`muninn::fuse`).
+
 ## 1.0.1 - 2026-11-28
 
 - The Python package is published on PyPI as `muninn-vectordb`: install it with `pip install muninn-vectordb`, and keep writing `import muninn_db`. PyPI refused the name `muninn-db` as too similar to an existing project, so 1.0.0 did not reach PyPI; 1.0.1 is the first version there. Nothing else changes: the Rust crate is still `muninn-db` on crates.io, and the downloads and Docker image are as in 1.0.0.

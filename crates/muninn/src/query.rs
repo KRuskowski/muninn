@@ -52,6 +52,8 @@ pub struct Query {
   pub(crate) vector: Option<Vec<f32>>,
   pub(crate) text: Option<String>,
   pub(crate) text_fields: Option<Vec<String>>,
+  /// Per-field multipliers of the BM25 score.
+  pub(crate) boosts: Vec<(String, f32)>,
   pub(crate) k: usize,
   pub(crate) ef: usize,
   pub(crate) rerank: usize,
@@ -68,6 +70,7 @@ impl Query {
       vector,
       text,
       text_fields: None,
+      boosts: Vec::new(),
       k: 10,
       ef: 0,
       rerank: 0,
@@ -130,6 +133,27 @@ impl Query {
   ) -> Self {
     self.text_fields = Some(fields.into_iter().map(Into::into).collect());
     self
+  }
+
+  /// Multiplies the BM25 score of text field `field` by `weight` (a
+  /// positive number; default 1) before each document's best field is
+  /// chosen, so a match in a title can count more than one in a body.
+  /// Setting a field again replaces its weight. Naming a field the
+  /// collection does not have fails the search with `InvalidArgument`.
+  pub fn boost(mut self, field: impl Into<String>, weight: f32) -> Self {
+    let field = field.into();
+    self.boosts.retain(|(f, _)| *f != field);
+    self.boosts.push((field, weight));
+    self
+  }
+
+  /// The boost of `field` (1 unless set).
+  pub(crate) fn boost_of(&self, field: &str) -> f32 {
+    self
+      .boosts
+      .iter()
+      .find(|(f, _)| f == field)
+      .map_or(1.0, |(_, w)| *w)
   }
 
   /// Only returns documents whose payload matches `f`. Fields must be

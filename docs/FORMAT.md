@@ -17,7 +17,7 @@ Conventions used throughout:
 | file | where | kind tag | constant | current version | oldest readable |
 |---|---|---|---|---|---|
 | WAL segment `wal/<lsn>.wal` | `crates/muninn-store/src/wal/format.rs` | magic `MUNWAL\0\x01` (not a container) | `muninn_store::wal::SEGMENT_VERSION` | 1 | 1 |
-| WAL record payload | `crates/muninn/src/codec.rs` | format byte | (engine private) | 1 | 1 |
+| WAL record payload | `crates/muninn/src/codec.rs` | format byte | (engine private) | 2 (only for combined writes; upserts and deletes alone stay 1) | 1 |
 | stored record (inside `.docs`) | `crates/muninn/src/codec.rs` | format byte | (engine private) | 1 | 1 |
 | manifest `MANIFEST-<gen>` | `crates/muninn-store/src/manifest.rs` | `"manifest"` | `muninn_store::MANIFEST_VERSION` | 1 | 1 |
 | schema JSON (inside manifest) | `crates/muninn/src/schema.rs` | `"format"` key | (engine private) | 1 | 1 |
@@ -237,14 +237,16 @@ The engine (`Core::open` in `crates/muninn/src/collection.rs`) calls `recover` w
 
 After a flush or merge commits, segments whose records are all below the oldest retained manifest's checkpoint are deleted (`Wal::truncate_before`).
 
-### WAL record payload (format 1)
+### WAL record payload (formats 1 and 2)
 
-`crates/muninn/src/codec.rs`. One `upsert` or `delete` call is one WAL record. Integers are `varint` unless stated otherwise.
+`crates/muninn/src/codec.rs`. One `upsert`, `delete` or `write` call is one WAL record. Integers are `varint` unless stated otherwise.
 
 ```text
 record  = format:u8 (=1)  op:u8  count:varint  entries
+        | format:u8 (=2)  op:u8 (=3)  ndel:varint  ndel × id  ndocs:varint  ndocs × doc
 op      = 1 upsert: count × doc
         | 2 delete: count × id
+        | 3 write (format 2 only): the ids are deleted, then the docs upserted, as one batch
 id      = 0x00 u64 (8 bytes, little-endian)
         | 0x01 len:varint bytes[len] (UTF-8)
 doc     = id  dim:varint  f32[dim] (little-endian)  stored
@@ -259,7 +261,9 @@ stored  = nfields:varint  nfields × { field:varint  len:varint  bytes[len] (UTF
 - Writers limit string ids to 64 KiB (`MAX_ID_BYTES`), payload nesting to 100 levels, and vectors to finite components with squared norm at most `f32::MAX / 4`; the decoder does not re-check these limits.
 - The decoder's varint reads at most 10 bytes and fails after that ("varint too long"). It does not reject a 10th byte with bits above bit 63 (they are silently dropped), unlike the text index's varint reader. Writers never produce such encodings.
 
-A format byte above 1 is `Error::Unsupported` (a record from a newer muninn; it aborts the open without changing the log). Any other format byte or op is `Error::Corrupt`.
+Format 2 exists only for op 3 (`Collection::write` with both deletes and upserts); ops 1 and 2 are always written as format 1, so a log without combined writes is unchanged from releases that knew only format 1, and a log with one is refused by them as newer data. Ops 1 and 2 under format 2, or op 3 under format 1, are `Error::Corrupt`. The bytes of a format 2 record are pinned by the unit test `write_record_bytes_are_frozen` in `codec.rs`.
+
+A format byte above 2 is `Error::Unsupported` (a record from a newer muninn; it aborts the open without changing the log). Any other format byte or op is `Error::Corrupt`.
 
 ### Stored record (format 1)
 

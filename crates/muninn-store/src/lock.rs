@@ -1,4 +1,4 @@
-//! Exclusive per-directory lock.
+//! Per-directory lock.
 //!
 //! A database or collection directory is opened for writing by at most one
 //! [`DirLock`] at a time, across processes and within one process. The
@@ -6,6 +6,11 @@
 //! ([`File::try_lock`]: `flock` on Unix, `LockFileEx` on Windows); the
 //! kernel releases it when the holder exits or crashes, so a stale lock
 //! file never blocks a restart.
+//!
+//! Readers that change nothing take a shared lock instead
+//! ([`DirLock::acquire_shared`]): any number of them at once, but never
+//! together with the writer. A shared lock opens the lock file for
+//! reading only, so it works where the directory is read-only.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Seek, SeekFrom, Write};
@@ -54,8 +59,7 @@ impl DirLock {
           std::io::Error::new(
             std::io::ErrorKind::WouldBlock,
             format!(
-              "{} is already open for writing by another muninn \
-               instance{holder}",
+              "{} is already open by another muninn instance{holder}",
               dir.display()
             ),
           )
@@ -68,6 +72,35 @@ impl DirLock {
     file.seek(SeekFrom::Start(0))?;
     writeln!(file, "{}", std::process::id())?;
     Ok(DirLock { _file: file, path })
+  }
+
+  /// Takes a shared lock on `dir` or fails immediately: any number of
+  /// shared holders may have the directory at once, but none while
+  /// [`DirLock::acquire`] holds it, and `acquire` fails while any shared
+  /// holder lives. The lock file is opened for reading only and never
+  /// written, so this works on a read-only directory.
+  ///
+  /// When the writer has the directory, the error is an I/O error of
+  /// kind [`std::io::ErrorKind::WouldBlock`]. A directory without a lock
+  /// file (never opened for writing) gives an I/O error of kind
+  /// [`std::io::ErrorKind::NotFound`].
+  pub fn acquire_shared(dir: &Path) -> Result<DirLock> {
+    let path = dir.join(LOCK_FILE);
+    let file = File::open(&path)?;
+    match file.try_lock_shared() {
+      Ok(()) => Ok(DirLock { _file: file, path }),
+      Err(TryLockError::Error(e)) => Err(e.into()),
+      Err(TryLockError::WouldBlock) => Err(
+        std::io::Error::new(
+          std::io::ErrorKind::WouldBlock,
+          format!(
+            "{} is already open for writing by another muninn instance",
+            dir.display()
+          ),
+        )
+        .into(),
+      ),
+    }
   }
 
   /// Path of the lock file.

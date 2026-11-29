@@ -176,6 +176,18 @@ fn text_fields(core: &Core, q: &Query) -> Result<Vec<usize>> {
   if q.text.is_none() {
     return Ok(Vec::new());
   }
+  for (name, w) in &q.boosts {
+    if core.schema.text_field(name).is_none() {
+      return Err(Error::invalid(format!(
+        "boost names unknown text field {name:?}"
+      )));
+    }
+    if !(w.is_finite() && *w > 0.0) {
+      return Err(Error::invalid(format!(
+        "boost of {name:?} must be a positive number, got {w}"
+      )));
+    }
+  }
   if core.schema.text_fields.is_empty() {
     return Err(Error::invalid("the collection has no text fields"));
   }
@@ -371,6 +383,7 @@ pub(crate) fn search(core: &Core, q: &Query) -> Result<Vec<SearchHit>> {
     };
     let mut best: HashMap<(u32, DocId), f32> = HashMap::new();
     for (f, stats, mem_hits) in &text_parts {
+      let boost = q.boost_of(&core.schema.text_fields[*f]);
       let segs: Vec<usize> = (0..v.nseg).collect();
       let per: Vec<Result<Vec<Cand>>> = fan_out(&segs, |i| {
         let seg = v.views[i].segment().expect("segment");
@@ -386,6 +399,11 @@ pub(crate) fn search(core: &Core, q: &Query) -> Result<Vec<SearchHit>> {
       }
       sort_cands(&mut all);
       all.truncate(side_k);
+      if boost != 1.0 {
+        for c in &mut all {
+          c.score *= boost;
+        }
+      }
       if text_parts.len() == 1 {
         return Ok(all);
       }
@@ -414,7 +432,7 @@ pub(crate) fn search(core: &Core, q: &Query) -> Result<Vec<SearchHit>> {
     (true, false) => (vector_part()?, Vec::new()),
     _ => (Vec::new(), text_part()?),
   };
-  let fused = fuse(q, &vc, &tc);
+  let fused = fuse_cands(q, &vc, &tc);
   resolve(&v, &fused, q.with_payload)
 }
 
@@ -444,7 +462,7 @@ type Rank = Option<(usize, f32)>;
 
 /// Combines the vector and text candidate lists (each best first) into
 /// the final top `q.k`.
-pub(crate) fn fuse(q: &Query, vc: &[Cand], tc: &[Cand]) -> Vec<Fused> {
+pub(crate) fn fuse_cands(q: &Query, vc: &[Cand], tc: &[Cand]) -> Vec<Fused> {
   let k = q.k;
   match (q.vector.is_some(), q.text.is_some()) {
     (true, false) | (false, true) => {
@@ -514,6 +532,69 @@ pub(crate) fn fuse(q: &Query, vc: &[Cand], tc: &[Cand]) -> Vec<Fused> {
   });
   out.truncate(k);
   out
+}
+
+/// Combines the hits of two separate searches, a vector search and a
+/// text search, exactly as a hybrid [`Query`] combines its two sides:
+/// see [`Fusion`]. Use it to fuse searches that one query cannot run
+/// together, for example over two collections or two databases. Each
+/// list must be best first; a document listed twice in one list counts
+/// at its first place. A hit's [`SearchHit::score`] is taken as that
+/// side's score, so pass the hits as the searches returned them. Returns
+/// at most `k` hits, best first, with `vector_score` and `text_score` set
+/// from the lists each document was found in and the payload of its
+/// first hit that carries one. Equal fused scores keep the order in
+/// which documents first appear, the vector list before the text list.
+pub fn fuse(
+  vector: &[SearchHit],
+  text: &[SearchHit],
+  fusion: Fusion,
+  k: usize,
+) -> Vec<SearchHit> {
+  let mut keys: HashMap<&Id, u32> = HashMap::new();
+  let mut first: Vec<&SearchHit> = Vec::new();
+  let mut lists: [Vec<Cand>; 2] = [Vec::new(), Vec::new()];
+  for (list, hits) in lists.iter_mut().zip([vector, text]) {
+    let mut seen = std::collections::HashSet::new();
+    for h in hits {
+      if !seen.insert(&h.id) {
+        continue;
+      }
+      let doc = *keys.entry(&h.id).or_insert_with(|| {
+        first.push(h);
+        first.len() as u32 - 1
+      });
+      list.push(Cand {
+        score: h.score,
+        view: 0,
+        doc,
+      });
+    }
+  }
+  let [vc, tc] = lists;
+  let q = Query::hybrid(Vec::<f32>::new(), String::new())
+    .k(k)
+    .fusion(fusion);
+  let payload_of = |id: &Id| {
+    vector
+      .iter()
+      .chain(text)
+      .filter(|h| &h.id == id)
+      .find_map(|h| h.payload.clone())
+  };
+  fuse_cands(&q, &vc, &tc)
+    .into_iter()
+    .map(|f| {
+      let id = first[f.cand.doc as usize].id.clone();
+      SearchHit {
+        payload: payload_of(&id),
+        id,
+        score: f.cand.score,
+        vector_score: f.vector,
+        text_score: f.text,
+      }
+    })
+    .collect()
 }
 
 /// Maps candidates to external ids (and payloads).
@@ -598,6 +679,71 @@ fn build_doc(
   Ok(doc)
 }
 
+/// Every live document passing `filter`, in write order (see
+/// [`crate::Collection::scan`]).
+pub(crate) fn scan(
+  core: &Core,
+  filter: Option<&muninn_filter::Filter>,
+) -> Result<Vec<Document>> {
+  if let Some(f) = filter {
+    core.filter_schema.check(f)?;
+  }
+  let mut q = Query::text(String::new());
+  q.filter = filter.cloned();
+  let (_, docs) = with_locked(core, |v, guards| {
+    let mut out = Vec::new();
+    for (i, w) in v.views.iter().enumerate() {
+      match (&w.src, &guards[i]) {
+        (Source::Mem(m), Some(g)) => {
+          let sel = select(&q, &SourceRef::Mem(g, w.len), None)?;
+          let sf = SourceFilter {
+            sel: &sel,
+            tomb: &w.tomb,
+            deleted: w.deleted,
+            len: w.len,
+          };
+          for d in 0..w.len {
+            if !sf.matches(d) {
+              continue;
+            }
+            let id = g
+              .ids
+              .external_id(d)
+              .ok_or_else(|| Error::corrupt("memtable doc without id"))?
+              .into_owned();
+            let vec = m.vectors.as_ref().map(|a| a.row(d as usize));
+            let rec = g
+              .stored
+              .get(d)
+              .ok_or_else(|| Error::corrupt("memtable doc without record"))?;
+            out.push(build_doc(core, &id, vec, rec)?);
+          }
+        }
+        (Source::Seg(seg), _) => {
+          let sel = select(&q, &SourceRef::Seg(seg), Some(seg))?;
+          let sf = SourceFilter {
+            sel: &sel,
+            tomb: &w.tomb,
+            deleted: w.deleted,
+            len: w.len,
+          };
+          for d in 0..w.len {
+            if !sf.matches(d) {
+              continue;
+            }
+            let id = seg.ids.external_id(d)?.into_owned();
+            let vec = seg.vectors.as_ref().map(|x| x.vector(d));
+            out.push(build_doc(core, &id, vec, seg.stored.get(d)?)?);
+          }
+        }
+        (Source::Mem(_), None) => unreachable!("memtables are locked"),
+      }
+    }
+    Ok(out)
+  })?;
+  Ok(docs)
+}
+
 pub(crate) fn get(core: &Core, id: &Id) -> Result<Option<Document>> {
   let (_, doc) = with_locked(core, |v, guards| {
     for (i, w) in v.views.iter().enumerate().rev() {
@@ -652,7 +798,7 @@ mod tests {
     // a: vector rank 1, text rank 3; b: vector rank 2 only; c: text 1,2.
     let vc = [c(0.9, 0, 1), c(0.8, 0, 2)];
     let tc = [c(5.0, 0, 3), c(4.0, 1, 0), c(3.0, 0, 1)];
-    let f = fuse(&q, &vc, &tc);
+    let f = fuse_cands(&q, &vc, &tc);
     let s = |key: (u32, DocId)| f.iter().find(|x| x.cand.key() == key).unwrap();
     let a = s((0, 1));
     assert!((a.cand.score - (1.0 / 61.0 + 1.0 / 63.0) as f32).abs() < 1e-7);
@@ -671,7 +817,7 @@ mod tests {
     // Same ranks on opposite sides: equal fused scores.
     let vc = [c(1.0, 2, 5), c(0.5, 0, 9)];
     let tc = [c(9.0, 1, 7), c(8.0, 0, 3)];
-    let f = fuse(&q, &vc, &tc);
+    let f = fuse_cands(&q, &vc, &tc);
     assert_eq!(ids(&f), vec![(1, 7), (2, 5), (0, 3), (0, 9)]);
   }
 
@@ -683,26 +829,26 @@ mod tests {
     });
     let vc = [c(10.0, 0, 1), c(0.0, 0, 2)];
     let tc = [c(2.0, 0, 2), c(1.0, 0, 3)];
-    let f = fuse(&q, &vc, &tc);
+    let f = fuse_cands(&q, &vc, &tc);
     let s = |d: DocId| f.iter().find(|x| x.cand.doc == d).unwrap().cand.score;
     assert_eq!(s(1), 0.25); // vector max, absent from text
     assert_eq!(s(2), 0.75); // vector min, text max
     assert_eq!(s(3), 0.0); // text min only
     assert_eq!(ids(&f), vec![(0, 2), (0, 1), (0, 3)]);
     // A single candidate normalises to 1.
-    let f = fuse(&q, &[c(3.0, 0, 1)], &[]);
+    let f = fuse_cands(&q, &[c(3.0, 0, 1)], &[]);
     assert_eq!(f[0].cand.score, 0.25);
   }
 
   #[test]
   fn single_mode_passes_through_and_truncates() {
     let q = Query::vector(vec![0.0]).k(1);
-    let f = fuse(&q, &[c(2.0, 0, 1), c(1.0, 0, 2)], &[]);
+    let f = fuse_cands(&q, &[c(2.0, 0, 1), c(1.0, 0, 2)], &[]);
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].vector, Some(2.0));
     assert_eq!(f[0].text, None);
     let q = Query::text("x").k(5);
-    let f = fuse(&q, &[], &[c(2.0, 0, 1)]);
+    let f = fuse_cands(&q, &[], &[c(2.0, 0, 1)]);
     assert_eq!(f[0].text, Some(2.0));
   }
 

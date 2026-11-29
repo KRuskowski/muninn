@@ -1,7 +1,8 @@
 //! The database: a directory of collections.
 //!
 //! ```text
-//! <dir>/LOCK                         exclusive lock (one process at a time)
+//! <dir>/LOCK                         the lock: one writer, or any number
+//!                                    of read-only openers
 //! <dir>/collections/<name>/          one collection (see muninn-store)
 //! <dir>/INCOMPLETE                   unfinished backup or restore: the
 //!                                    directory is refused
@@ -53,6 +54,8 @@ pub struct Database {
   collections: Mutex<BTreeMap<String, Collection>>,
   /// Collections that failed to open, with the reason.
   failures: Mutex<BTreeMap<String, Failure>>,
+  /// Opened with [`Database::open_read_only`].
+  read_only: bool,
 }
 
 impl std::fmt::Debug for Database {
@@ -90,25 +93,61 @@ impl Database {
   /// process (or another `Database` in this one) has it open, and for an
   /// unfinished backup or restore (see [`Database::backup_to`]).
   pub fn open(dir: impl AsRef<Path>, opts: Options) -> Result<Database> {
+    Database::open_with(dir.as_ref(), opts, false)
+  }
+
+  /// Opens the database in `dir` for reading only, while no process has
+  /// it open for writing; any number of read-only openers may have it at
+  /// once, and [`Database::open`] fails while one does (both fail at
+  /// once rather than wait). Nothing in `dir` is created, written,
+  /// deleted or repaired, so this works where the directory is
+  /// read-only (a sandbox, a mounted snapshot).
+  ///
+  /// The database reflects what was on disk when it was opened: every
+  /// acknowledged write of earlier writers, replayed from their logs.
+  /// Writes, flushes, compactions, backups, creating and dropping
+  /// collections fail with [`Error::InvalidArgument`]. A log with damage
+  /// before its end, which only a writer may set aside, makes that
+  /// collection fail to open. Fails with an I/O error of kind `NotFound`
+  /// if `dir` holds no database.
+  pub fn open_read_only(
+    dir: impl AsRef<Path>,
+    opts: Options,
+  ) -> Result<Database> {
+    Database::open_with(dir.as_ref(), opts, true)
+  }
+
+  fn open_with(dir: &Path, opts: Options, read_only: bool) -> Result<Database> {
     opts.validate()?;
-    let dir = dir.as_ref().to_path_buf();
+    let dir = dir.to_path_buf();
     if dir.join(INCOMPLETE_MARKER).exists() {
       return Err(Error::corrupt(format!(
         "{} is an unfinished backup or restore ({INCOMPLETE_MARKER}          exists) and cannot be opened; delete it and make it again",
         dir.display()
       )));
     }
-    std::fs::create_dir_all(&dir)?;
-    let lock = Arc::new(DirLock::acquire(&dir)?);
+    let lock = if read_only {
+      Arc::new(DirLock::acquire_shared(&dir)?)
+    } else {
+      std::fs::create_dir_all(&dir)?;
+      Arc::new(DirLock::acquire(&dir)?)
+    };
     let cdir = dir.join(COLLECTIONS_DIR);
-    if !cdir.exists() {
+    if !cdir.exists() && !read_only {
       std::fs::create_dir_all(&cdir)?;
       sync_dir(&dir)?;
     }
     let mut collections = BTreeMap::new();
     let mut failures = BTreeMap::new();
     let mut leftovers = Vec::new();
-    for e in std::fs::read_dir(&cdir)? {
+    let entries = match std::fs::read_dir(&cdir) {
+      Ok(rd) => rd.collect::<Vec<_>>(),
+      Err(e) if read_only && e.kind() == std::io::ErrorKind::NotFound => {
+        Vec::new()
+      }
+      Err(e) => return Err(e.into()),
+    };
+    for e in entries {
       let e = e?;
       if !e.file_type()?.is_dir() {
         continue;
@@ -128,7 +167,12 @@ impl Database {
         leftovers.push(e.path());
         continue;
       }
-      match Core::open(&e.path(), &name, &opts) {
+      let opened = if read_only {
+        Core::open_read_only(&e.path(), &name, &opts)
+      } else {
+        Core::open(&e.path(), &name, &opts)
+      };
+      match opened {
         Ok(core) => {
           let h = Handle::start(core, lock.clone())?;
           collections.insert(name, Collection { h });
@@ -149,9 +193,12 @@ impl Database {
       }
     }
     // Best effort: a directory that cannot be removed yet (files still
-    // open elsewhere) is never opened and is tried again next time.
-    for p in leftovers {
-      let _ = remove_collection_dir(&p);
+    // open elsewhere) is never opened and is tried again next time. A
+    // read-only opener leaves them to the next writer.
+    if !read_only {
+      for p in leftovers {
+        let _ = remove_collection_dir(&p);
+      }
     }
     Ok(Database {
       dir,
@@ -159,7 +206,23 @@ impl Database {
       lock,
       collections: Mutex::new(collections),
       failures: Mutex::new(failures),
+      read_only,
     })
+  }
+
+  /// Whether the database was opened with [`Database::open_read_only`].
+  pub fn is_read_only(&self) -> bool {
+    self.read_only
+  }
+
+  fn check_writable(&self) -> Result<()> {
+    if self.read_only {
+      return Err(Error::invalid(format!(
+        "{} is open read-only (Database::open_read_only)",
+        self.dir.display()
+      )));
+    }
+    Ok(())
   }
 
   fn map(&self) -> Result<MutexGuard<'_, BTreeMap<String, Collection>>> {
@@ -198,6 +261,7 @@ impl Database {
     name: &str,
     schema: Schema,
   ) -> Result<Collection> {
+    self.check_writable()?;
     check_name(name)?;
     schema.validate()?;
     let mut map = self.map()?;
@@ -258,6 +322,7 @@ impl Database {
   /// that are open or mapped). Anything left over, for example after a
   /// crash, is deleted when the database is next opened.
   pub fn drop_collection(&self, name: &str) -> Result<()> {
+    self.check_writable()?;
     if self.failure(name).is_some() && !self.map()?.contains_key(name) {
       let path = self.dir.join(COLLECTIONS_DIR).join(name);
       let aside = self.set_aside(name, &path)?;
@@ -324,6 +389,7 @@ impl Database {
     target: impl AsRef<Path>,
     opts: &BackupOptions,
   ) -> Result<BackupReport> {
+    self.check_writable()?;
     let entries = match &opts.collections {
       Some(names) => {
         let mut names = names.clone();

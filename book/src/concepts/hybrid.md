@@ -31,7 +31,9 @@ Each side first retrieves its own candidates: by default `max(4 × k, 40)` docum
 - `vector_score` is the document's vector similarity if the vector side found it among its candidates, else empty (`null` in JSON).
 - `text_score` is its BM25 score if the keyword side found it, else empty.
 
-A filter applies to both sides, and `fields` limits the keyword side to some text fields.
+A filter applies to both sides, and `fields` limits the keyword side to some text fields. With several text fields a document scores its best field; `boost(field, weight)` multiplies one field's score first, so that a match in a title can count, say, four times as much as one in the body.
+
+**Fusing separate searches.** When the vectors and the text live in different collections (or databases), run a vector search on one and a keyword search on the other and combine them with `muninn::fuse(vector_hits, text_hits, fusion, k)`: the same fusion a hybrid query uses, on the hits as the searches returned them.
 
 ## Tips
 

@@ -437,6 +437,11 @@ fn the_newest_golden_directory_covers_every_layout() {
   }
   has("tomb", "with deletes", &|f| n(f, "deleted") > 0);
   has("wal", "with records", &|f| n(f, "records") > 0);
+  has("wal", "with combined write records (format 2)", &|f| {
+    f["facts"]["record_formats"]
+      .as_array()
+      .is_some_and(|r| r.iter().any(|x| x.as_u64() == Some(2)))
+  });
   let roles: BTreeSet<String> = of("manifest")
     .iter()
     .flat_map(|f| f["facts"]["roles"].as_array().unwrap().iter())

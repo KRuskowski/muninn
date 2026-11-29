@@ -16,6 +16,8 @@ data/                 the database directory
 
 Only one program at a time can have a database open: a second `Database::open`, a second `muninn serve`, or a `muninn import` on the same directory fails with an "already open" error until the first one closes. Within one program, share the `Database` (or the `Collection` handles taken from it) between threads instead of opening the directory twice. A `Database` closes when it and every `Collection` handle taken from it are dropped; the server closes it when it shuts down.
 
+**Reading from several programs.** `Database::open_read_only(dir, options)` opens a database for reading only. Any number of programs can have it open read-only at the same time, but not while one has it open for writing, and `Database::open` fails while a read-only opener has it (both fail at once with "already open" rather than wait, so retry if you expect the other side to finish soon). A read-only opener sees every write confirmed before it opened, changes nothing in the directory (not even the lock file), so it works on a read-only directory or inside a sandbox that only allows reading, and refuses every write. Programs that take turns can each open a database for one task and close it again, so one writer and many readers share it over time.
+
 The [options](../reference/configuration.md) given to `open` apply to every collection: durability, memory limits and background merging.
 
 ## Collections
