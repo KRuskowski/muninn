@@ -196,7 +196,9 @@ class Database:
   ) -> "Database":
     """Opens (creating if needed) the database in `path`; with
     `read_only=True` an existing one, for reading only, beside other
-    readers. `lock_timeout=` (seconds) waits for other processes."""
+    readers. `lock_timeout=` (seconds) waits for other processes.
+    `preload=True` reads every collection into RAM before returning;
+    `lock_memory=True` also keeps it locked there (see `Options`)."""
   @property
   def read_only(self) -> bool:
     """Whether the database was opened with `read_only=True`."""

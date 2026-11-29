@@ -28,5 +28,10 @@ rayon = "1.10"
 # Document payloads are arbitrary JSON (already used by muninn-store).
 serde_json = "1"
 
+[target.'cfg(unix)'.dev-dependencies]
+# Tests drop files from the page cache and lower RLIMIT_MEMLOCK (already
+# a dependency of muninn-store).
+libc = "0.2"
+
 [lints]
 workspace = true

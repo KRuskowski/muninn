@@ -21,13 +21,14 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use muninn_core::container::Container;
-use muninn_core::{BitSet, DocId, Error, Result};
+use muninn_core::{BitSet, DocId, Error, Region, Result};
 use muninn_filter::FrozenIndex;
 use muninn_store::fs::write_atomic_with;
 use muninn_store::{
-  Advice, FrozenIdMap, IdMap, PayloadStore, SegmentEntry, map_file,
+  Advice, FrozenIdMap, IdMap, MemoryLock, PayloadStore, SegmentEntry, map_file,
   map_file_with, segment_file_name, write_payloads,
 };
 use muninn_text::{Analyzer, DELETED, MergeInput, TextIndex, TextSearcher};
@@ -105,6 +106,13 @@ pub(crate) struct Segment {
   /// The id of the memtable this segment was flushed from in this
   /// process (same doc ids); `None` after a reopen or a merge.
   pub from_mem: Option<u64>,
+  /// The memory map of each of the segment's files, whole (the indexes
+  /// above hold clones or slices of them). Read in, locked and measured
+  /// by `memory.rs`.
+  pub maps: Vec<Region>,
+  /// Locks pinning `maps` in RAM ([`crate::Options::lock_memory`]); set
+  /// once when locking succeeded, released when the segment is dropped.
+  pub locks: OnceLock<Vec<MemoryLock>>,
 }
 
 impl std::fmt::Debug for Segment {
@@ -465,9 +473,18 @@ impl Segment {
       }
       Ok(())
     };
+    let mut maps = Vec::with_capacity(entry.files.len());
+    let mut map = |path: std::path::PathBuf, advice: Option<Advice>| {
+      let r = match advice {
+        Some(a) => map_file_with(&path, a)?,
+        None => map_file(&path)?,
+      };
+      maps.push(r.clone());
+      Ok::<_, Error>(r)
+    };
     let vectors = match &schema.vector {
       Some(f) => {
-        let region = map_file_with(&file("vectors")?, Advice::Random)?;
+        let region = map(file("vectors")?, Some(Advice::Random))?;
         let kind = Container::open(region.clone())?.kind();
         let vi = if kind == FLAT_KIND {
           VecIndex::Flat(FlatIndex::open(region)?)
@@ -491,7 +508,7 @@ impl Segment {
     let analyzer = Analyzer::new(schema.analyzer.clone())?;
     let mut text = Vec::with_capacity(schema.text_fields.len());
     for field in &schema.text_fields {
-      let region = map_file(&file(&text_role(field))?)?;
+      let region = map(file(&text_role(field))?, None)?;
       let t = TextIndex::open_with_analyzer(region, analyzer.clone())?;
       if t.num_docs() > len as usize {
         return Err(Error::corrupt(format!(
@@ -501,14 +518,14 @@ impl Segment {
       }
       text.push(t);
     }
-    let stored = PayloadStore::open(map_file(&file("docs")?)?)?;
+    let stored = PayloadStore::open(map(file("docs")?, None)?)?;
     check("stored records", stored.len())?;
-    let ids = FrozenIdMap::open(map_file(&file("ids")?)?)?;
+    let ids = FrozenIdMap::open(map(file("ids")?, None)?)?;
     check("id map", ids.len())?;
     let pindex = if schema.filterable.is_empty() {
       None
     } else {
-      let p = FrozenIndex::open(map_file(&file("pindex")?)?)?;
+      let p = FrozenIndex::open(map(file("pindex")?, None)?)?;
       if *p.schema() != schema.filter_schema()? || p.doc_count() > len as usize
       {
         return Err(Error::corrupt(format!(
@@ -537,6 +554,8 @@ impl Segment {
       pindex,
       bytes,
       entry,
+      maps,
+      locks: OnceLock::new(),
     })
   }
 }

@@ -17,6 +17,16 @@
 //!   query --dir /data/scale --threads 4
 //! ```
 //!
+//! `cold` measures the first searches after a cold start: it drops the
+//! database's files from the page cache (`posix_fadvise(DONTNEED)`, Linux
+//! only, no root needed), opens it without and with `Options::preload`
+//! and `Options::lock_memory`, and times each of the first queries.
+//!
+//! ```text
+//! cargo run --release -p muninn-bench --example scale -- \
+//!   cold --dir /data/scale --queries 1000 --runs 3
+//! ```
+//!
 //! `query` reopens an existing database, so it can run in a memory
 //! limited cgroup (`systemd-run --scope -p MemoryMax=2G ...`) to measure
 //! a collection that does not fit in the page cache. Results are printed
@@ -90,6 +100,23 @@ enum Cmd {
     /// long-running process would have in memory).
     #[arg(long)]
     warmup: bool,
+    #[arg(long)]
+    out: Option<PathBuf>,
+  },
+  /// Evicts the files from the page cache, reopens the collection and
+  /// times the first queries, per mode (`none`, `preload`, `lock`).
+  Cold {
+    #[arg(long)]
+    dir: PathBuf,
+    #[arg(long, default_value_t = 1000)]
+    queries: usize,
+    #[arg(long, default_value_t = 64)]
+    ef: usize,
+    /// Runs per mode; the modes alternate.
+    #[arg(long, default_value_t = 3)]
+    runs: usize,
+    #[arg(long, default_value = "none,preload,lock")]
+    modes: String,
     #[arg(long)]
     out: Option<PathBuf>,
   },
@@ -562,6 +589,140 @@ fn compact_all(dir: &Path) -> Value {
   })
 }
 
+/// Drops every file under `dir` from the page cache. Nothing may have
+/// them mapped (mapped pages stay).
+#[cfg(target_os = "linux")]
+fn evict_dir(dir: &Path) {
+  use std::os::fd::AsRawFd;
+  for e in std::fs::read_dir(dir).unwrap().flatten() {
+    let p = e.path();
+    if p.is_dir() {
+      evict_dir(&p);
+      continue;
+    }
+    let f = std::fs::File::open(&p).unwrap();
+    // SAFETY: a valid open descriptor; DONTNEED only drops clean cached
+    // pages and never changes the file.
+    let rc = unsafe {
+      libc::posix_fadvise(f.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED)
+    };
+    assert_eq!(rc, 0, "posix_fadvise on {}", p.display());
+  }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn evict_dir(_dir: &Path) {
+  panic!("cold needs Linux (posix_fadvise) to empty the page cache");
+}
+
+fn mean(v: &[f64]) -> f64 {
+  v.iter().sum::<f64>() / v.len().max(1) as f64
+}
+
+/// Latency summary of `ms` (in query order) in milliseconds.
+fn latency(ms: &[f64]) -> Value {
+  let mut sorted = ms.to_vec();
+  sorted.sort_by(f64::total_cmp);
+  json!({
+    "first_ms": ms.first(),
+    "first_10_mean_ms": mean(&ms[..ms.len().min(10)]),
+    "first_100_mean_ms": mean(&ms[..ms.len().min(100)]),
+    "mean_ms": mean(ms),
+    "p50_ms": pct(&sorted, 0.5),
+    "p99_ms": pct(&sorted, 0.99),
+    "max_ms": sorted.last(),
+    "total_seconds": ms.iter().sum::<f64>() / 1e3,
+  })
+}
+
+fn cold(dir: &Path, nq: usize, ef: usize, runs: usize, modes: &str) -> Value {
+  let meta: Value =
+    serde_json::from_slice(&std::fs::read(meta_path(dir)).unwrap()).unwrap();
+  let n = meta["n"].as_u64().unwrap();
+  let dim = meta["dim"].as_u64().unwrap() as usize;
+  let qs: Vec<Vec<f32>> = (0..nq as u64)
+    .map(|i| {
+      let mut v = vec![0f32; dim];
+      vector(QUERY_BASE + i, dim, &mut v);
+      v
+    })
+    .collect();
+  // Computed from the generated vectors, not from the database files, so
+  // it warms nothing.
+  let (gt, _) = ground_truth(dir, n, dim, &qs);
+  let modes: Vec<&str> = modes.split(',').map(str::trim).collect();
+  let mut results = Vec::new();
+  for run in 0..runs {
+    for &mode in &modes {
+      let o = match mode {
+        "none" => options(),
+        "preload" => options().preload(true),
+        "lock" => options().lock_memory(true),
+        m => panic!("unknown mode {m}"),
+      };
+      evict_dir(dir);
+      let read0 = io_read_bytes();
+      let t = Instant::now();
+      let db = Database::open(dir, o).unwrap();
+      let c = db.collection("scale").unwrap();
+      let open_s = t.elapsed().as_secs_f64();
+      let st = c.stats().unwrap();
+      let read_open = io_read_bytes().zip(read0).map(|(a, b)| a - b);
+      let mut ms = Vec::with_capacity(nq);
+      let mut rec = 0.0;
+      for (q, want) in qs.iter().zip(&gt) {
+        let t = Instant::now();
+        let hits = c.search(&Query::vector(q.clone()).k(K).ef(ef)).unwrap();
+        ms.push(t.elapsed().as_secs_f64() * 1e3);
+        let ids: Vec<Id> = hits.into_iter().map(|h| h.id).collect();
+        rec += recall(&ids, want);
+      }
+      let read_all = io_read_bytes().zip(read0).map(|(a, b)| a - b);
+      // The same queries again, now warm.
+      let mut warm = Vec::with_capacity(nq);
+      for q in &qs {
+        let t = Instant::now();
+        c.search(&Query::vector(q.clone()).k(K).ef(ef)).unwrap();
+        warm.push(t.elapsed().as_secs_f64() * 1e3);
+      }
+      let t = Instant::now();
+      for _ in 0..20 {
+        std::hint::black_box(c.stats().unwrap());
+      }
+      let stats_ms = t.elapsed().as_secs_f64() * 1e3 / 20.0;
+      let r = json!({
+        "mode": mode,
+        "run": run,
+        "open_seconds": open_s,
+        "mapped_bytes": st.mapped_bytes,
+        "resident_bytes_after_open": st.resident_bytes,
+        "locked_bytes": st.locked_bytes,
+        "disk_read_bytes_open": read_open,
+        "disk_read_bytes_open_and_queries": read_all,
+        "first_answer_seconds": open_s + ms[0] / 1e3,
+        "cold": latency(&ms),
+        "warm": latency(&warm),
+        "recall_at_10": rec / nq as f64,
+        "stats_call_ms": stats_ms,
+      });
+      eprintln!("{r}");
+      results.push(r);
+      drop(c);
+      drop(db);
+    }
+  }
+  json!({
+    "n": n,
+    "dim": dim,
+    "ef": ef,
+    "k": K,
+    "queries": nq,
+    "threads": "1 (queries one after another)",
+    "dir_bytes": dir_size(dir),
+    "results": results,
+  })
+}
+
 fn main() {
   let cli = Cli::parse();
   let (r, out) = match cli.cmd {
@@ -588,6 +749,14 @@ fn main() {
         ef.split(',').map(|s| s.trim().parse().unwrap()).collect();
       (query(&dir, queries, &efs, threads, max_secs, warmup), out)
     }
+    Cmd::Cold {
+      dir,
+      queries,
+      ef,
+      runs,
+      modes,
+      out,
+    } => (cold(&dir, queries, ef, runs, &modes), out),
   };
   let text = serde_json::to_string_pretty(&r).unwrap();
   println!("{text}");

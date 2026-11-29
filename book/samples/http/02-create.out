@@ -22,8 +22,11 @@
     "durable_lsn": 0,
     "last_lsn": 0,
     "live_docs": 0,
+    "locked_bytes": 0,
+    "mapped_bytes": 0,
     "memtable_docs": 0,
     "pending_flushes": 0,
+    "resident_bytes": 0,
     "segments": []
   }
 }

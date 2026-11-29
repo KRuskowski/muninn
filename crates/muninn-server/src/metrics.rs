@@ -397,6 +397,25 @@ fn render_collections(o: &mut Out, db: &Database) {
       |_, m| m.wal_bytes as f64,
     ),
     (
+      "muninn_collection_mapped_bytes",
+      "gauge",
+      "Bytes of segment files memory-mapped.",
+      |s, _| s.mapped_bytes as f64,
+    ),
+    (
+      "muninn_collection_resident_bytes",
+      "gauge",
+      "Bytes of the mapped segment files in RAM right now; searches that \
+       need the rest wait for the disk.",
+      |s, _| s.resident_bytes as f64,
+    ),
+    (
+      "muninn_collection_locked_bytes",
+      "gauge",
+      "Bytes of the mapped segment files locked in RAM (--lock-memory).",
+      |s, _| s.locked_bytes as f64,
+    ),
+    (
       "muninn_collection_last_lsn",
       "gauge",
       "Log sequence number of the last applied write.",

@@ -133,12 +133,78 @@ pub enum LogLevel {
   Debug,
 }
 
+/// Keeping the database in RAM (`muninn serve`).
+#[derive(Clone, Debug, Default, Args)]
+pub struct MemoryArgs {
+  /// Read every collection into RAM before listening, so the first
+  /// searches are as fast as later ones (progress is logged). Segments
+  /// written later are read in too. The OS may still page them out under
+  /// memory pressure; --lock-memory prevents that.
+  #[arg(long)]
+  pub preload: bool,
+  /// Lock every collection in RAM so it is never paged out (implies
+  /// --preload). The process must be allowed to lock that much memory:
+  /// raise the limit with `ulimit -l unlimited`, LimitMEMLOCK=infinity
+  /// (systemd) or --ulimit memlock=-1:-1 (Docker). Starting fails with
+  /// the size needed if the limit is too small.
+  #[arg(long)]
+  pub lock_memory: bool,
+}
+
+impl MemoryArgs {
+  /// Applies these flags to `o`, logging preload progress.
+  pub fn apply(&self, o: Options) -> Options {
+    if !(self.preload || self.lock_memory) {
+      return o;
+    }
+    o.preload(self.preload)
+      .lock_memory(self.lock_memory)
+      .preload_progress(log_preload)
+  }
+}
+
+/// `n` bytes in the largest unit that keeps it at least 1: `3.6 GiB`.
+fn short_size(n: u64) -> String {
+  const UNITS: [&str; 5] = ["KiB", "MiB", "GiB", "TiB", "PiB"];
+  if n < 1024 {
+    return format!("{n} bytes");
+  }
+  let mut v = n as f64 / 1024.0;
+  let mut u = 0;
+  while v >= 1024.0 && u + 1 < UNITS.len() {
+    v /= 1024.0;
+    u += 1;
+  }
+  format!("{v:.1} {}", UNITS[u])
+}
+
+/// Logs the progress of reading a collection into RAM.
+fn log_preload(p: &muninn::PreloadProgress) {
+  let secs = p.elapsed.as_secs_f64();
+  let (name, total) = (&p.collection, short_size(p.total_bytes));
+  if p.finished {
+    tracing::info!("collection {name:?}: {total} read into RAM in {secs:.1} s");
+  } else if p.done_bytes == 0 {
+    tracing::info!("collection {name:?}: reading {total} into RAM");
+  } else {
+    let pct = p.done_bytes as f64 * 100.0 / p.total_bytes.max(1) as f64;
+    tracing::info!(
+      "collection {name:?}: {pct:.0}% read into RAM ({} of {total}, \
+       {secs:.0} s)",
+      short_size(p.done_bytes)
+    );
+  }
+}
+
 /// `muninn serve`.
 #[derive(Clone, Debug, Args)]
 pub struct ServeArgs {
   /// Data directory and engine settings.
   #[command(flatten)]
   pub data: DataArgs,
+  /// Keeping the database in RAM.
+  #[command(flatten)]
+  pub memory: MemoryArgs,
   /// Address to listen on. Keep 127.0.0.1 unless the port is protected
   /// by a firewall. Any other address needs an API key (or
   /// --insecure-no-auth).
@@ -516,16 +582,21 @@ pub fn serve(a: ServeArgs) -> CliResult {
     rt.worker_threads(n.max(1));
   }
   let rt = rt.build()?;
+  let opts = a.memory.apply(a.data.options());
   let db = if a.read_only {
     tracing::info!("opening {} read-only", a.data.data.display());
-    Database::open_read_only(&a.data.data, a.data.options())?
+    Database::open_read_only(&a.data.data, opts)?
   } else {
     tracing::info!("opening {}", a.data.data.display());
-    a.data.open()?
+    Database::open(&a.data.data, opts)?
   };
   let db = Arc::new(db);
   for (name, reason) in db.open_failures() {
     tracing::error!("collection {name:?} is unavailable: {reason}");
+  }
+  if a.memory.lock_memory {
+    let n = short_size(muninn::store::locked_bytes());
+    tracing::info!("{n} locked in RAM");
   }
   let state = AppState::new(db.clone(), cfg);
   let r = rt.block_on(async {

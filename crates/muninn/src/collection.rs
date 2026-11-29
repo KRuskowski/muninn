@@ -105,6 +105,7 @@ use muninn_text::DELETED;
 
 use crate::backup::{CollectionBackup, Transfer};
 use crate::codec::{self, Op};
+use crate::memory;
 use crate::memtable::{MemInner, Memtable, read, write};
 use crate::options::{Failpoint, Options};
 use crate::schema::{IndexKind, Schema};
@@ -756,7 +757,9 @@ impl Core {
   /// Opens the collection at `dir`: loads the manifest and segments and
   /// replays the WAL.
   pub(crate) fn open(dir: &Path, name: &str, opts: &Options) -> Result<Core> {
-    Core::open_with(dir, name, opts, false)
+    let core = Core::open_with(dir, name, opts, false)?;
+    core.load_into_memory()?;
+    Ok(core)
   }
 
   /// Opens the collection at `dir` for reading only: like
@@ -769,7 +772,53 @@ impl Core {
     name: &str,
     opts: &Options,
   ) -> Result<Core> {
-    Core::open_with(dir, name, opts, true)
+    let core = Core::open_with(dir, name, opts, true)?;
+    core.load_into_memory()?;
+    Ok(core)
+  }
+
+  /// [`Options::preload`] and [`Options::lock_memory`] at open: reads
+  /// every segment into RAM, then locks it there. A lock limit that is
+  /// too small fails the open with [`Error::ResourceLimit`].
+  fn load_into_memory(&self) -> Result<()> {
+    if !(self.opts.preload || self.opts.lock_memory) {
+      return Ok(());
+    }
+    let v = self.snapshot();
+    let segs: Vec<&Segment> = v.views[..v.nseg]
+      .iter()
+      .filter_map(View::segment)
+      .map(|s| &**s)
+      .collect();
+    let report = self
+      .opts
+      .preload_progress
+      .as_ref()
+      .map(|cb| (self.name.as_str(), cb));
+    memory::preload(&segs, report)?;
+    if self.opts.lock_memory {
+      memory::lock_all(&self.name, &segs)?;
+    }
+    Ok(())
+  }
+
+  /// [`Options::preload`] and [`Options::lock_memory`] for a segment a
+  /// flush or merge just wrote, before it is published. Failing to lock
+  /// it is not fatal: the segment serves unlocked, the stats show it
+  /// (`locked_bytes` below `mapped_bytes`), and the reason is kept as a
+  /// background warning.
+  fn keep_in_memory(&self, seg: &Segment) {
+    if !(self.opts.preload || self.opts.lock_memory) {
+      return;
+    }
+    if let Err(e) = memory::preload(&[seg], None) {
+      self.warn(&format!("segment {} was not read into RAM: {e}", seg.id));
+    }
+    if self.opts.lock_memory
+      && let Err(e) = memory::lock(seg)
+    {
+      self.warn(&format!("segment {} is not locked in RAM: {e}", seg.id));
+    }
   }
 
   fn open_with(
@@ -1550,6 +1599,7 @@ impl Core {
         )?;
         let mut s = Segment::open(&self.dir, &entry, &self.schema)?;
         s.from_mem = Some(mem.id);
+        self.keep_in_memory(&s);
         Some(Arc::new(s))
       } else {
         None
@@ -1787,10 +1837,11 @@ impl Core {
     let merged =
       segment::write_merged(&self.dir, id, &inputs, &self.schema, &self.opts)?;
     let merged = match merged {
-      Some((entry, maps)) => Some((
-        Arc::new(Segment::open(&self.dir, &entry, &self.schema)?),
-        maps,
-      )),
+      Some((entry, maps)) => {
+        let s = Segment::open(&self.dir, &entry, &self.schema)?;
+        self.keep_in_memory(&s);
+        Some((Arc::new(s), maps))
+      }
       None => None,
     };
     self.failpoint(Failpoint::AfterCompactionWrite)?;
@@ -2002,6 +2053,11 @@ impl Core {
       checkpoint_lsn: cp,
       ..Default::default()
     };
+    let mem =
+      memory::residency(v.views.iter().filter_map(View::segment).map(|s| &**s));
+    s.mapped_bytes = mem.mapped;
+    s.resident_bytes = mem.resident;
+    s.locked_bytes = mem.locked;
     for w in &v.views {
       let live = u64::from(w.len) - w.deleted as u64;
       s.live_docs += live;

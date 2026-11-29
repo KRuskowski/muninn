@@ -468,6 +468,9 @@ pub fn stats_dict<'py>(
   d.set_item("last_lsn", s.last_lsn)?;
   d.set_item("durable_lsn", s.durable_lsn)?;
   d.set_item("checkpoint_lsn", s.checkpoint_lsn)?;
+  d.set_item("mapped_bytes", s.mapped_bytes)?;
+  d.set_item("resident_bytes", s.resident_bytes)?;
+  d.set_item("locked_bytes", s.locked_bytes)?;
   Ok(d)
 }
 
