@@ -9,6 +9,7 @@ license.workspace = true
 homepage.workspace = true
 keywords = ["filter", "query", "database"]
 categories = ["database-implementations"]
+readme = "README.md"
 
 [dependencies]
 muninn-core.workspace = true

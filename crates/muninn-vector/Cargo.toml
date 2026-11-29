@@ -9,6 +9,7 @@ license.workspace = true
 homepage.workspace = true
 keywords = ["hnsw", "vector-search", "ann", "quantization"]
 categories = ["algorithms", "database-implementations"]
+readme = "README.md"
 
 [dependencies]
 muninn-core.workspace = true

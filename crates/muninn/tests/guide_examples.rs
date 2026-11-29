@@ -92,3 +92,21 @@ fn readme_shows_the_quickstart_example() {
      between its ANCHOR: all lines; copy it over"
   );
 }
+
+/// The crate's own README (shown on crates.io) carries the same example.
+#[test]
+fn crate_readme_shows_the_quickstart_example() {
+  let readme = include_str!("../README.md").replace('\r', "");
+  let block = readme
+    .split("```rust\n")
+    .nth(1)
+    .and_then(|rest| rest.split("```\n").next())
+    .expect("crates/muninn/README.md has a ```rust block");
+  assert_eq!(
+    block,
+    quickstart_code(),
+    "crates/muninn/README.md's Rust example must be \
+     crates/muninn/examples/quickstart.rs between its ANCHOR: all lines; \
+     copy it over"
+  );
+}

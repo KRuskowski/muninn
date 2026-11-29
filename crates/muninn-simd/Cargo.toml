@@ -10,6 +10,7 @@ license.workspace = true
 homepage.workspace = true
 keywords = ["simd", "avx512", "distance", "vector-search"]
 categories = ["algorithms", "hardware-support"]
+readme = "README.md"
 
 [dependencies]
 muninn-core.workspace = true

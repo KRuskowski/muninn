@@ -9,7 +9,7 @@ license.workspace = true
 homepage.workspace = true
 keywords = ["vector-database", "http", "search-engine", "cli"]
 categories = ["database", "command-line-utilities", "web-programming::http-server"]
-readme = "../../README.md"
+readme = "README.md"
 
 [lib]
 name = "muninn_server"

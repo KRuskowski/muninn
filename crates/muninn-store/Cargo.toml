@@ -10,6 +10,7 @@ license.workspace = true
 homepage.workspace = true
 keywords = ["wal", "storage", "mmap", "database"]
 categories = ["database-implementations"]
+readme = "README.md"
 
 [dependencies]
 muninn-core.workspace = true

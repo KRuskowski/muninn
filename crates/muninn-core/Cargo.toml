@@ -9,6 +9,7 @@ license.workspace = true
 homepage.workspace = true
 keywords = ["vector-database", "search"]
 categories = ["database-implementations"]
+readme = "README.md"
 
 [lints]
 workspace = true
