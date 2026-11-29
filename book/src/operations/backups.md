@@ -48,7 +48,7 @@ Backups through the server are off unless it is started with `--backup-dir DIR`;
 {{#include ../../samples/ops/00-serve.sh}}
 ```
 
-While the server runs, `muninn backup --data` finds the directory in use and asks the server (at `--server`, by default `http://127.0.0.1:7700`; the API key is taken from `MUNINN_API_KEY` or `--api-key`). `--to` must lie inside the server's `--backup-dir`. The command tells the server which directory it means, and the server refuses if it serves another one, so with several servers on one machine the wrong database is never backed up:
+While the server runs, `muninn backup --data` finds the directory in use and asks the server (at `--server`, by default `http://127.0.0.1:7700`; the API key is taken from `MUNINN_API_KEY` or `--api-key`). For a server with [HTTPS](tls.md), pass its `https://` address; `--tls-ca` names a CA to trust besides the system's, and `--tls-client-cert` with `--tls-client-key` a client certificate. `--to` must lie inside the server's `--backup-dir`. The command tells the server which directory it means, and the server refuses if it serves another one, so with several servers on one machine the wrong database is never backed up:
 
 ```sh
 {{#include ../../samples/ops/03-backup-cli.sh}}

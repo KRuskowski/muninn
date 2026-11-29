@@ -39,7 +39,7 @@ Options:
           Lock every collection in RAM so it is never paged out (implies --preload). The process must be allowed to lock that much memory: raise the limit with `ulimit -l unlimited`, LimitMEMLOCK=infinity (systemd) or --ulimit memlock=-1:-1 (Docker). Starting fails with the size needed if the limit is too small
 
       --addr <ADDR>
-          Address to listen on. Keep 127.0.0.1 unless the port is protected by a firewall. Any other address needs an API key (or --insecure-no-auth)
+          Address to listen on. Keep 127.0.0.1 unless the port is protected by a firewall. Any other address needs an API key, client certificates (--tls-client-ca) or --insecure-no-auth
           
           [default: 127.0.0.1:7700]
 
@@ -132,6 +132,26 @@ Options:
 
       --read-only
           Serve the database read-only: open it alongside other readers, change nothing in it (it may be on read-only storage, a backup or a snapshot) and answer every write with 403 read_only. The directory must exist
+
+      --tls-cert <PEM>
+          Serve HTTPS with the certificate in this PEM file (the server's certificate first, then its intermediates). Needs --tls-key. The files are reloaded when they change and on SIGHUP (Unix)
+          
+          [env: MUNINN_TLS_CERT]
+
+      --tls-key <PEM>
+          The private key of --tls-cert (PEM)
+          
+          [env: MUNINN_TLS_KEY]
+
+      --tls-client-ca <PEM>
+          Require client certificates signed by a CA in this PEM file (mutual TLS); connections without one are refused
+          
+          [env: MUNINN_TLS_CLIENT_CA]
+
+      --tls-reload-interval <S>
+          Seconds between checks of the TLS files for changes (0: never; at most 86400; on Unix, SIGHUP still reloads). A TLS handshake must finish within --header-timeout
+          
+          [default: 5]
 
   -h, --help
           Print help (see a summary with '-h')

@@ -3,10 +3,13 @@ Make a consistent backup of a data directory, also while a server is running on 
 Usage: muninn backup [OPTIONS] --to <DIR> <--data <DIR>|--server <URL>>
 
 Options:
-      --data <DIR>         Data directory to back up. If a server is running on it, the backup is made by that server (see --server)
-      --server <URL>       Address of the running server to ask for the backup, if --data is in use or not given. The server must run with --backup-dir, and --to must lie inside that directory
-      --api-key <API_KEY>  API key of the server. Prefer the environment variable [env: MUNINN_API_KEY]
-      --to <DIR>           New directory for the backup (must not exist or be empty)
-      --collection <NAME>  Back up only this collection (repeatable; default all)
-      --copy               Copy every file, even where hard links would do (a backup on the database's own disk otherwise shares its files and its failures)
-  -h, --help               Print help
+      --data <DIR>             Data directory to back up. If a server is running on it, the backup is made by that server (see --server)
+      --server <URL>           Address of the running server to ask for the backup, if --data is in use or not given. The server must run with --backup-dir, and --to must lie inside that directory
+      --api-key <API_KEY>      API key of the server. Prefer the environment variable [env: MUNINN_API_KEY]
+      --tls-ca <PEM>           Also trust the CAs in this PEM file for an https:// server (the system's CA certificates are always trusted) [env: MUNINN_TLS_CA]
+      --tls-client-cert <PEM>  Client certificate (PEM) for a server that requires one (mutual TLS). Needs --tls-client-key [env: MUNINN_TLS_CLIENT_CERT]
+      --tls-client-key <PEM>   The private key of --tls-client-cert (PEM) [env: MUNINN_TLS_CLIENT_KEY]
+      --to <DIR>               New directory for the backup (must not exist or be empty)
+      --collection <NAME>      Back up only this collection (repeatable; default all)
+      --copy                   Copy every file, even where hard links would do (a backup on the database's own disk otherwise shares its files and its failures)
+  -h, --help                   Print help

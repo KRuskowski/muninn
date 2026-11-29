@@ -9,6 +9,10 @@
 //! server shuts down its sending side first and then reads and discards
 //! what the client still sends, for a bounded time and number of bytes,
 //! before closing the socket (RFC 9112, section 9.6).
+//!
+//! Over HTTPS the TLS stream wraps this one: its shutdown sends the TLS
+//! close_notify alert first, then shuts this stream down, which lingers
+//! the same way (the discarded data is then encrypted).
 
 use std::future::Future;
 use std::io;
@@ -47,6 +51,11 @@ impl LingerStream {
       tcp,
       state: State::Open,
     }
+  }
+
+  /// The TCP stream, for peeking at what the client sent first.
+  pub(crate) fn tcp(&self) -> &TcpStream {
+    &self.tcp
   }
 }
 

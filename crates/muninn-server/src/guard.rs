@@ -51,7 +51,8 @@ fn host_allowed(st: &AppState, host: &str) -> bool {
 }
 
 /// Refuses requests whose `Host` (or absolute URI) or `Origin` names a
-/// host outside [`crate::ServerConfig::allowed_hosts`].
+/// host outside [`crate::ServerConfig::allowed_hosts`] (where `*` covers
+/// `Origin` only when an API key is required).
 pub(crate) async fn check_host(
   State(st): State<AppState>,
   req: Request,
@@ -88,8 +89,16 @@ pub(crate) async fn check_host(
   }
   if let Some(origin) = req.headers().get("origin") {
     let host = origin.to_str().ok().and_then(origin_host);
+    // `*` lets pages of any origin through only when an API key is
+    // required: browsers never add the key by themselves. Without one
+    // (client certificates alone, which browsers do send by themselves, or
+    // nothing), only the listed hosts count, so another site's page cannot
+    // make a visitor's browser send a form POST (/flush, /compact).
+    let any_origin = any && st.cfg.api_key.is_some();
     let ok = match &host {
-      Some(h) => any || host_allowed(&st, h),
+      Some(h) => {
+        any_origin || st.cfg.allowed_hosts.iter().any(|a| a != "*" && a == h)
+      }
       None => false, // "null" or garbage: sandboxed or file:// pages
     };
     if !ok {
