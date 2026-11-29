@@ -78,6 +78,8 @@ Services and programs that sign in with an identity provider (OpenID Connect, OA
 
 Then **rules** map the token's claims to roles. A rule names a claim (`groups`, `roles`, `scope` or any other, nested ones with dots such as `realm_access.roles`) and a value; it matches when the claim equals the value or is a list containing it (`scope` and `scp` are split into words). Every matching rule adds its role on its collections. A valid token that matches no rule is known but may do nothing (403).
 
+Map roles only from claims the provider controls, such as `groups`, `roles` or `scope`, never from claims users can change themselves: in Authentik and Keycloak users may be allowed to edit their user name (`preferred_username`), name and e-mail address, and so could rename themselves into a rule. The same goes for `claim = "username"` in proxy rules. `principal_claim` only names the caller in logs and metrics; the audit log always records the token's issuer and subject (`sub`) besides it.
+
 ```toml
 [[oidc]]
 issuer = "https://auth.example.com/application/o/muninn/"
@@ -91,7 +93,7 @@ role = "write"
 collections = ["notes"]
 ```
 
-A verified token is remembered for up to five minutes (never past its expiry), so a client that sends the same token many times pays for the signature check once. If the provider cannot be reached when muninn first needs its keys, tokens are refused with a message saying so; muninn asks again at most every 30 seconds and accepts tokens once the provider answers. Once muninn has keys, a failed refresh keeps them.
+A verified token is remembered for up to five minutes (never past its expiry), so a client that sends the same token many times pays for the signature check once. If the provider cannot be reached when muninn first needs its keys, tokens are refused with a message saying so; muninn asks again at most every 30 seconds and accepts tokens once the provider answers. Once muninn has keys, a failed refresh keeps them, but not for ever: keys that could not be refreshed for `max_key_age_seconds` (by default four refresh intervals, four hours) are dropped, and tokens are refused until the provider answers again, so a key the provider withdrew during an outage does not stay valid indefinitely.
 
 ### Worked example: Authentik service account
 
@@ -165,7 +167,18 @@ Here the samples stand in for the proxy (the access file trusts `127.0.0.1`):
 {{#include ../../samples/access/04-proxy-user.out}}
 ```
 
-Clients must not be able to reach muninn around the proxy (listen on an internal address or firewall the port), and the proxy must set these headers itself rather than pass on what clients send. An `Authorization: Bearer` header always takes precedence over proxy headers.
+Clients must not be able to reach muninn around the proxy (listen on an internal address or firewall the port), and the proxy must set these headers itself rather than pass on what clients send. A request that carries the user or groups header more than once is refused (401): a proxy that adds its header instead of replacing the client's (Envoy's default, HAProxy `http-request add-header`, Caddy `header_up +...`) would otherwise let the client's copy count; configure such proxies to set or replace the header. An `Authorization: Bearer` header always takes precedence over proxy headers.
+
+**Which address is the proxy's.** muninn sees the address the connection comes from, which is not always the client's. Behind Docker's userland proxy (published ports with `userland-proxy` on, the default in some setups), in rootless Docker or Podman, and behind Kubernetes Services that translate addresses (SNAT, `externalTrafficPolicy: Cluster`), every outside client arrives from the bridge gateway (such as `172.17.0.1`) or a node address, so trusting that address trusts everyone. Trust only an address that nothing but the proxy can connect from, and add a shared secret the proxy sends with every request:
+
+```toml
+[proxy]
+trusted = ["172.18.0.5"]
+secret_header = "X-Muninn-Proxy-Secret"
+secret_sha256 = "..."     # printf %s "$SECRET" | sha256sum
+```
+
+With a secret, the identity headers count only from a trusted address **and** with the header whose SHA-256 is `secret_sha256` (compared in constant time); without it they are ignored. Make the secret long and random (`muninn auth new-key` makes one; use its key, not its entry), let only the proxy know it, and configure the proxy to set the header on every request it forwards: nginx `proxy_set_header`, Traefik `headers.customRequestHeaders`, and Authentik's outpost sends the `additionalHeaders` attribute of the user's groups, so set it on a group every muninn user belongs to: `additionalHeaders: {"X-Muninn-Proxy-Secret": "..."}`.
 
 **Protection against other web sites.** A user's sign-in at the proxy is a browser session: the browser presents it with every request to the proxy, also when a page of another site makes it send one (cross-site request forgery). So for users signed in through the proxy, muninn refuses every change (anything but `GET` and `HEAD`) with `403 forbidden` unless the request declares `Content-Type: application/json` (or `application/x-ndjson`), which another site's page cannot send without the browser asking muninn first (and muninn never agrees); unless its `Origin` header, when present, names muninn's own host; and unless the browser's `Sec-Fetch-Site` header, when present, says `same-origin` (or `none`). This holds whatever `--allowed-host` accepts. Programs send the content type anyway, also on requests without a body such as `POST .../flush`; API keys and tokens are not affected, since browsers do not send them on their own.
 
@@ -180,7 +193,7 @@ Clients must not be able to reach muninn around the proxy (listen on an internal
    ```
 
    with `trusted = ["<the outpost's address>"]` and rules on the groups in the access file. The outpost sends `X-authentik-username` (the user name) and `X-authentik-groups` (the user's groups separated by `|`), and replaces any such headers a client sent with its own.
-3. Do not list muninn's API paths under the provider's *Unauthenticated paths*: the outpost lets such requests through without signing anyone in, so they do not get its identity headers (`^/v1/health$` is harmless, since muninn answers it for everyone anyway).
+3. Do not list muninn's API paths under the provider's *Unauthenticated paths*: the outpost passes such requests on without signing anyone in, and without setting its identity headers, so whatever `X-authentik-*` headers the client sent itself may reach muninn unchanged and be believed. Only `^/v1/health$` is harmless there, since muninn answers it for everyone anyway (and with a `secret_header`, a request the outpost passes on without its headers lacks the secret too).
 
 People then reach muninn through their browser session. Programs can go through the outpost too: with *Intercept header auth* on (the default), the outpost accepts an Authentik token in `Authorization: Bearer`, removes that header and passes the identity headers on; or they talk to muninn directly with tokens, as above.
 
@@ -191,16 +204,21 @@ For other forward-authentication setups (Traefik's ForwardAuth, nginx `auth_requ
 With an access file, the server writes one line per request to standard error, at every `--log-level`:
 
 ```text
-2026-11-29T20:15:02.114Z  INFO audit kind="key" principal="search-app" method=POST route="/v1/collections/{name}/search" collection="notes" status=200 duration_us=412 peer=10.0.0.31
-2026-11-29T20:15:02.957Z  INFO audit kind="token" principal="muninn-ingest" method=DELETE route="/v1/collections/{name}" collection="notes" status=403 duration_us=35 peer=10.0.0.44
+2026-11-29T20:15:02.114Z  INFO audit kind="key" principal="search-app" subject="-" issuer="-" method=POST route="/v1/collections/{name}/search" collection="notes" status=200 duration_us=412 peer=10.0.0.31
+2026-11-29T20:15:02.957Z  INFO audit kind="token" principal="muninn-ingest" subject="1c0d9a4e..." issuer="https://auth.example.com/application/o/muninn/" method=DELETE route="/v1/collections/{name}" collection="notes" status=403 duration_us=35 peer=10.0.0.44
 ```
 
 - `kind`: `key` (an API key; `--api-key` is named `api-key`), `token` (an identity-provider token), `proxy` (proxy headers) or `anonymous` (no or invalid credentials).
-- `principal`: the key's name, the token's `principal_claim`, or the proxy's user.
+- `principal`: the key's name, the token's `principal_claim` (falling back to `sub`, then the client id), or the proxy's user.
+- `subject`, `issuer`: for tokens, their `sub` and `iss`, which identify the account even where its name can be changed; `-` otherwise.
 - `route`: the route template, so lines group by endpoint; `collection`: the collection in the path, or `-`.
 - `status`, `duration_us`, and `peer`, the address the request came from (the proxy's, behind one).
 
 Keys and tokens are never logged. Health checks are left out unless `health = true` in `[audit]`; `enabled = false` turns the log off. When muninn is used as a library, the lines go to the `tracing` target `muninn::audit`.
+
+## When the access file breaks
+
+A new version of the access file that does not load (a typo, a pasted invisible character, a file that is gone) leaves the rules loaded before in force, which also means that a key you just removed still works. muninn logs the error as soon as it notices and again every minute until the file loads, and `/metrics` shows `muninn_access_reload_failed 1` (and `muninn_access_last_load_timestamp_seconds`, when rules were last loaded); alert on it. In Docker, mount the access file's directory rather than the file itself: editors and configuration tools replace the file, and a container that mounted the file alone keeps seeing the old one.
 
 ## Per-principal metrics
 

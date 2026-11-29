@@ -86,6 +86,9 @@ principal_claim = "preferred_username"
 
 # How often keys are fetched again, in seconds (default 3600).
 # refresh_seconds = 3600
+# Keys that could not be refreshed for this long are dropped and tokens
+# refused until the provider answers (default 4 x refresh_seconds).
+# max_key_age_seconds = 14400
 
 # Where the keys are, if not through the issuer's discovery document:
 # discovery_url = "https://auth.example.com/application/o/muninn/.well-known/openid-configuration"
@@ -93,6 +96,8 @@ principal_claim = "preferred_username"
 # Or the keys themselves, as a JSON Web Key Set (no fetching at all):
 # jwks = '{"keys": [{"kty": "OKP", "crv": "Ed25519", "kid": "k1", "x": "..."}]}'
 
+# Map roles only from claims the provider controls (groups, roles,
+# scope), never from ones users can edit (preferred_username, email).
 # Rules: a claim value gives a role on collections. A claim matches when
 # it equals the value, or is a list containing it; "scope" and "scp" are
 # split into words. Every matching rule adds its role; a token that
@@ -128,6 +133,13 @@ role = "read"
 # must not come from another site (Origin, Sec-Fetch-Site); see the guide.
 [proxy]
 trusted = ["10.0.0.7", "fd00:1::/64"]   # addresses or CIDR ranges
+
+# Also require a secret header from the proxy: needed where the trusted
+# address is shared by everyone (Docker's bridge gateway, rootless
+# containers, Kubernetes SNAT); see the guide. secret_sha256 is the
+# SHA-256 of the secret the proxy sends.
+# secret_header = "X-Muninn-Proxy-Secret"
+# secret_sha256 = "..."
 
 # Header names and group separator; the defaults are Authentik's.
 # user_header = "X-authentik-username"
