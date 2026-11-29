@@ -147,10 +147,9 @@ fn os_locked() -> u64 {
   kib * 1024
 }
 
-/// Pages of `r` that are locked, by the `Locked` bit (bit 22) of each
-/// page's working-set attributes.
+/// The working-set attributes of every page of `r` (`QueryWorkingSetEx`).
 #[cfg(windows)]
-fn locked_pages(r: &Region) -> usize {
+fn page_attributes(r: &Region) -> Vec<usize> {
   use windows_sys::Win32::System::ProcessStatus::{
     PSAPI_WORKING_SET_EX_INFORMATION, QueryWorkingSetEx,
   };
@@ -173,8 +172,33 @@ fn locked_pages(r: &Region) -> usize {
   info
     .iter()
     // SAFETY: every bit pattern of the union is a valid usize.
-    .filter(|e| (unsafe { e.VirtualAttributes.Flags } >> 22) & 1 != 0)
+    .map(|e| unsafe { e.VirtualAttributes.Flags })
+    .collect()
+}
+
+/// Pages of `r` that are locked: in the working set (`Valid`, bit 0) and
+/// `Locked` (bit 22). Bit 22 means `Locked` only for valid pages: for a
+/// page outside the working set the attributes have the `Invalid`
+/// layout, where bits 22 and 23 are its `Location` (1: on the standby
+/// list), so a cached page outside the working set must not count.
+#[cfg(windows)]
+fn locked_pages(r: &Region) -> usize {
+  page_attributes(r)
+    .iter()
+    .filter(|&&f| f & 1 != 0 && (f >> 22) & 1 != 0)
     .count()
+}
+
+/// For failure messages: pages in the working set, of them locked, and
+/// pages outside it with bit 22 set (on the standby list).
+#[cfg(windows)]
+fn page_states(r: &Region) -> (usize, usize, usize) {
+  let a = page_attributes(r);
+  let valid = a.iter().filter(|&&f| f & 1 != 0).count();
+  let bit22 = |f: usize| (f >> 22) & 1 != 0;
+  let locked = a.iter().filter(|&&f| f & 1 != 0 && bit22(f)).count();
+  let standby = a.iter().filter(|&&f| f & 1 == 0 && bit22(f)).count();
+  (valid, locked, standby)
 }
 
 /// Locked memory is counted per process: tests that lock take turns.
@@ -213,7 +237,12 @@ fn memory_lock_pins_pages_until_dropped() {
   #[cfg(target_os = "linux")]
   assert_eq!(os_locked(), os_before);
   #[cfg(windows)]
-  assert_eq!(locked_pages(&r), 0);
+  assert_eq!(
+    locked_pages(&r),
+    0,
+    "(valid, locked, standby) {:?}",
+    page_states(&r)
+  );
 }
 
 /// A lock that fails part-way leaves nothing locked. Linux marks the
@@ -303,6 +332,7 @@ fn a_lock_beyond_the_working_set_is_a_resource_limit() {
   };
   assert!(m.contains("working set"), "{m}");
   assert_eq!(locked_bytes(), before);
-  assert_eq!(locked_pages(&r), 0);
+  let states = page_states(&r);
+  assert_eq!(locked_pages(&r), 0, "(valid, locked, standby) {states:?}");
   assert_eq!(working_set(), base);
 }

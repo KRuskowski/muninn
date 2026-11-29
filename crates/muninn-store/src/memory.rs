@@ -775,6 +775,11 @@ mod imp {
     let ok = unsafe { VirtualLock(addr as *const core::ffi::c_void, len) };
     if ok == 0 {
       let e = std::io::Error::last_os_error();
+      // The documentation does not promise that a failed VirtualLock
+      // locked nothing; unlock the range to be sure (pages of it that are
+      // not locked just leave the working set, data stays cached).
+      // SAFETY: the same span as above, still mapped; only unpins.
+      let _ = unsafe { VirtualUnlock(addr as *const core::ffi::c_void, len) };
       if raise {
         let _ = set_working_set(&mut base, held);
       }
