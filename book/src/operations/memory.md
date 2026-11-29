@@ -49,7 +49,7 @@ Locking implies preloading. Locked memory is taken from what the rest of the mac
 On Linux a process may lock at most `RLIMIT_MEMLOCK` bytes. The default is small (8 MiB on current systems, 64 KiB on older ones and in some containers), so it nearly always has to be raised. If it is too small, opening fails and says by how much:
 
 ```text
-error: resource limit: collection "docs" cannot be kept in RAM (lock_memory): its segment files need 3.6 GiB (3865470566 bytes) locked, 3.6 GiB (3865470566 bytes) together with what this process locked before. locking 3.1 GiB (3328599654 bytes) in RAM failed (Cannot allocate memory (os error 12)). The limit on memory the process may lock (RLIMIT_MEMLOCK) is 8.0 MiB (8388608 bytes), and muninn already holds 0 bytes locked in it. Raise the limit (unlimited is simplest): ...
+error: resource limit: collection "docs" cannot be kept in RAM (lock_memory): its segment files need 3.6 GiB (3865470566 bytes) locked, 3.6 GiB (3865470566 bytes) together with what this process locked before. locking 3.1 GiB (3328599654 bytes) in RAM failed (Cannot allocate memory (os error 12)). The limit on memory the process may lock (RLIMIT_MEMLOCK) is 8.0 MiB (8388608 bytes), and it already has 0 bytes locked. Raise the limit (unlimited is simplest): ...
 ```
 
 Plan for more than the data has today: the collections grow, and a merge keeps its input segments locked until its output is published, so the largest merge needs its size twice (an explicit `compact`: the whole collection twice). `unlimited` is simplest when the machine is dedicated to muninn. Ways to raise it:
@@ -72,7 +72,13 @@ Plan for more than the data has today: the collections grow, and a merge keeps i
 
 On Windows there is no limit to configure: muninn raises the process's working set by the size it locks. Locking fails, with an error saying so, only when Windows cannot provide that much physical memory.
 
-If a segment written while the database is open cannot be locked (the limit is reached as the data grows), the collection keeps working with that segment unlocked, and the statistics show it: `locked_bytes` stays below `mapped_bytes`.
+### Enough memory to lock
+
+Permission is not enough: locked memory must really be there. Before it locks a collection, muninn compares its size with the memory still available: on Linux `MemAvailable` (page cache counts as available) and the limit of the process's cgroup (`memory.max` in cgroup v2, `memory.limit_in_bytes` in v1, which is where a container's memory limit lives), on Windows the available physical memory. If locking would leave less than a twentieth of that free, opening fails with an error saying how much is needed and how much is available, instead of locking anyway and having the out-of-memory killer end muninn or another program.
+
+### Growing data
+
+Flushes and merges write new segments while the database is open, and each is locked when it is written. If one cannot be locked (the limit or the available memory is reached as the data grows), the collection keeps working with that segment unlocked, and the statistics show it: `locked_bytes` stays below `mapped_bytes`. muninn tries again about once a second, so a segment is locked as soon as there is room again, for example once a merge has released the segments it replaced (a merge needs its inputs and its output locked at the same time). Segments a merge replaced are unlocked by the collection's background thread, never by a search that happened to use them last.
 
 ## Watching it
 
@@ -81,8 +87,10 @@ If a segment written while the database is open cannot be locked (the limit is r
 | field | meaning |
 |---|---|
 | `mapped_bytes` | bytes of segment files the collection has mapped (memtables not included) |
-| `resident_bytes` | how many of them are in RAM right now; searches that need the rest wait for the disk. On Linux the part in the page cache, on Windows the part in the server's working set |
+| `resident_bytes` | how many of them are in RAM right now; searches that need the rest wait for the disk. On Linux the part in the page cache, on Windows the part in the server's working set. `null` where it is not measured (see below) or the OS did not say |
 | `locked_bytes` | how many of them are locked in RAM (with `--lock-memory`) |
+
+Measuring `resident_bytes` asks the operating system about every page of the files, about 0.3 ms per GiB on Linux. So it is measured by `GET /v1/stats`, `muninn stats`, `/metrics` and `stats()` (Rust and Python), but not by the cheap calls: `GET /v1/collections/{name}` and creating a collection report it as `null`, and `Collection::stats_without_residency` (Rust), `len(collection)` and `if collection:` (Python) skip it.
 
 `/metrics` has the same as `muninn_collection_mapped_bytes`, `muninn_collection_resident_bytes` and `muninn_collection_locked_bytes`. Useful alerts:
 
