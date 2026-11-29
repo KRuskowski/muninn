@@ -7,6 +7,8 @@ muninn memory-maps its segment files: opening a collection is instant, and the o
 
 Two settings control this. Neither changes what is written to disk or when: durability is exactly the same with and without them.
 
+Measured on a cloud server with one million 128-dimensional vectors (737 MB of files) after dropping them from the page cache: opened normally, the first searches took about 500 ms each and the first 1,000 took a minute together (median 15 ms, slowest 1.4 s). With preload, opening took 2.7 s instead of 0.7 s, and from the first search on every search took 0.07 to 0.2 ms, as fast as in a long-running process. The numbers, machine and how to repeat it are in `crates/muninn-bench/results/2026-11-29-preload/`.
+
 ## Preloading: fast from the first search
 
 With preload on, opening the database reads every segment file of every collection into RAM before it returns (the server: before it starts listening). The reads run in parallel, several at a time. Segments written later by flushes and merges are read in as well.
@@ -17,7 +19,7 @@ With preload on, opening the database reads every segment file of every collecti
 | Rust | `Options::default().preload(true)` |
 | Python | `Database.open(path, preload=True)` |
 
-Opening then takes about as long as reading the files from disk, so a few seconds per gigabyte on an SSD. The server logs its progress for each collection, about once a second for large ones (the last line only with `--lock-memory`):
+Opening then takes about as long as reading the files from disk: in the measurement above 275 MB/s, so under 4 seconds per gigabyte. The server logs its progress for each collection, about once a second for large ones (the last line only with `--lock-memory`):
 
 ```text
 INFO collection "docs": reading 3.6 GiB into RAM
