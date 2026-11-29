@@ -18,9 +18,6 @@ pub enum ErrorCode {
   Unauthenticated,
   /// 403: the Host or Origin header names a host that is not allowed.
   Forbidden,
-  /// 403: a write to a server that serves its database read-only
-  /// (`muninn serve --read-only`).
-  ReadOnly,
   /// 404: unknown collection, document or route.
   NotFound,
   /// 405: the route exists but not with this method.
@@ -37,6 +34,10 @@ pub enum ErrorCode {
   Internal,
   /// 503: too many requests or too much request data in flight; retry.
   Unavailable,
+  /// 403: a write to a server that serves its database read-only
+  /// (`muninn serve --read-only`). Added in 1.1, after the others, so
+  /// existing variants keep their discriminants.
+  ReadOnly,
 }
 
 impl ErrorCode {

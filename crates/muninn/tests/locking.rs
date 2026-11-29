@@ -100,9 +100,12 @@ fn wait_for(p: &Path) {
   }
 }
 
-/// Options for opening right after a holder closed: a child process that
-/// another test forks at that moment shares the closed lock file until it
-/// starts its program, which takes moments.
+/// Options for every open that must succeed right after a holder closed
+/// in this process: a child process that another test forks at that
+/// moment holds a copy of the closed lock file until it starts its
+/// program (the `flock` stays with the copy), which takes moments, and
+/// longer on a busy machine. CI hit that on the first open after
+/// `make_db`.
 fn settle() -> Options {
   Options::default().lock_timeout(Duration::from_secs(5))
 }
@@ -226,7 +229,8 @@ fn killing_the_holder_releases_the_lock() {
 fn a_writer_shut_out_by_readers_is_told_so() {
   let dir = TestDir::new("lock-readers");
   let db = make_db(&dir);
-  let r = Database::open_read_only(&db, Options::default()).unwrap();
+  // `settle`: make_db just closed its writer (see `settle`).
+  let r = Database::open_read_only(&db, settle()).unwrap();
   let e = Database::open(&db, Options::default()).unwrap_err();
   assert!(would_block(&e), "{e:?}");
   let msg = e.to_string();

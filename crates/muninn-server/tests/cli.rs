@@ -632,6 +632,10 @@ fn read_only_servers_share_a_database() {
         data,
         "--addr",
         "127.0.0.1:0",
+        // The database was just closed in this process; a child another
+        // test forks meanwhile may hold a copy of its lock for moments.
+        "--lock-timeout",
+        "5",
       ])
       .stderr(Stdio::piped())
       .spawn()
