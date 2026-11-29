@@ -56,6 +56,15 @@ fn paged(c: &Collection, f: Option<&Filter>, limit: usize) -> Vec<Document> {
   }
 }
 
+/// `v` without later repeats of an entry.
+fn first_seen(v: &[(Id, u64)]) -> Vec<(Id, u64)> {
+  let mut seen = HashSet::new();
+  v.iter()
+    .filter(|e| seen.insert((*e).clone()))
+    .cloned()
+    .collect()
+}
+
 /// The model: (id, generation) of every live document, in write order.
 fn expect(model: &[(u64, u64)], f: Option<&str>) -> Vec<(Id, u64)> {
   model
@@ -152,25 +161,103 @@ fn scans_match_a_model_of_write_order() {
         assert_eq!(*d, doc(id, g), "seed {seed} step {step}");
       }
       let limit = 1 + rng.below(9) as usize;
-      assert_eq!(
-        got(&paged(&c, None, limit)),
-        want,
-        "seed {seed} step {step}"
-      );
+      // With background merging on, a merge may land between two pages;
+      // the next page then restarts at the merged part (repeats, never
+      // skips; see `pages_repeat_after_merges_but_never_skip`). Only
+      // without it are pages exact. CI on Windows, where the worker is
+      // slower, hit such a merge at seed 0 step 98.
+      let pages = got(&paged(&c, None, limit));
+      if opts.auto_compact {
+        assert_eq!(first_seen(&pages), want, "seed {seed} step {step}");
+      } else {
+        assert_eq!(pages, want, "seed {seed} step {step}");
+      }
       let f = Filter::eq("t", "a");
       assert_eq!(
         got(&all(&c, Some(&f))),
         expect(&model, Some("a")),
         "seed {seed} step {step}"
       );
-      assert_eq!(
-        got(&paged(&c, Some(&f), limit)),
-        expect(&model, Some("a")),
-        "seed {seed} step {step}"
-      );
+      let pages = got(&paged(&c, Some(&f), limit));
+      let want = expect(&model, Some("a"));
+      if opts.auto_compact {
+        assert_eq!(first_seen(&pages), want, "seed {seed} step {step}");
+      } else {
+        assert_eq!(pages, want, "seed {seed} step {step}");
+      }
     }
     drop(db);
   }
+}
+
+/// Pages of an unchanged collection with a flush or a compaction (a
+/// merge of everything) between pages, and background merging off so
+/// these are the only changes: every live document comes, in write order counting each
+/// at its first appearance, and a document that comes again has come
+/// before (a page after a merge restarts at the merged part). This is the
+/// interleaving CI on Windows met in `scans_match_a_model_of_write_order`
+/// (a background merge between pages), made deterministic.
+#[test]
+fn pages_repeat_after_merges_but_never_skip() {
+  let mut repeats = 0;
+  for seed in 0..40u64 {
+    let dir = TestDir::new("scan-merge-pages");
+    let db = Database::open(
+      dir.path(),
+      Options::default()
+        .durability(Durability::NoSync)
+        .memtable_max_docs(1_000_000)
+        .merge_factor(2)
+        .auto_compact(false),
+    )
+    .unwrap();
+    let c = db.create_collection("c", schema()).unwrap();
+    let mut rng = Rng::new(seed);
+    let mut model: Vec<(u64, u64)> = Vec::new();
+    // A history of segments with replacements and deletes, and a tail in
+    // memory.
+    for version in 1..=(3 + rng.below(6)) {
+      for _ in 0..(1 + rng.below(12)) {
+        let id = rng.below(40);
+        c.upsert(&[doc(id, version)]).unwrap();
+        model.retain(|e| e.0 != id);
+        model.push((id, version));
+      }
+      if rng.chance(0.3) {
+        let id = rng.below(40);
+        c.delete(&[Id::from(id)]).unwrap();
+        model.retain(|e| e.0 != id);
+      }
+      if rng.chance(0.8) {
+        c.flush().unwrap();
+      }
+    }
+    let want = expect(&model, None);
+    let limit = 1 + rng.below(5) as usize;
+    let mut out: Vec<(Id, u64)> = Vec::new();
+    let mut cursor: Option<ScanCursor> = None;
+    loop {
+      let page = c.scan_page(None, cursor.as_ref(), limit).unwrap();
+      out.extend(got(&page.documents));
+      let Some(next) = page.next else { break };
+      cursor = Some(next);
+      match rng.below(3) {
+        0 => c.flush().unwrap(),
+        1 => c.compact().unwrap(),
+        _ => {}
+      }
+      assert!(out.len() < 100 * (want.len() + 1), "seed {seed}: no end");
+    }
+    let mut seen = HashSet::new();
+    for e in &out {
+      if !seen.insert(e.clone()) {
+        repeats += 1;
+      }
+    }
+    assert_eq!(first_seen(&out), want, "seed {seed}");
+  }
+  // The interleaving is real: repeats happened.
+  assert!(repeats > 0);
 }
 
 /// Paging while the collection changes between pages, with flushes,

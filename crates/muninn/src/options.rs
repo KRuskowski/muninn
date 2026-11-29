@@ -83,6 +83,11 @@ pub struct Options {
   /// fail with "about to be opened for writing" once their own wait runs
   /// out, until the writer got in or gave up. Keep writer timeouts in
   /// proportion to how long readers keep the database open.
+  ///
+  /// A child process started while this process has a database open
+  /// holds a copy of its lock until it starts its program (moments). A
+  /// program that starts processes and reopens a database right after
+  /// closing it should therefore reopen with a short `lock_timeout`.
   pub lock_timeout: Duration,
   /// Fault injection for crash tests. Not part of the stable API.
   #[doc(hidden)]

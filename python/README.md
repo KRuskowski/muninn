@@ -48,7 +48,7 @@ with muninn_db.Database.open("data") as db:
 
 **Reading from several processes.** `Database.open(path, read_only=True)` opens an existing database for reading only, beside any number of other read-only openers (but not beside a writer). It changes nothing on disk, so it works on a backup, a snapshot, a read-only folder or inside a sandbox; every write (`upsert`, `delete`, `write`, `flush`, `compact`, creating or dropping collections) raises `ReadOnlyError`. It sees every write acknowledged before it opened. `db.read_only` says how a database was opened.
 
-**Waiting for the other side.** With `lock_timeout=10` (seconds), opening waits up to that long for another process to close the database instead of failing at once. Waiting is fair: a writer that waits goes ahead of readers that arrive after it.
+**Waiting for the other side.** With `lock_timeout=10` (seconds), opening waits up to that long for another process to close the database instead of failing at once. Waiting is fair: a writer that waits goes ahead of readers that arrive after it. A child process started while a database is open (`subprocess`, `multiprocessing`) briefly holds a copy of its lock, until the child starts its program, so reopen right after a close with a short `lock_timeout`.
 
 ```python
 db = muninn_db.Database.open("data", durability="batch", sync_interval_ms=10)

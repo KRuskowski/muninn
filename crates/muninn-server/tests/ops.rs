@@ -57,6 +57,14 @@ async fn get_raw(
 
 const HOST: (&str, &str) = ("host", "127.0.0.1:7700");
 
+/// Options for opening a database that this process just closed (here:
+/// checked): a child process another test of this binary starts at that
+/// moment holds a copy of the lock file until it has started its
+/// program, which can take milliseconds under load.
+fn settle() -> Options {
+  Options::default().lock_timeout(std::time::Duration::from_secs(5))
+}
+
 /// Parses the text exposition format strictly: every sample belongs to a
 /// declared metric family, names and labels are well formed, values are
 /// numbers. Returns `"name{labels}" -> value`.
@@ -331,7 +339,7 @@ async fn backup_endpoint_writes_restorable_backups_inside_the_backup_dir() {
   assert_eq!(r.1["skipped"], json!({}));
   assert!(muninn::check(&b1).unwrap().is_ok());
   {
-    let db = Database::open(&b1, Options::default()).unwrap();
+    let db = Database::open(&b1, settle()).unwrap();
     let c = db.collection("docs").unwrap();
     assert_eq!(c.stats().unwrap().live_docs, 35);
   }
@@ -408,7 +416,34 @@ fn text(o: &Output) -> String {
   )
 }
 
+/// Writes the database of [`make_data`] into `MUNINN_OPS_MAKE_DATA`, in a
+/// child process; does nothing in a normal test run.
+#[test]
+fn make_data_child() {
+  if let Ok(dir) = std::env::var("MUNINN_OPS_MAKE_DATA") {
+    write_data(Path::new(&dir));
+  }
+}
+
+/// A database for the commands to work on, written by a child process
+/// (this test binary again) rather than in this one. A child process
+/// that another test of this binary starts meanwhile would hold a copy
+/// of the lock file of a database opened here until it has started its
+/// program, which the kernel finishes only after `spawn` returned (the
+/// copy outlives the close for milliseconds under load), and the
+/// commands run right after would find the database "already open". CI
+/// hit that; a lock wait would not help commands without one (`backup`,
+/// `check`, `restore`).
 fn make_data(dir: &Path) {
+  let o = Command::new(std::env::current_exe().unwrap())
+    .args(["--exact", "make_data_child", "--test-threads=1"])
+    .env("MUNINN_OPS_MAKE_DATA", dir)
+    .output()
+    .unwrap();
+  assert!(o.status.success(), "{}", text(&o));
+}
+
+fn write_data(dir: &Path) {
   let db = Database::open(dir, Options::default()).unwrap();
   let c = db.create_collection("docs", Schema::text(["t"])).unwrap();
   let docs: Vec<Document> = (0..50u64)
@@ -578,7 +613,7 @@ fn backup_command_goes_through_a_running_server() {
   );
   let r = muninn::check(&b1).unwrap();
   assert!(r.is_ok(), "{:?}", r.all_problems());
-  let db = Database::open(&b1, Options::default()).unwrap();
+  let db = Database::open(&b1, settle()).unwrap();
   assert_eq!(
     db.collection("docs").unwrap().stats().unwrap().live_docs,
     50

@@ -7,7 +7,11 @@
 //! the holder exits or crashes, so a stale lock file never blocks a
 //! restart. (On Windows the release after a killed process happens soon,
 //! but not necessarily at once: the system frees the lock once it has
-//! cleaned up the process.)
+//! cleaned up the process.) A child process started while a lock is
+//! held (on Unix, `fork`) briefly holds a copy of the lock file until it
+//! starts its program (files are opened close-on-exec), so the lock stays
+//! taken for that moment even if this process closes the directory;
+//! reopen right after a close with a short wait (`acquire_waiting`).
 //!
 //! Readers that change nothing take a shared lock instead
 //! ([`DirLock::acquire_shared`]): any number of them at once, but never
