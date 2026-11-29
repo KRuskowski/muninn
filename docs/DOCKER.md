@@ -1,9 +1,10 @@
 # Running muninn in Docker
 
-Every release publishes the muninn server as a Docker image for Linux on x86-64 and ARM64:
+Every release publishes the muninn server as a Docker image for Linux on x86-64 and ARM64, on GitHub's registry and on Docker Hub (the same image under two names; the examples below use the first):
 
 ```sh
-docker pull ghcr.io/kruskowski/muninn:1.0.0
+docker pull ghcr.io/kruskowski/muninn:1.0.1
+docker pull kruskowski/muninn:1.0.1
 ```
 
 | tag | meaning |
@@ -21,7 +22,7 @@ docker run -d --name muninn \
   -p 127.0.0.1:7700:7700 \
   -v muninn-data:/data \
   -e MUNINN_API_KEY \
-  ghcr.io/kruskowski/muninn:1.0.0
+  ghcr.io/kruskowski/muninn:1.0.1
 
 curl http://localhost:7700/v1/health
 curl -H "Authorization: Bearer $MUNINN_API_KEY" http://localhost:7700/v1/collections
@@ -53,7 +54,7 @@ Any other option of `muninn serve` (see `muninn serve --help` or [API.md](API.md
 
 ```sh
 docker run -d -p 127.0.0.1:7700:7700 -v muninn-data:/data -e MUNINN_API_KEY \
-  ghcr.io/kruskowski/muninn:1.0.0 \
+  ghcr.io/kruskowski/muninn:1.0.1 \
   serve --data /data --addr 0.0.0.0:7700 --durability batch --body-limit 64MiB
 ```
 
@@ -108,7 +109,7 @@ A bind mount (`-v /srv/muninn:/data`) must be writable by user 65532, or run the
 
 ```sh
 docker run -d --user "$(id -u):$(id -g)" -v /srv/muninn:/data -p 127.0.0.1:7700:7700 \
-  -e MUNINN_API_KEY ghcr.io/kruskowski/muninn:1.0.0
+  -e MUNINN_API_KEY ghcr.io/kruskowski/muninn:1.0.1
 ```
 
 ## Command-line tools
@@ -117,7 +118,7 @@ The image runs every `muninn` command. The direct commands need the data directo
 
 ```sh
 docker stop muninn
-docker run --rm -v muninn-data:/data ghcr.io/kruskowski/muninn:1.0.0 stats --data /data
+docker run --rm -v muninn-data:/data ghcr.io/kruskowski/muninn:1.0.1 stats --data /data
 docker start muninn
 ```
 

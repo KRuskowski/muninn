@@ -9,6 +9,7 @@ All notable changes to muninn are recorded here, written for people who use muni
 - `Collection::scan` lists every document of a collection, or only those matching a filter, in the order they were written.
 - Keyword searches over several text fields can weight the fields: `Query::boost("title", 4.0)` makes a match in the title count four times as much as before.
 - Results of two separate searches, for example a vector search in one collection and a keyword search in another, can be combined exactly the way a hybrid search combines its two halves (`muninn::fuse`).
+- The Docker image is also published on Docker Hub as `kruskowski/muninn` (the same image as `ghcr.io/kruskowski/muninn`), from 1.0.1 on.
 
 ## 1.0.1 - 2026-11-28
 
