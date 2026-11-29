@@ -32,6 +32,7 @@ use crate::metrics::{self, Metrics};
 use crate::model::{
   self, DocOut, ScanRequest, ScanResponse, SearchRequest, SearchResponse,
 };
+use crate::tls::TlsConfig;
 
 /// Server settings. The defaults suit a server on 127.0.0.1.
 #[derive(Clone, Debug)]
@@ -76,6 +77,9 @@ pub struct ServerConfig {
   /// Directory `POST /v1/backup` writes backups into (paths in requests
   /// are resolved inside it). `None` turns the endpoint off.
   pub backup_dir: Option<PathBuf>,
+  /// Serve HTTPS with these settings instead of plain HTTP. Default
+  /// `None`. Added in 1.2.
+  pub tls: Option<TlsConfig>,
 }
 
 impl Default for ServerConfig {
@@ -97,6 +101,7 @@ impl Default for ServerConfig {
         .to_vec(),
       api_key: None,
       backup_dir: None,
+      tls: None,
     }
   }
 }
@@ -184,6 +189,12 @@ impl ServerConfig {
   /// Sets [`ServerConfig::backup_dir`].
   pub fn backup_dir(mut self, dir: Option<PathBuf>) -> Self {
     self.backup_dir = dir;
+    self
+  }
+
+  /// Sets [`ServerConfig::tls`].
+  pub fn tls(mut self, tls: Option<TlsConfig>) -> Self {
+    self.tls = tls;
     self
   }
 

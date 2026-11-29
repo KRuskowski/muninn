@@ -5,7 +5,9 @@
 //! binary (`muninn serve --data DIR`). `docs/API.md` describes every
 //! endpoint and the security model; the
 //! [user guide](https://kruskowski.github.io/muninn/) covers running and
-//! operating the server.
+//! operating the server. Set [`ServerConfig::tls`] to a [`TlsConfig`]
+//! to serve HTTPS (rustls, with certificate reload and optional client
+//! certificates).
 //!
 //! ```no_run
 //! use std::sync::Arc;
@@ -38,6 +40,7 @@ mod metrics;
 mod model;
 mod paths;
 mod server;
+mod tls;
 
 use std::future::Future;
 use std::sync::Arc;
@@ -53,6 +56,7 @@ use tokio::task::JoinSet;
 
 pub use error::{ApiError, ErrorCode};
 pub use server::{AppState, MAX_BULK_BATCH, ServerConfig, router};
+pub use tls::TlsConfig;
 
 /// Runs the `muninn` command-line tool (`muninn --help`) with the
 /// process's arguments and returns its exit code. This is the whole
@@ -74,6 +78,14 @@ pub fn run_cli() -> std::process::ExitCode {
 /// and discards what the client still sends (for up to 2 s and 1 MiB), so
 /// a response sent before the request body was read is not destroyed by a
 /// connection reset.
+///
+/// With [`ServerConfig::tls`] set it serves HTTPS: each connection must
+/// complete its TLS handshake within [`TlsConfig::handshake_timeout`]
+/// (while it counts towards the connection limit), a plain HTTP request
+/// is answered with 400 and a message saying to use https, and the
+/// certificate files are reloaded when they change and, on Unix, on
+/// SIGHUP (see [`TlsConfig`]). Fails at once if the certificate or key
+/// cannot be loaded.
 pub async fn serve(
   listener: tokio::net::TcpListener,
   state: AppState,
@@ -81,6 +93,16 @@ pub async fn serve(
   force: impl Future<Output = ()>,
 ) -> std::io::Result<()> {
   let cfg = state.config().clone();
+  let https = match &cfg.tls {
+    Some(t) => Some(Arc::new(tls::Tls::load(t.clone()).map_err(|e| {
+      std::io::Error::new(std::io::ErrorKind::InvalidInput, e)
+    })?)),
+    None => None,
+  };
+  // Stopped when serve returns, however it returns.
+  let _reloader = https
+    .as_ref()
+    .map(|t| AbortOnDrop(tokio::spawn(t.clone().watch())));
   let service = TowerToHyperService::new(router(state));
   let slots = Arc::new(Semaphore::new(cfg.max_connections.max(1)));
   let mut http = http1::Builder::new();
@@ -116,11 +138,44 @@ pub async fn serve(
     if let Err(e) = tcp.set_nodelay(true) {
       tracing::debug!("cannot set TCP_NODELAY: {e}");
     }
-    let io = TokioIo::new(linger::LingerStream::new(tcp));
-    let conn = graceful.watch(http.serve_connection(io, service.clone()));
+    let io = linger::LingerStream::new(tcp);
+    let Some(https) = &https else {
+      let conn = graceful
+        .watch(http.serve_connection(TokioIo::new(io), service.clone()));
+      conns.spawn(async move {
+        if let Err(e) = conn.await {
+          tracing::debug!("connection from {peer}: {e}");
+        }
+        drop(slot);
+      });
+      continue;
+    };
+    // The handshake runs in the connection's task, holding its slot; a
+    // shutdown waits for it like for a request (both are bounded).
+    let acceptor = https.acceptor();
+    let timeout = https.handshake_timeout();
+    let watcher = graceful.watcher();
+    let http = http.clone();
+    let service = service.clone();
     conns.spawn(async move {
-      if let Err(e) = conn.await {
-        tracing::debug!("connection from {peer}: {e}");
+      match tokio::time::timeout(timeout, tls::accept(acceptor, io)).await {
+        Ok(Ok(tls::Accepted::Tls(stream))) => {
+          let conn = watcher
+            .watch(http.serve_connection(TokioIo::new(*stream), service));
+          if let Err(e) = conn.await {
+            tracing::debug!("connection from {peer}: {e}");
+          }
+        }
+        Ok(Ok(tls::Accepted::Plain(io))) => {
+          drop(watcher);
+          tracing::debug!("plain HTTP from {peer} on the HTTPS port");
+          tls::refuse_plain(io).await;
+        }
+        Ok(Ok(tls::Accepted::Other)) => {}
+        Ok(Err(e)) => tracing::debug!("TLS handshake with {peer}: {e}"),
+        Err(_) => tracing::debug!(
+          "TLS handshake with {peer} not done after {timeout:?}; closed"
+        ),
       }
       drop(slot);
     });
@@ -151,6 +206,15 @@ pub async fn serve(
   conns.abort_all();
   drop(conns);
   Ok(())
+}
+
+/// Aborts a task when dropped.
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+  fn drop(&mut self) {
+    self.0.abort();
+  }
 }
 
 /// Counts SIGINT (Ctrl-C) and, on Unix, SIGTERM signals for the life of
