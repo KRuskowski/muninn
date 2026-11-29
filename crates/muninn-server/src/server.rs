@@ -29,7 +29,9 @@ use tokio::sync::Semaphore;
 use crate::error::{ApiError, ErrorCode};
 use crate::guard::{self, Limits};
 use crate::metrics::{self, Metrics};
-use crate::model::{self, DocOut, SearchRequest, SearchResponse};
+use crate::model::{
+  self, DocOut, ScanRequest, ScanResponse, SearchRequest, SearchResponse,
+};
 
 /// Server settings. The defaults suit a server on 127.0.0.1.
 #[derive(Clone, Debug)]
@@ -293,6 +295,23 @@ impl AppState {
     Ok(c)
   }
 
+  /// Refuses a write when the database is served read-only, before the
+  /// request body is read.
+  pub(crate) fn check_writable(&self) -> Result<(), ApiError> {
+    if self.db.is_read_only() {
+      return Err(ApiError::new(
+        ErrorCode::ReadOnly,
+        format!(
+          "this server serves {} read-only (muninn serve --read-only): \
+           writes, flushes, compactions, backups and changes to collections \
+           are refused",
+          crate::paths::display(self.db.path()).display()
+        ),
+      ));
+    }
+    Ok(())
+  }
+
   fn remember(&self, c: &Collection) {
     self
       .handles
@@ -331,12 +350,17 @@ pub fn router(state: AppState) -> Router {
     )
     .route(
       "/v1/collections/{name}/documents",
-      post(upsert).delete(delete_documents),
+      post(upsert).delete(delete_documents).get(scan_get),
     )
     .route(
       "/v1/collections/{name}/documents:bulk",
       post(crate::bulk::bulk),
     )
+    .route(
+      "/v1/collections/{name}/documents:write",
+      post(write_documents),
+    )
+    .route("/v1/collections/{name}/documents:scan", post(scan_post))
     .route("/v1/collections/{name}/documents/{id}", get(get_document))
     .route("/v1/collections/{name}/search", post(search))
     .route("/v1/collections/{name}/flush", post(flush))
@@ -548,6 +572,7 @@ async fn create_collection(
   headers: HeaderMap,
   body: Body,
 ) -> Result<Response, ApiError> {
+  st.check_writable()?;
   let body = guard::read_json(&st, &headers, body).await?;
   blocking(move || {
     let v: Value = serde_json::from_slice(&body.bytes)
@@ -572,6 +597,7 @@ async fn drop_collection(
   State(st): State<AppState>,
   Params(name): Params<String>,
 ) -> Result<Response, ApiError> {
+  st.check_writable()?;
   blocking(move || {
     st.forget(&name);
     let r = st.db.drop_collection(&name);
@@ -589,6 +615,7 @@ async fn upsert(
   headers: HeaderMap,
   body: Body,
 ) -> Result<Response, ApiError> {
+  st.check_writable()?;
   guard::check_content_type(&headers, &["application/json"])?;
   let c = st.collection(&name).await?;
   let body = guard::read_json(&st, &headers, body).await?;
@@ -611,6 +638,7 @@ async fn delete_documents(
   headers: HeaderMap,
   body: Body,
 ) -> Result<Response, ApiError> {
+  st.check_writable()?;
   guard::check_content_type(&headers, &["application/json"])?;
   let c = st.collection(&name).await?;
   let body = guard::read_json(&st, &headers, body).await?;
@@ -626,6 +654,89 @@ async fn delete_documents(
         "took_us": micros(start.elapsed()),
       }),
     )
+  })
+  .await
+}
+
+async fn write_documents(
+  State(st): State<AppState>,
+  Params(name): Params<String>,
+  headers: HeaderMap,
+  body: Body,
+) -> Result<Response, ApiError> {
+  st.check_writable()?;
+  guard::check_content_type(&headers, &["application/json"])?;
+  let c = st.collection(&name).await?;
+  let body = guard::read_json(&st, &headers, body).await?;
+  blocking(move || {
+    let start = Instant::now();
+    let (docs, ids) = model::parse_write(&body.bytes)?;
+    drop(body);
+    let deleted = c.write_counted(&docs, &ids)?;
+    json_response(
+      StatusCode::OK,
+      &json!({
+        "upserts": docs.len(),
+        "deletes": ids.len(),
+        "deleted": deleted,
+        "took_us": micros(start.elapsed()),
+      }),
+    )
+  })
+  .await
+}
+
+/// One page of documents in write order (see `docs/API.md`).
+fn scan_page(c: &Collection, req: ScanRequest) -> Result<Response, ApiError> {
+  let start = Instant::now();
+  let (filter, cursor, limit) = req.into_parts()?;
+  let page = c.scan_page(filter.as_ref(), cursor.as_ref(), limit)?;
+  json_response(
+    StatusCode::OK,
+    &ScanResponse {
+      page: &page,
+      took_us: micros(start.elapsed()),
+    },
+  )
+}
+
+async fn scan_get(
+  State(st): State<AppState>,
+  Params(name): Params<String>,
+  RawQuery(query): RawQuery,
+) -> Result<Response, ApiError> {
+  if let Some(q) = &query
+    && let Some(k) = q
+      .split('&')
+      .map(|kv| kv.split_once('=').map_or(kv, |(k, _)| k))
+      .find(|k| !k.is_empty() && *k != "limit" && *k != "cursor")
+  {
+    return Err(ApiError::invalid(format!(
+      "unknown query parameter {k:?}: GET .../documents takes limit and \
+       cursor; for a filter use POST .../documents:scan"
+    )));
+  }
+  let req = ScanRequest::from_query(
+    query_param(&query, "limit"),
+    query_param(&query, "cursor"),
+  )?;
+  let c = st.collection(&name).await?;
+  blocking(move || scan_page(&c, req)).await
+}
+
+async fn scan_post(
+  State(st): State<AppState>,
+  Params(name): Params<String>,
+  headers: HeaderMap,
+  body: Body,
+) -> Result<Response, ApiError> {
+  guard::check_content_type(&headers, &["application/json"])?;
+  let c = st.collection(&name).await?;
+  let body = guard::read_json(&st, &headers, body).await?;
+  blocking(move || {
+    let req = ScanRequest::parse(&body.bytes)?;
+    drop(body);
+    scan_page(&c, req)
   })
   .await
 }
@@ -680,6 +791,7 @@ async fn flush(
   State(st): State<AppState>,
   Params(name): Params<String>,
 ) -> Result<Response, ApiError> {
+  st.check_writable()?;
   let c = st.collection(&name).await?;
   blocking(move || {
     let start = Instant::now();
@@ -835,6 +947,7 @@ async fn backup(
   headers: HeaderMap,
   body: Body,
 ) -> Result<Response, ApiError> {
+  st.check_writable()?;
   let body = guard::read_json(&st, &headers, body).await?;
   blocking(move || {
     let req: BackupRequest = serde_json::from_slice(&body.bytes)
@@ -884,6 +997,7 @@ async fn compact(
   State(st): State<AppState>,
   Params(name): Params<String>,
 ) -> Result<Response, ApiError> {
+  st.check_writable()?;
   let c = st.collection(&name).await?;
   blocking(move || {
     let start = Instant::now();

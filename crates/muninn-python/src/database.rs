@@ -19,6 +19,8 @@ pub struct DbState {
   db: RwLock<Option<muninn::Database>>,
   colls: Mutex<Vec<Weak<CollState>>>,
   path: PathBuf,
+  /// Opened with `read_only=True`.
+  read_only: bool,
   /// The process that opened the database. A child created with fork
   /// has a copy of this state but not the engine's background threads,
   /// so it must not use (or even drop) the engine objects.
@@ -37,6 +39,19 @@ impl DbState {
       return Err(Failure::Closed);
     }
     Ok(())
+  }
+
+  /// Fails with `ReadOnlyError` for a database opened read-only.
+  pub fn check_writable(&self) -> Result<(), Failure> {
+    if self.read_only {
+      return Err(Failure::ReadOnly(self.path.clone()));
+    }
+    Ok(())
+  }
+
+  /// Whether `close()` was called.
+  pub fn closed(&self) -> bool {
+    self.closed.load(Ordering::Acquire)
   }
 
   /// Whether this is a forked child of the opening process.
@@ -128,6 +143,7 @@ pub struct Database {
 
 /// Every option name accepted by `Database.open`.
 const OPTION_NAMES: &[&str] = &[
+  "lock_timeout",
   "durability",
   "sync_interval_ms",
   "memtable_max_docs",
@@ -182,6 +198,16 @@ fn parse_options(
     let ms = || uint(&v, &format!("option {k}"), 0, u64::MAX);
     match k.as_str() {
       "durability" => durability = v.extract().map_err(bad)?,
+      "lock_timeout" => {
+        let secs: f64 = v.extract().map_err(bad)?;
+        if !(secs.is_finite() && secs >= 0.0) {
+          return Err(invalid(
+            py,
+            format!("option lock_timeout must be seconds >= 0, got {secs}"),
+          ));
+        }
+        o.lock_timeout = Duration::from_secs_f64(secs.min(1e9));
+      }
       "sync_interval_ms" => sync_interval_ms = ms()?,
       "memtable_max_docs" => o.memtable_max_docs = n(1)?,
       "memtable_max_bytes" => o.memtable_max_bytes = n(1)?,
@@ -261,18 +287,26 @@ impl Database {
     py: Python<'_>,
     path: PathBuf,
     options: Option<&Bound<'_, PyAny>>,
+    read_only: bool,
     kwargs: Option<&Bound<'_, PyDict>>,
   ) -> PyResult<Self> {
     let opts = parse_options(py, options, kwargs)?;
     let p = path.clone();
     let db = py
-      .detach(move || muninn::Database::open(&p, opts))
+      .detach(move || {
+        if read_only {
+          muninn::Database::open_read_only(&p, opts)
+        } else {
+          muninn::Database::open(&p, opts)
+        }
+      })
       .map_err(|e| to_py(py, e.into()))?;
     Ok(Self {
       st: Arc::new(DbState {
         db: RwLock::new(Some(db)),
         colls: Mutex::new(Vec::new()),
         path,
+        read_only,
         pid: std::process::id(),
         closed: AtomicBool::new(false),
       }),
@@ -282,29 +316,39 @@ impl Database {
 
 #[pymethods]
 impl Database {
-  /// Opens (creating if needed) the database in `path`.
+  /// Opens (creating if needed) the database in `path`; with
+  /// `read_only=True` opens an existing one for reading only.
   #[new]
-  #[pyo3(signature = (path, options=None, **kwargs))]
+  #[pyo3(signature = (path, options=None, *, read_only=false, **kwargs))]
   fn new(
     py: Python<'_>,
     path: PathBuf,
     options: Option<&Bound<'_, PyAny>>,
+    read_only: bool,
     kwargs: Option<&Bound<'_, PyDict>>,
   ) -> PyResult<Self> {
-    Self::open_impl(py, path, options, kwargs)
+    Self::open_impl(py, path, options, read_only, kwargs)
   }
 
-  /// Opens (creating if needed) the database in `path`.
+  /// Opens (creating if needed) the database in `path`; with
+  /// `read_only=True` opens an existing one for reading only.
   #[classmethod]
-  #[pyo3(signature = (path, options=None, **kwargs))]
+  #[pyo3(signature = (path, options=None, *, read_only=false, **kwargs))]
   fn open(
     _cls: &Bound<'_, PyType>,
     py: Python<'_>,
     path: PathBuf,
     options: Option<&Bound<'_, PyAny>>,
+    read_only: bool,
     kwargs: Option<&Bound<'_, PyDict>>,
   ) -> PyResult<Self> {
-    Self::open_impl(py, path, options, kwargs)
+    Self::open_impl(py, path, options, read_only, kwargs)
+  }
+
+  /// Whether the database was opened with `read_only=True`.
+  #[getter]
+  fn read_only(&self) -> bool {
+    self.st.read_only
   }
 
   /// The database directory.
@@ -329,6 +373,7 @@ impl Database {
     schema: &Bound<'_, PyAny>,
   ) -> PyResult<Collection> {
     let schema = parse_schema(schema)?;
+    self.st.check_writable().map_err(|e| to_py(py, e))?;
     self
       .st
       .collection(py, |db| db.create_collection(&name, schema))
@@ -340,7 +385,8 @@ impl Database {
   }
 
   /// The existing collection `name`, created with `schema` if it does
-  /// not exist. An existing collection keeps its own schema.
+  /// not exist. An existing collection keeps its own schema. On a
+  /// read-only database a missing collection raises `NotFoundError`.
   fn get_or_create_collection(
     &self,
     py: Python<'_>,
@@ -348,6 +394,10 @@ impl Database {
     schema: &Bound<'_, PyAny>,
   ) -> PyResult<Collection> {
     let schema = parse_schema(schema)?;
+    if self.st.read_only {
+      // Nothing can be created: an existing collection or NotFoundError.
+      return self.collection(py, name);
+    }
     self.st.collection(py, |db| match db.collection(&name) {
       Err(muninn::Error::NotFound(_)) => {
         match db.create_collection(&name, schema) {
@@ -367,7 +417,10 @@ impl Database {
 
   /// Deletes collection `name` and its files.
   fn drop_collection(&self, py: Python<'_>, name: String) -> PyResult<()> {
-    self.st.with(py, |db| Ok(db.drop_collection(&name)?))
+    self.st.with(py, |db| {
+      self.st.check_writable()?;
+      Ok(db.drop_collection(&name)?)
+    })
   }
 
   /// Collections that could not be opened, as `{name: reason}`.

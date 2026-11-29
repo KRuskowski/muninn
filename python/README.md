@@ -44,7 +44,11 @@ with muninn_db.Database.open("data") as db:
 
 ## Opening a database
 
-`Database.open(path, options=None, **options)` opens the directory, creating it if needed, and recovers every acknowledged write. One process at a time may open a directory; a second attempt raises `DatabaseLockedError`.
+`Database.open(path, options=None, *, read_only=False, **options)` opens the directory, creating it if needed, and recovers every acknowledged write. One process at a time may open a directory for writing; a second attempt raises `DatabaseLockedError`, and so does opening it while another process has it open read-only (the message says which).
+
+**Reading from several processes.** `Database.open(path, read_only=True)` opens an existing database for reading only, beside any number of other read-only openers (but not beside a writer). It changes nothing on disk, so it works on a backup, a snapshot, a read-only folder or inside a sandbox; every write (`upsert`, `delete`, `write`, `flush`, `compact`, creating or dropping collections) raises `ReadOnlyError`. It sees every write acknowledged before it opened. `db.read_only` says how a database was opened.
+
+**Waiting for the other side.** With `lock_timeout=10` (seconds), opening waits up to that long for another process to close the database instead of failing at once. Waiting is fair: a writer that waits goes ahead of readers that arrive after it.
 
 ```python
 db = muninn_db.Database.open("data", durability="batch", sync_interval_ms=10)
@@ -58,6 +62,7 @@ db.close()  # or use `with`
 | `sync_interval_ms` | longest delay with `"batch"` | 10 |
 | `memtable_max_docs` | documents kept in memory per collection before they are written to disk | 50 000 |
 | `auto_compact` | merge on-disk parts in the background | `True` |
+| `lock_timeout` | seconds to wait for another process to close the database | 0 |
 
 `muninn_db.Options` lists every setting with its documentation; pass it as the second argument or use the same names as keywords.
 
@@ -125,6 +130,14 @@ docs.upsert(
 
 Every `upsert` call is all-or-nothing: if any document is invalid nothing is stored, and after a crash either the whole call is there or none of it. With `batch_size`, each batch of that many documents is all-or-nothing instead (one batch may hold up to about 1 GB). When the call returns, the documents are searchable and as durable as the `durability` option promises.
 
+Deleting some documents and writing others in one all-or-nothing step:
+
+```python
+docs.write(upserts=[{"id": 9, "text": {"title": "new"}}], deletes=[1, 2])
+# returns how many of the deleted ids existed; the deletes come first, so
+# an id in both lists ends up with its new document
+```
+
 ```python
 docs.delete([1, "b2"])   # returns how many of the ids existed
 docs.get(1)              # {"id": 1, "vector": array([...], dtype=float32),
@@ -132,12 +145,23 @@ docs.get(1)              # {"id": 1, "vector": array([...], dtype=float32),
 len(docs)                # documents that can be found
 ```
 
+### Listing documents
+
+`docs.scan(filter=None)` goes through every live document (or every one whose payload matches the filter) in the order they were written, as dicts like `get` returns:
+
+```python
+for doc in docs.scan({"eq": {"lang": "en"}}):
+  print(doc["id"], doc["text"])
+```
+
+A scan reads one snapshot, taken when it starts: writes made while you iterate are not seen, and they are not held up either. Documents are fetched a few hundred at a time without the GIL, so memory stays small for any collection size. `scan.cursor` is a string marking where the scan got to; `docs.scan(cursor=...)` (in this process or a later one) continues there on the current state: documents written after that position come, including ones replaced since (again, with their new content), deleted ones do not; after background merging a few documents may come twice, none is skipped. `scan.close()` releases the snapshot early; closing the database releases every scan.
+
 ## Searching
 
 ```python
 hits = docs.search(vector=None, text=None, *, k=10, filter=None, ids=None,
                    fusion=None, fields=None, with_payload=False, ef=None,
-                   rerank=None, candidates=None)
+                   rerank=None, candidates=None, boost=None)
 ```
 
 A `vector` alone is a nearest-neighbour search, `text` alone a keyword search (a document matches if it contains any of the words), both a hybrid search.
@@ -149,6 +173,7 @@ A `vector` alone is a nearest-neighbour search, `text` alone a keyword search (a
 | `ids` | only these document ids | all |
 | `fusion` | hybrid only: `Rrf(k=60)` / `{"rrf": {"k": 60}}` (reciprocal-rank fusion) or `Weighted(vector=0.7, text=0.3)` / `{"weighted": {...}}` | `Rrf(60)` |
 | `fields` | text fields to search; a document scores its best field | all |
+| `boost` | multiplies text fields' scores before the best one is chosen, e.g. `{"title": 4.0}`; weights above 0, at most 1 000 000, only fields the search uses | 1 each |
 | `with_payload` | include each hit's payload | `False` |
 | `ef` | HNSW candidate-list size; larger is more accurate and slower | 64 |
 | `rerank` | quantised candidates re-checked exactly | 4k (sq8), 16k (binary) |
@@ -161,6 +186,18 @@ Many vector queries at once run in parallel on all CPU cores:
 ```python
 results = docs.search_batch(queries, k=10)   # queries: shape (n, dim)
 ```
+
+**Fusing separate searches.** When vectors and text live in different collections (or databases), search each and combine the hits the way a hybrid search does:
+
+```python
+k = 10
+side = muninn_db.hybrid_candidates(k)          # max(4 k, 40)
+vh = images.search(vec, k=side)
+th = captions.search(text="red fox", k=side)
+hits = muninn_db.Rrf().fuse(vh, th, k)         # or muninn_db.fuse(vh, th, k=k, fusion=...)
+```
+
+Hits are matched by id. With each side searched `hybrid_candidates(k)` deep, the result is what one hybrid search over both would return, except that documents with exactly equal scores come in the order they first appear (vector hits first). Hits may also be dicts with `id`, `score` and optionally `vector_score`, `text_score`, `payload`.
 
 ### Filters
 
@@ -193,7 +230,7 @@ Neither is needed for durability or for searches to see new documents; both happ
 
 A `Database` and its collections may be used from many threads at once. Searches and writes run without holding the GIL, so searches from several threads run in parallel, and concurrent writers share disk flushes. Ctrl-C (`KeyboardInterrupt`) arrives when the running call returns; a call is never cut off halfway.
 
-Only one process at a time may open a database directory. A child process created with `fork` (the default start method of `multiprocessing` on Linux before Python 3.14) gets a copy of the parent's `Database` objects but not the background threads behind them, so it cannot use them: every call raises `ForkedProcessError`, and `close()` there only marks the copy closed, leaving the parent's database untouched. Open the database in the process that uses it, and start child processes with the `"spawn"` or `"forkserver"` method if they need to open it themselves (after the parent closed it).
+Only one process at a time may open a database directory for writing (any number may open it with `read_only=True`, but not beside a writer; see "Opening a database"). A child process created with `fork` (the default start method of `multiprocessing` on Linux before Python 3.14) gets a copy of the parent's `Database` objects but not the background threads behind them, so it cannot use them: every call (also on a `Scan`) raises `ForkedProcessError`, and `close()` there only marks the copy closed, leaving the parent's database untouched. Open the database in the process that uses it, and start child processes with the `"spawn"` or `"forkserver"` method if they need to open it themselves (after the parent closed it).
 
 A collection keeps its database open: as long as a `Collection` is in use, the directory stays locked even if the `Database` object is gone. `collection.database` returns the database, for example to close it.
 
@@ -204,6 +241,7 @@ Every error is a `muninn_db.MuninnError`; most also derive from the built-in exc
 | exception | also | when |
 |---|---|---|
 | `InvalidArgumentError` | `ValueError` | a wrong vector dimension, an invalid schema or filter, an undeclared text or filter field, a negative id |
+| `ReadOnlyError` | `InvalidArgumentError` | a write to a database opened with `read_only=True` |
 | `NotFoundError` | `LookupError` | an unknown collection |
 | `AlreadyExistsError` | | creating a collection whose name is taken |
 | `CorruptionError` | | damaged files |
@@ -212,7 +250,7 @@ Every error is a `muninn_db.MuninnError`; most also derive from the built-in exc
 | `DatabaseClosedError` | `ValueError` | using a closed database |
 | `ForkedProcessError` | `RuntimeError` | using a database in a child process created with `fork` (see above) |
 | `StorageError` | `OSError` | disk errors |
-| `DatabaseLockedError` | `StorageError` | the directory is open elsewhere |
+| `DatabaseLockedError` | `StorageError` | the directory is open elsewhere (for writing, or read-only while you open it for writing); with `lock_timeout`, still after waiting that long |
 
 Wrong Python types raise `TypeError` (a float where an integer is expected, bytes where ids or vectors are expected); numbers out of range (`k=0`, a negative option) raise `InvalidArgumentError`.
 

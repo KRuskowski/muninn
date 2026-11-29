@@ -1181,19 +1181,19 @@ impl Core {
     self.write(codec::encode_delete(ids)?)
   }
 
-  /// Deletes, then upserts, in one record.
+  /// Deletes, then upserts, in one record; returns how many of `ids`
+  /// named a live document.
   pub(crate) fn write_batch(
     &self,
     docs: &[Document],
     ids: &[Id],
-  ) -> Result<()> {
+  ) -> Result<usize> {
     match (docs.is_empty(), ids.is_empty()) {
-      (true, true) => Ok(()),
-      (false, true) => self.upsert(docs),
-      (true, false) => self.delete(ids).map(|_| ()),
+      (true, true) => Ok(0),
+      (false, true) => self.upsert(docs).map(|()| 0),
+      (true, false) => self.delete(ids),
       (false, false) => {
-        self.write(codec::encode_write(&self.schema, docs, ids)?)?;
-        Ok(())
+        self.write(codec::encode_write(&self.schema, docs, ids)?)
       }
     }
   }
@@ -2123,6 +2123,17 @@ impl Collection {
   /// that releases before this method existed cannot read; they refuse a
   /// collection holding one (as newer data) until it has been flushed.
   pub fn write(&self, upserts: &[Document], deletes: &[Id]) -> Result<()> {
+    self.h.core.write_batch(upserts, deletes).map(|_| ())
+  }
+
+  /// Like [`Collection::write`], and returns how many of `deletes` named
+  /// a document that existed before the batch (an id listed twice counts
+  /// once), as [`Collection::delete_counted`] does.
+  pub fn write_counted(
+    &self,
+    upserts: &[Document],
+    deletes: &[Id],
+  ) -> Result<usize> {
     self.h.core.write_batch(upserts, deletes)
   }
 

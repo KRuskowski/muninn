@@ -22,6 +22,8 @@ pub enum Failure {
     /// The process that opened the database.
     pid: u32,
   },
+  /// A write to the database at this path, opened read-only.
+  ReadOnly(std::path::PathBuf),
 }
 
 impl From<muninn::Error> for Failure {
@@ -66,6 +68,18 @@ pub fn to_py(py: Python<'_>, f: Failure) -> PyErr {
     Failure::Engine(e) => e,
     Failure::Closed => {
       return raise(py, "DatabaseClosedError", "the database is closed".into());
+    }
+    Failure::ReadOnly(path) => {
+      return raise(
+        py,
+        "ReadOnlyError",
+        format!(
+          "{} is open read-only (Database.open(..., read_only=True)): \
+           writes, flushes, compactions and changes to collections are \
+           refused",
+          path.display()
+        ),
+      );
     }
     Failure::Forked { pid } => {
       return raise(

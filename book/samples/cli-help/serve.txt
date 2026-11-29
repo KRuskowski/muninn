@@ -27,6 +27,11 @@ Options:
       --no-auto-compact
           Do not merge on-disk segments in the background
 
+      --lock-timeout <S>
+          If another process has the database open, wait up to this many seconds for it to close it (default: fail at once). A writer that waits goes ahead of readers that arrive after it
+          
+          [default: 0]
+
       --addr <ADDR>
           Address to listen on. Keep 127.0.0.1 unless the port is protected by a firewall. Any other address needs an API key (or --insecure-no-auth)
           
@@ -118,6 +123,9 @@ Options:
 
       --backup-dir <DIR>
           Allow backups through POST /v1/backup, written into this directory (created if missing). Without it the endpoint is turned off
+
+      --read-only
+          Serve the database read-only: open it alongside other readers, change nothing in it (it may be on read-only storage, a backup or a snapshot) and answer every write with 403 read_only. The directory must exist
 
   -h, --help
           Print help (see a summary with '-h')

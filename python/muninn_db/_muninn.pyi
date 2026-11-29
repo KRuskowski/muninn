@@ -6,6 +6,7 @@ from typing import (
   Any,
   Dict,
   Iterable,
+  Iterator,
   List,
   Mapping,
   Optional,
@@ -51,6 +52,32 @@ class Hit:
   def to_dict(self) -> Dict[str, Any]:
     """The hit as a dict with the keys of the HTTP API's hits."""
 
+class Scan(Iterator[Dict[str, Any]]):
+  """Documents in write order from one snapshot; see `Collection.scan`."""
+
+  def __iter__(self) -> "Scan": ...
+  def __next__(self) -> Dict[str, Any]: ...
+  @property
+  def cursor(self) -> str:
+    """Where to continue after the documents returned so far."""
+  def close(self) -> None:
+    """Releases the scan's snapshot now."""
+
+def fuse(
+  vector_hits: Iterable[Union[Hit, Mapping[str, Any]]],
+  text_hits: Iterable[Union[Hit, Mapping[str, Any]]],
+  *,
+  k: int = 10,
+  fusion: Optional[Union[str, Mapping[str, Any], Rrf, Weighted]] = None,
+) -> List[Hit]:
+  """Combines a vector search's and a text search's hits like a hybrid
+  search: matched by id, at most `k`, best first, ties in order of first
+  appearance (vector hits first). Search each side for
+  `hybrid_candidates(k)` hits to fuse what a hybrid search would."""
+
+def hybrid_candidates(k: int) -> int:
+  """Candidates per side of a hybrid search for `k` results: max(4k, 40)."""
+
 class Collection:
   """A collection of documents, searchable by vector, text or both."""
 
@@ -89,8 +116,25 @@ class Collection:
     """
   def delete(self, ids: Ids) -> int:
     """Deletes documents; returns how many of the ids existed."""
+  def write(
+    self,
+    upserts: Optional[
+      Union[Mapping[str, Any], Iterable[Mapping[str, Any]]]
+    ] = None,
+    deletes: Optional[Ids] = None,
+  ) -> int:
+    """Deletes `deletes`, then adds or replaces `upserts`, in one
+    all-or-nothing batch; returns how many of `deletes` existed."""
   def get(self, id: Id) -> Optional[Dict[str, Any]]:
     """The document (`id`, `vector`, `text`, `payload`) or None."""
+  def scan(
+    self,
+    filter: Optional[Mapping[str, Any]] = None,
+    *,
+    cursor: Optional[str] = None,
+  ) -> Scan:
+    """Every live document (matching `filter`) in write order, as dicts
+    like `get` returns, from one snapshot; continues after `cursor`."""
   def search(
     self,
     vector: Optional[Vector] = None,
@@ -105,8 +149,10 @@ class Collection:
     ef: Optional[int] = None,
     rerank: Optional[int] = None,
     candidates: Optional[int] = None,
+    boost: Optional[Mapping[str, float]] = None,
   ) -> List[Hit]:
-    """Vector, keyword or hybrid search; up to `k` hits, best first."""
+    """Vector, keyword or hybrid search; up to `k` hits, best first.
+    `boost` multiplies text fields' scores, e.g. `{"title": 4.0}`."""
   def search_batch(
     self,
     vectors: npt.ArrayLike,
@@ -135,6 +181,8 @@ class Database:
     self,
     path: Union[str, os.PathLike[str]],
     options: Optional[Union[Options, Mapping[str, Any]]] = None,
+    *,
+    read_only: bool = False,
     **kwargs: Any,
   ) -> None: ...
   @classmethod
@@ -142,9 +190,16 @@ class Database:
     cls,
     path: Union[str, os.PathLike[str]],
     options: Optional[Union[Options, Mapping[str, Any]]] = None,
+    *,
+    read_only: bool = False,
     **kwargs: Any,
   ) -> "Database":
-    """Opens (creating if needed) the database in `path`."""
+    """Opens (creating if needed) the database in `path`; with
+    `read_only=True` an existing one, for reading only, beside other
+    readers. `lock_timeout=` (seconds) waits for other processes."""
+  @property
+  def read_only(self) -> bool:
+    """Whether the database was opened with `read_only=True`."""
   @property
   def path(self) -> pathlib.Path:
     """The database directory."""

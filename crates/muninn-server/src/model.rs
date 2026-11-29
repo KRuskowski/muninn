@@ -679,6 +679,112 @@ pub fn parse_upsert(bytes: &[u8]) -> Result<Vec<Document>> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct WriteBody {
+  #[serde(default)]
+  upserts: Vec<DocIn>,
+  #[serde(default, deserialize_with = "de_ids")]
+  deletes: Vec<Id>,
+}
+
+/// Parses a combined write body: `{"upserts": [document, ...],
+/// "deletes": [id, ...]}`, either part optional.
+pub fn parse_write(bytes: &[u8]) -> Result<(Vec<Document>, Vec<Id>)> {
+  serde_json::from_slice::<WriteBody>(bytes)
+    .map(|b| (into_docs(b.upserts), b.deletes))
+    .map_err(|e| json_error("request body", e))
+}
+
+/// Most documents one scan page returns.
+pub const MAX_SCAN_LIMIT: usize = 1000;
+/// Documents per scan page unless the request sets `limit`.
+pub const DEFAULT_SCAN_LIMIT: usize = 100;
+
+/// A scan page request: `{"filter": .., "limit": N, "cursor": ".."}`,
+/// every part optional, or the same as query parameters (without a
+/// filter) of `GET .../documents`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScanRequest {
+  /// Payload filter, in the JSON filter language.
+  pub filter: Option<Value>,
+  /// Documents per page, 1 to [`MAX_SCAN_LIMIT`].
+  pub limit: Option<usize>,
+  /// Where to continue: the `next` of the previous page.
+  pub cursor: Option<String>,
+}
+
+impl ScanRequest {
+  /// Parses a request body (an empty body is an empty request).
+  pub fn parse(bytes: &[u8]) -> Result<ScanRequest> {
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+      return Ok(ScanRequest::default());
+    }
+    serde_json::from_slice(bytes).map_err(|e| json_error("request body", e))
+  }
+
+  /// From the query string of `GET .../documents`: `limit` and `cursor`.
+  pub fn from_query(
+    limit: Option<&str>,
+    cursor: Option<&str>,
+  ) -> Result<ScanRequest> {
+    let limit = match limit {
+      None => None,
+      Some(l) => Some(l.parse::<usize>().map_err(|_| {
+        invalid(format!("limit must be a whole number, got {l:?}"))
+      })?),
+    };
+    Ok(ScanRequest {
+      filter: None,
+      limit,
+      cursor: cursor.map(String::from),
+    })
+  }
+
+  /// The validated filter, cursor and limit.
+  pub fn into_parts(
+    self,
+  ) -> Result<(Option<Filter>, Option<muninn::ScanCursor>, usize)> {
+    let limit = self.limit.unwrap_or(DEFAULT_SCAN_LIMIT);
+    if !(1..=MAX_SCAN_LIMIT).contains(&limit) {
+      return Err(invalid(format!(
+        "limit must be between 1 and {MAX_SCAN_LIMIT}, got {limit}"
+      )));
+    }
+    let filter = self.filter.as_ref().map(Filter::from_json).transpose()?;
+    let cursor = match self.cursor.as_deref() {
+      None | Some("") => None,
+      Some(c) => Some(c.parse::<muninn::ScanCursor>()?),
+    };
+    Ok((filter, cursor, limit))
+  }
+}
+
+/// A scan page as JSON: `{"documents": [..], "next": cursor | null,
+/// "took_us": N}`.
+pub struct ScanResponse<'a> {
+  /// The page.
+  pub page: &'a muninn::ScanPage,
+  /// Time spent, in microseconds.
+  pub took_us: u64,
+}
+
+impl Serialize for ScanResponse<'_> {
+  fn serialize<S: Serializer>(
+    &self,
+    s: S,
+  ) -> std::result::Result<S::Ok, S::Error> {
+    let mut m = s.serialize_map(Some(3))?;
+    let docs: Vec<DocOut<'_>> =
+      self.page.documents.iter().map(DocOut).collect();
+    m.serialize_entry("documents", &docs)?;
+    m.serialize_entry("next", &self.page.next.as_ref().map(|c| c.to_string()))?;
+    m.serialize_entry("took_us", &self.took_us)?;
+    m.end()
+  }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DeleteBody {
   #[serde(deserialize_with = "de_ids")]
   ids: Vec<Id>,
@@ -800,6 +906,8 @@ pub struct SearchRequest {
   pub with_payload: bool,
   /// Text fields to search (default: all).
   pub fields: Option<Vec<String>>,
+  /// Per-field multipliers of the BM25 score: `{"title": 4.0}`.
+  pub boost: Option<BTreeMap<String, f64>>,
 }
 
 /// Parses the `fusion` value of a search request.
@@ -903,6 +1011,10 @@ impl SearchRequest {
         ));
       }
       q = q.fields(fields);
+    }
+    for (field, w) in self.boost.unwrap_or_default() {
+      // Out of f32 range becomes infinite, which the engine refuses.
+      q = q.boost(field, w as f32);
     }
     Ok(q)
   }

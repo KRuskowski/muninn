@@ -6,6 +6,7 @@ built-in exception that fits, so code that catches `ValueError`,
 
     MuninnError
     ├── InvalidArgumentError  (also ValueError)
+    │   └── ReadOnlyError
     ├── NotFoundError         (also LookupError)
     ├── AlreadyExistsError
     ├── CorruptionError
@@ -22,6 +23,7 @@ Wrong Python types (a float where an id is expected) raise `TypeError`.
 __all__ = [
   "MuninnError",
   "InvalidArgumentError",
+  "ReadOnlyError",
   "NotFoundError",
   "AlreadyExistsError",
   "CorruptionError",
@@ -39,6 +41,10 @@ class MuninnError(Exception):
 class InvalidArgumentError(MuninnError, ValueError):
   """A value muninn cannot use: a wrong vector dimension, an invalid
   schema or filter, an undeclared text or filter field, a negative id."""
+
+class ReadOnlyError(InvalidArgumentError):
+  """A write (upsert, delete, write, flush, compact, creating or dropping
+  a collection) to a database opened with `read_only=True`."""
 
 class NotFoundError(MuninnError, LookupError):
   """An unknown collection (or a collection dropped meanwhile)."""

@@ -1,10 +1,11 @@
 //! `muninn_db.Collection` and `muninn_db.Hit`.
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, RwLock};
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 
 use muninn::{
-  CollectionStats, Document, Filter, Fusion, IdFilter, Query, SearchHit,
+  CollectionStats, Document, Filter, Fusion, IdFilter, Query, ScanCursor,
+  SearchHit,
 };
 use numpy::PyArray1;
 use pyo3::prelude::*;
@@ -25,6 +26,9 @@ pub struct CollState {
   name: String,
   handle: RwLock<Option<muninn::Collection>>,
   db: Arc<DbState>,
+  /// Scans taken from this handle, released with it: each holds an
+  /// engine snapshot, which keeps the database open.
+  scans: Mutex<Vec<Weak<ScanState>>>,
 }
 
 impl CollState {
@@ -34,10 +38,12 @@ impl CollState {
       name: c.name().to_string(),
       handle: RwLock::new(Some(c)),
       db,
+      scans: Mutex::new(Vec::new()),
     }
   }
 
-  /// Drops the engine handle, after operations in progress finish.
+  /// Drops the engine handle and every scan's snapshot, after
+  /// operations in progress finish.
   pub fn release(&self) {
     let h = self
       .handle
@@ -45,6 +51,12 @@ impl CollState {
       .unwrap_or_else(|e| e.into_inner())
       .take();
     drop(h);
+    let scans: Vec<_> = std::mem::take(
+      &mut *self.scans.lock().unwrap_or_else(|e| e.into_inner()),
+    );
+    for s in scans.iter().filter_map(Weak::upgrade) {
+      s.release();
+    }
   }
 
   /// Runs `f` on the handle, without the interpreter attached. Holding
@@ -54,16 +66,207 @@ impl CollState {
     py: Python<'_>,
     f: impl FnOnce(&muninn::Collection) -> muninn::Result<R> + Send,
   ) -> PyResult<R> {
+    py.detach(|| self.run(f)).map_err(|e| to_py(py, e))
+  }
+
+  /// [`CollState::with`] for a write: refused on a read-only database.
+  fn with_write<R: Send>(
+    &self,
+    py: Python<'_>,
+    f: impl FnOnce(&muninn::Collection) -> muninn::Result<R> + Send,
+  ) -> PyResult<R> {
     py.detach(|| {
       self.db.check()?;
-      let g = self.handle.read().unwrap_or_else(|e| e.into_inner());
-      match g.as_ref() {
-        Some(c) => f(c).map_err(Failure::Engine),
-        None => Err(Failure::Closed),
-      }
+      self.db.check_writable()?;
+      self.run(f)
     })
     .map_err(|e| to_py(py, e))
   }
+
+  fn run<R>(
+    &self,
+    f: impl FnOnce(&muninn::Collection) -> muninn::Result<R>,
+  ) -> Result<R, Failure> {
+    self.db.check()?;
+    let g = self.handle.read().unwrap_or_else(|e| e.into_inner());
+    match g.as_ref() {
+      Some(c) => f(c).map_err(Failure::Engine),
+      None => Err(Failure::Closed),
+    }
+  }
+}
+
+/// The state of one `Scan`: the engine scan over its snapshot and the
+/// documents fetched but not yet handed out, each with the cursor just
+/// after it.
+pub struct ScanState {
+  coll: Arc<CollState>,
+  inner: Mutex<Option<muninn::Scan>>,
+  buf: Mutex<VecDeque<(Document, ScanCursor)>>,
+  /// The cursor after the last document handed out.
+  cursor: Mutex<ScanCursor>,
+}
+
+/// Documents fetched per round without the interpreter attached.
+const SCAN_BATCH: usize = 256;
+
+impl ScanState {
+  /// Drops the engine scan (and so its snapshot), after a fetch in
+  /// progress finishes.
+  fn release(&self) {
+    let s = self.inner.lock().unwrap_or_else(|e| e.into_inner()).take();
+    drop(s);
+  }
+
+  /// The next document, fetching a batch (without the interpreter
+  /// attached) when none is buffered. Locks are never held while the
+  /// interpreter is being reattached, so threads sharing a scan cannot
+  /// deadlock with the GIL; a fetch appends to the buffer while it still
+  /// holds the engine scan, so documents stay in order.
+  fn next(&self, py: Python<'_>) -> PyResult<Option<Document>> {
+    loop {
+      // Also for buffered documents: none after close() or in a fork.
+      self.coll.db.check().map_err(|e| to_py(py, e))?;
+      if let Some((d, c)) = self
+        .buf
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .pop_front()
+      {
+        *self.cursor.lock().unwrap_or_else(|e| e.into_inner()) = c;
+        return Ok(Some(d));
+      }
+      let more = py
+        .detach(|| -> Result<bool, Failure> {
+          self.coll.db.check()?;
+          let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+          if !self
+            .buf
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+          {
+            // Another thread fetched meanwhile.
+            return Ok(true);
+          }
+          let Some(scan) = g.as_mut() else {
+            return Ok(false);
+          };
+          let mut got = Vec::with_capacity(SCAN_BATCH);
+          while got.len() < SCAN_BATCH {
+            match scan.next() {
+              Some(Ok(d)) => {
+                let c = scan.cursor();
+                got.push((d, c));
+              }
+              Some(Err(e)) => {
+                *g = None;
+                return Err(Failure::Engine(e));
+              }
+              None => {
+                // Done: release the snapshot now.
+                *g = None;
+                break;
+              }
+            }
+          }
+          let more = !got.is_empty();
+          // Still holding the scan, so batches go in in order; the
+          // buffer's lock is only held for the append.
+          self
+            .buf
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend(got);
+          Ok(more)
+        })
+        .map_err(|e| to_py(py, e))?;
+      if !more {
+        return Ok(None);
+      }
+    }
+  }
+}
+
+impl Drop for ScanState {
+  fn drop(&mut self) {
+    if self.coll.db.forked() {
+      // Dropping would release the parent's engine objects.
+      let s = self
+        .inner
+        .get_mut()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+      std::mem::forget(s);
+    }
+  }
+}
+
+/// Every live document of a collection, in the order they were written,
+/// from one snapshot taken when the scan started; see
+/// `Collection.scan`. Iterate it; `cursor` says where to continue later.
+#[pyclass(module = "muninn_db", frozen)]
+pub struct Scan {
+  st: Arc<ScanState>,
+}
+
+#[pymethods]
+impl Scan {
+  fn __iter__(slf: Py<Self>) -> Py<Self> {
+    slf
+  }
+
+  fn __next__<'py>(
+    &self,
+    py: Python<'py>,
+  ) -> PyResult<Option<Bound<'py, PyDict>>> {
+    match self.st.next(py)? {
+      Some(d) => Ok(Some(doc_dict(py, d)?)),
+      None => Ok(None),
+    }
+  }
+
+  /// Where to continue after the documents returned so far:
+  /// `Collection.scan(cursor=...)`, in this process or a later one. A
+  /// string.
+  #[getter]
+  fn cursor(&self) -> String {
+    self
+      .st
+      .cursor
+      .lock()
+      .unwrap_or_else(|e| e.into_inner())
+      .to_string()
+  }
+
+  /// Releases the scan's snapshot now (also done when the scan ends or
+  /// is garbage-collected).
+  fn close(&self) {
+    self.st.release();
+    self
+      .st
+      .buf
+      .lock()
+      .unwrap_or_else(|e| e.into_inner())
+      .clear();
+  }
+
+  fn __repr__(&self) -> String {
+    format!("<muninn_db.Scan of {:?}>", self.st.coll.name)
+  }
+}
+
+/// A document as the dict `Collection.get` returns.
+fn doc_dict(py: Python<'_>, doc: Document) -> PyResult<Bound<'_, PyDict>> {
+  let d = PyDict::new(py);
+  d.set_item("id", from_id(py, &doc.id)?)?;
+  match doc.vector {
+    Some(v) => d.set_item("vector", PyArray1::from_vec(py, v))?,
+    None => d.set_item("vector", py.None())?,
+  }
+  d.set_item("text", doc.text)?;
+  d.set_item("payload", from_json(py, &doc.payload)?)?;
+  Ok(d)
 }
 
 impl Drop for CollState {
@@ -159,6 +362,87 @@ fn hits_list<'py>(
     out.append(Bound::new(py, hit)?)?;
   }
   Ok(out)
+}
+
+/// One hit for `fuse`: a `Hit`, or a dict with `id`, `score` and
+/// optionally `vector_score`, `text_score` and `payload`.
+fn hit_in(obj: &Bound<'_, PyAny>) -> PyResult<SearchHit> {
+  let py = obj.py();
+  if let Ok(h) = obj.cast::<Hit>() {
+    let h = h.get();
+    let mut out = SearchHit::new(to_id(h.id.bind(py))?, h.score);
+    out.vector_score = h.vector_score;
+    out.text_score = h.text_score;
+    if let Some(p) = &h.payload {
+      out.payload = Some(to_json(p.bind(py), "payload")?);
+    }
+    return Ok(out);
+  }
+  let d = obj.cast::<PyDict>().map_err(|_| {
+    type_error("hits must be muninn_db.Hit objects or dicts with id and score")
+  })?;
+  let get = |k: &str| d.get_item(k).ok().flatten().filter(|v| !v.is_none());
+  let id = get("id").ok_or_else(|| invalid(py, "a hit needs an \"id\""))?;
+  let score: f32 = get("score")
+    .ok_or_else(|| invalid(py, "a hit needs a \"score\""))?
+    .extract()
+    .map_err(|_| type_error("a hit's score must be a number"))?;
+  let mut out = SearchHit::new(to_id(&id)?, score);
+  let opt = |k: &str| -> PyResult<Option<f32>> {
+    get(k)
+      .map(|v| v.extract())
+      .transpose()
+      .map_err(|_| type_error(format!("a hit's {k} must be a number")))
+  };
+  out.vector_score = opt("vector_score")?;
+  out.text_score = opt("text_score")?;
+  if let Some(p) = get("payload") {
+    out.payload = Some(to_json(&p, "payload")?);
+  }
+  Ok(out)
+}
+
+/// `muninn_db.fuse` (and `Rrf.fuse`, `Weighted.fuse`): combines the hits
+/// of a vector search and a text search like a hybrid search does.
+#[pyfunction]
+#[pyo3(signature = (vector_hits, text_hits, *, k=None, fusion=None))]
+pub fn fuse<'py>(
+  py: Python<'py>,
+  vector_hits: &Bound<'py, PyAny>,
+  text_hits: &Bound<'py, PyAny>,
+  k: Option<&Bound<'py, PyAny>>,
+  fusion: Option<&Bound<'py, PyAny>>,
+) -> PyResult<Bound<'py, PyList>> {
+  let k = match k.filter(|k| !k.is_none()) {
+    Some(k) => count(k, "k", 0, MAX_COUNT)?,
+    None => 10,
+  };
+  let fusion = match fusion.filter(|f| !f.is_none()) {
+    Some(f) => parse_fusion(f)?,
+    None => Fusion::default(),
+  };
+  let list =
+    |hits: &Bound<'py, PyAny>, what: &str| -> PyResult<Vec<SearchHit>> {
+      let mut out = Vec::new();
+      for h in hits
+        .try_iter()
+        .map_err(|_| type_error(format!("{what} must be a list of hits")))?
+      {
+        out.push(hit_in(&h?)?);
+      }
+      Ok(out)
+    };
+  let v = list(vector_hits, "vector_hits")?;
+  let t = list(text_hits, "text_hits")?;
+  let fused = py.detach(move || fusion.fuse(&v, &t, k));
+  hits_list(py, fused)
+}
+
+/// `muninn_db.hybrid_candidates(k)`: how deep each side of a hybrid
+/// search for `k` results searches by default, `max(4 k, 40)`.
+#[pyfunction]
+pub fn hybrid_candidates(k: usize) -> usize {
+  Query::hybrid_candidates(k)
 }
 
 /// The statistics dict (the HTTP API's `stats` object).
@@ -281,6 +565,7 @@ struct QueryOpts {
   ef: Option<usize>,
   rerank: Option<usize>,
   candidates: Option<usize>,
+  boost: Vec<(String, f32)>,
 }
 
 impl QueryOpts {
@@ -296,6 +581,7 @@ impl QueryOpts {
     ef: Option<&Bound<'_, PyAny>>,
     rerank: Option<&Bound<'_, PyAny>>,
     candidates: Option<&Bound<'_, PyAny>>,
+    boost: Option<&Bound<'_, PyAny>>,
   ) -> PyResult<Self> {
     let opt = |x: Option<&Bound<'_, PyAny>>, name: &str| {
       x.filter(|x| !x.is_none())
@@ -338,6 +624,19 @@ impl QueryOpts {
       }
       None => None,
     };
+    let mut boosts = Vec::new();
+    if let Some(b) = boost.filter(|b| !b.is_none()) {
+      let m = b.cast::<PyMapping>().map_err(|_| {
+        type_error("boost must be a dict of text field name to weight")
+      })?;
+      for item in m.items()?.iter() {
+        let (field, w): (String, f64) = item.extract().map_err(|_| {
+          type_error("boost must map text field names (str) to numbers")
+        })?;
+        // Out of f32 range becomes infinite, which the engine refuses.
+        boosts.push((field, w as f32));
+      }
+    }
     Ok(Self {
       k,
       filter,
@@ -348,6 +647,7 @@ impl QueryOpts {
       ef,
       rerank,
       candidates,
+      boost: boosts,
     })
   }
 
@@ -373,6 +673,9 @@ impl QueryOpts {
     }
     if let Some(n) = self.candidates {
       q = q.candidates(n);
+    }
+    for (f, w) in &self.boost {
+      q = q.boost(f.clone(), *w);
     }
     q
   }
@@ -623,7 +926,7 @@ impl Collection {
       return Ok(0);
     }
     let size = batch_size.unwrap_or(n);
-    self.st.with(py, move |c| {
+    self.st.with_write(py, move |c| {
       for chunk in docs.chunks(size) {
         c.upsert(chunk)?;
       }
@@ -635,7 +938,7 @@ impl Collection {
   /// many of them existed. Unknown ids are ignored. All-or-nothing.
   fn delete(&self, py: Python<'_>, ids: &Bound<'_, PyAny>) -> PyResult<usize> {
     let ids = to_ids(ids)?;
-    self.st.with(py, move |c| c.delete_counted(&ids))
+    self.st.with_write(py, move |c| c.delete_counted(&ids))
   }
 
   /// The document with this id as a dict (`id`, `vector` as a float32
@@ -649,22 +952,95 @@ impl Collection {
     let Some(doc) = self.st.with(py, move |c| c.get(&id))? else {
       return Ok(None);
     };
-    let d = PyDict::new(py);
-    d.set_item("id", from_id(py, &doc.id)?)?;
-    match doc.vector {
-      Some(v) => d.set_item("vector", PyArray1::from_vec(py, v))?,
-      None => d.set_item("vector", py.None())?,
-    }
-    d.set_item("text", doc.text)?;
-    d.set_item("payload", from_json(py, &doc.payload)?)?;
-    Ok(Some(d))
+    Ok(Some(doc_dict(py, doc)?))
+  }
+
+  /// Every live document (or every one whose payload matches `filter`)
+  /// in the order they were written, as dicts like `get` returns. An
+  /// iterator over one snapshot taken now: writes made while it runs are
+  /// not seen, and they are not held up either. Documents are fetched a
+  /// few hundred at a time without the GIL. With `cursor` (a scan's
+  /// `cursor`), continues where that scan left off, on the current
+  /// state: documents written after that position come, including ones
+  /// replaced since (again, with their new content); none is skipped,
+  /// though after background merging a few may come twice.
+  #[pyo3(signature = (filter=None, *, cursor=None))]
+  fn scan(
+    &self,
+    py: Python<'_>,
+    filter: Option<&Bound<'_, PyAny>>,
+    cursor: Option<String>,
+  ) -> PyResult<Scan> {
+    let filter = match filter.filter(|f| !f.is_none()) {
+      Some(f) => Some(
+        Filter::from_json(&to_json(f, "filter")?)
+          .map_err(|e| to_py(py, e.into()))?,
+      ),
+      None => None,
+    };
+    let cursor = match cursor.as_deref() {
+      None | Some("") => None,
+      Some(c) => {
+        Some(c.parse::<ScanCursor>().map_err(|e| to_py(py, e.into()))?)
+      }
+    };
+    let scan = self.st.with(py, |c| match &cursor {
+      Some(cur) => c.scan_from(filter.as_ref(), cur),
+      None => c.scan(filter.as_ref()),
+    })?;
+    let st = Arc::new(ScanState {
+      coll: self.st.clone(),
+      cursor: Mutex::new(scan.cursor()),
+      inner: Mutex::new(Some(scan)),
+      buf: Mutex::new(VecDeque::new()),
+    });
+    let mut scans = self.st.scans.lock().unwrap_or_else(|e| e.into_inner());
+    scans.retain(|w| w.strong_count() > 0);
+    scans.push(Arc::downgrade(&st));
+    Ok(Scan { st })
+  }
+
+  /// Deletes the documents `deletes` (ids) and adds or replaces
+  /// `upserts` (document dicts) in one all-or-nothing batch: a search
+  /// sees all of it or none of it, and after a crash all of it is there
+  /// or none of it. The deletes come first, so an id in both ends up with
+  /// its new document. Returns how many of `deletes` existed.
+  #[pyo3(signature = (upserts=None, deletes=None))]
+  fn write(
+    &self,
+    py: Python<'_>,
+    upserts: Option<&Bound<'_, PyAny>>,
+    deletes: Option<&Bound<'_, PyAny>>,
+  ) -> PyResult<usize> {
+    let docs = match upserts.filter(|d| !d.is_none()) {
+      None => Vec::new(),
+      Some(d) if d.is_instance_of::<PyDict>() => vec![document(d)?],
+      Some(d) => {
+        let mut docs = Vec::with_capacity(d.len().unwrap_or(0));
+        for x in d
+          .try_iter()
+          .map_err(|_| type_error("upserts must be a list of document dicts"))?
+        {
+          docs.push(document(&x?)?);
+        }
+        docs
+      }
+    };
+    let ids = match deletes.filter(|d| !d.is_none()) {
+      None => Vec::new(),
+      Some(d) => to_ids(d)?,
+    };
+    self
+      .st
+      .with_write(py, move |c| c.write_counted(&docs, &ids))
   }
 
   /// Searches by `vector`, by `text`, or by both (hybrid); returns up to
   /// `k` hits, best first.
   #[pyo3(signature = (
     vector=None, text=None, *, k=None, filter=None, ids=None, fusion=None,
-    fields=None, with_payload=false, ef=None, rerank=None, candidates=None
+    fields=None, with_payload=false, ef=None, rerank=None, candidates=None,
+    boost=None
   ))]
   #[allow(clippy::too_many_arguments)]
   fn search<'py>(
@@ -681,6 +1057,7 @@ impl Collection {
     ef: Option<&Bound<'py, PyAny>>,
     rerank: Option<&Bound<'py, PyAny>>,
     candidates: Option<&Bound<'py, PyAny>>,
+    boost: Option<&Bound<'py, PyAny>>,
   ) -> PyResult<Bound<'py, PyList>> {
     let vector = match vector.filter(|v| !v.is_none()) {
       Some(v) => Some(to_vector(v)?),
@@ -705,6 +1082,7 @@ impl Collection {
       ef,
       rerank,
       candidates,
+      boost,
     )?;
     let q = o.apply(q);
     let hits = self.st.with(py, move |c| c.search(&q))?;
@@ -739,6 +1117,7 @@ impl Collection {
       with_payload,
       ef,
       rerank,
+      None,
       None,
     )?;
     // The queries are built (their vectors copied out of the array)
@@ -803,13 +1182,13 @@ impl Collection {
   /// Writes the documents held in memory to disk and shortens the
   /// write-ahead log. Not needed for durability.
   fn flush(&self, py: Python<'_>) -> PyResult<()> {
-    self.st.with(py, |c| c.flush())
+    self.st.with_write(py, |c| c.flush())
   }
 
   /// Flushes, then merges all on-disk parts into one, removing deleted
   /// and replaced documents for good.
   fn compact(&self, py: Python<'_>) -> PyResult<()> {
-    self.st.with(py, |c| c.compact())
+    self.st.with_write(py, |c| c.compact())
   }
 
   /// Sizes and counters, as a dict (the HTTP API's `stats` object).

@@ -33,6 +33,7 @@ Every failure returns the same body, with a matching status code:
 | `invalid_argument` | 400 | malformed JSON, unknown keys, a wrong vector dimension, an invalid schema or filter, an undeclared text or filter field |
 | `unauthenticated` | 401 | an API key is set and the request lacks it or has a wrong one |
 | `forbidden` | 403 | the `Host` or `Origin` header names a host that is not allowed; a backup while backups over HTTP are off, or into a path outside `--backup-dir` |
+| `read_only` | 403 | a write (creating or deleting a collection, writing or deleting documents, flush, compact, backup) to a server started with `--read-only` |
 | `not_found` | 404 | unknown collection, document or route |
 | `method_not_allowed` | 405 | the route exists but not with this method |
 | `request_timeout` | 408 | the body did not arrive within `--body-timeout`, or a bulk import paused longer than `--bulk-idle-timeout` |
@@ -147,6 +148,16 @@ curl -sS -X POST -H 'Content-Type: application/x-ndjson' --data-binary @docs.jso
   'http://127.0.0.1:7700/v1/collections/docs/documents:bulk'
 ```
 
+### Write: `POST /v1/collections/{name}/documents:write`
+
+Deletes some documents and writes others in one all-or-nothing batch:
+
+```json
+{"upserts": [document, ...], "deletes": ["a1", 7]}
+```
+
+Either part may be left out. The deletes come first, so an id in both lists ends up with its new document. If any document is invalid nothing happens, deletes included; a search sees all of the batch or none of it, and after a crash either all of it is there or none of it. Response: `{"upserts": 2, "deletes": 2, "deleted": 1, "took_us": 640}`: `upserts` and `deletes` count what was sent, `deleted` how many of the deleted ids named a document that existed (an id listed twice counts once). A batch with both parts is logged in a format that muninn 1.0 cannot read until the collection has been flushed (see the changelog).
+
 ### Delete: `DELETE /v1/collections/{name}/documents`
 
 `{"ids": ["a1", 7]}`. Unknown ids are ignored; all-or-nothing like an upsert. Response: `{"count": 2, "deleted": 1, "took_us": 95}`: `count` is the number of ids received, `deleted` how many of them named a document that existed (an id listed twice counts once).
@@ -154,6 +165,26 @@ curl -sS -X POST -H 'Content-Type: application/x-ndjson' --data-binary @docs.jso
 ### Get: `GET /v1/collections/{name}/documents/{id}[?id_type=string|u64]`
 
 Returns the document (`vector` is normalised for cosine collections; `payload` is left out when the document has none). A path segment made only of digits is a numeric id; add `?id_type=string` to fetch a string id such as `"12"`. `404 not_found` if there is no such document.
+
+### List: `GET /v1/collections/{name}/documents[?limit=N&cursor=C]`
+
+Pages through every live document in the order they were written (a replaced document at the place of its last write):
+
+```json
+{"documents": [document, ...], "next": "1.s.3.250.41", "took_us": 310}
+```
+
+Documents come as `GET .../documents/{id}` returns them. `limit` is 1 to 1000 (default 100). `next` is the cursor of the next page, `null` once there is no more; pass it as `cursor` to continue. Cursors are opaque text without characters that need escaping in a URL.
+
+To list only documents whose payload matches a [filter](#filters), send the same as JSON to `POST /v1/collections/{name}/documents:scan`:
+
+```json
+{"filter": {"eq": {"lang": "en"}}, "limit": 100, "cursor": "1.s.3.250.41"}
+```
+
+Every key is optional (`{}` is the first page of everything). Use the same filter on every page.
+
+Each page reads the collection as it is at that moment; nothing is held between pages, so a client may take as long as it likes or stop at any time. A cursor marks a position in write order: the next page holds the documents written after that position that are live now. So documents written or replaced after the previous page come later in the scan (a replaced one a second time, with its new content), and documents deleted in between do not come. After background merging reorganised the part of the collection the cursor points into, or after the server restarted, a page may repeat a few documents of earlier pages; it never skips one. A cursor belongs to the collection it came from.
 
 ## Search: `POST /v1/collections/{name}/search`
 
@@ -165,7 +196,8 @@ Returns the document (`vector` is normalised for cosine collections; `payload` i
   "filter": {"and": [{"eq": {"lang": "en"}}, {"range": {"year": {"gte": 2020}}}]},
   "fusion": {"rrf": {"k": 60}},
   "with_payload": true,
-  "fields": ["title"]
+  "fields": ["title", "body"],
+  "boost": {"title": 4}
 }
 ```
 
@@ -181,6 +213,7 @@ Returns the document (`vector` is normalised for cosine collections; `payload` i
 | `fusion` | hybrid only: `"rrf"`, `{"rrf": {"k": 60}}` (reciprocal-rank fusion) or `{"weighted": {"vector": 0.7, "text": 0.3}}` (weighted sum of min-max normalised scores) | `{"rrf": {"k": 60}}` |
 | `with_payload` | include each hit's payload | `false` |
 | `fields` | text fields to search (at least one); a document scores its best field | all |
+| `boost` | multiplies each named field's BM25 score before the best field is chosen, e.g. `{"title": 4}`; weights above 0, at most 1000000; only fields the query searches | 1 for every field |
 | `ef` | HNSW candidate-list size; larger is more accurate and slower | 64 |
 | `rerank` | quantised candidates re-scored exactly | 4k (sq8), 16k (binary) |
 | `candidates` | hybrid only: candidates per side before fusion | max(4k, 40) |
@@ -266,9 +299,13 @@ The endpoint is guarded like every other: it needs `Authorization: Bearer <key>`
 curl -sS http://127.0.0.1:7700/metrics
 ```
 
+## Serving read-only
+
+`muninn serve --read-only --data DIR` opens the database for reading only (`Database::open_read_only`): it changes nothing in `DIR`, so `DIR` may be a backup, a snapshot or on read-only storage, and several read-only servers (and other read-only programs, `muninn check` and offline backups) can have the same database open at once. Reads work as usual; every write (creating or deleting collections, writing or deleting documents, flush, compact, backup) is answered with `403 read_only` before its body is read. It serves what was on disk when it started: every write acknowledged before then, replayed from the write-ahead log. To see newer writes, restart it. While a read-only server has a database open, opening it for writing (another `muninn serve`, `muninn import`) fails with "already open read-only by another process"; `--lock-timeout S` makes either side wait up to `S` seconds for the other to close, with fair turns.
+
 ## Shutdown
 
-On Ctrl-C (SIGINT) or SIGTERM the server stops accepting connections, lets the requests in progress finish for up to `--shutdown-timeout` (30 s) and closes the connections still open after that. It then writes every collection's in-memory documents to disk and closes the database. A second signal stops waiting for open requests at once (the data is still written to disk); a third exits immediately, which is safe because every acknowledged write is already in the write-ahead log.
+On Ctrl-C (SIGINT) or SIGTERM the server stops accepting connections, lets the requests in progress finish for up to `--shutdown-timeout` (30 s) and closes the connections still open after that. It then writes every collection's in-memory documents to disk (not when serving read-only) and closes the database. A second signal stops waiting for open requests at once (the data is still written to disk); a third exits immediately, which is safe because every acknowledged write is already in the write-ahead log.
 
 ## Example
 

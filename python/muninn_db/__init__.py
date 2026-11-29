@@ -19,7 +19,15 @@
                          filter={"eq": {"lang": "en"}}, with_payload=True)
 """
 
-from ._muninn import Collection, Database, Hit, __version__
+from ._muninn import (
+  Collection,
+  Database,
+  Hit,
+  Scan,
+  __version__,
+  fuse,
+  hybrid_candidates,
+)
 from .errors import (
   AlreadyExistsError,
   CorruptionError,
@@ -29,6 +37,7 @@ from .errors import (
   InvalidArgumentError,
   MuninnError,
   NotFoundError,
+  ReadOnlyError,
   StorageError,
   UnavailableError,
   UnsupportedError,
@@ -52,7 +61,9 @@ __all__ = [
   "MuninnError",
   "NotFoundError",
   "Options",
+  "ReadOnlyError",
   "Rrf",
+  "Scan",
   "Schema",
   "StorageError",
   "UnavailableError",
@@ -60,4 +71,6 @@ __all__ = [
   "VectorField",
   "Weighted",
   "__version__",
+  "fuse",
+  "hybrid_candidates",
 ]

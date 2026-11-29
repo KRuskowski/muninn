@@ -18,6 +18,7 @@ These apply to every collection of a database. In Rust they are the fields of `m
 | `max_merge_docs` | | `max_merge_docs` | 4 000 000 | largest segment background merging builds (`compact` ignores it) |
 | `merge_idle_delay` | | `merge_idle_delay_ms` | 1 s | after this long without writes, segments written without a graph during a bulk load get one |
 | `wal_segment_size` | | `wal_segment_size` | 64 MiB | size of one write-ahead log file before a new one is started |
+| `lock_timeout` (`.lock_timeout(d)`) | `--lock-timeout S` | `lock_timeout` (seconds) | 0 | how long opening waits for another process to close the database, taking fair turns; 0 fails at once |
 
 [Segments, flushes and compaction](../concepts/storage.md) explains what these control, and [Tuning](../tuning.md) when to change them.
 
@@ -38,6 +39,7 @@ Everything else is per collection and fixed in its [schema](../concepts/schema.m
 | payload filter | `filter` | `.filter(...)` | `--filter JSON` | none |
 | id filter | `ids` | `.id_filter(...)` | | none |
 | return payloads | `with_payload` | `.with_payload(true)` | `--with-payload` | no |
+| text field weights | `boost` (`{"title": 4}`) | `.boost("title", 4.0)` | | 1 for every field |
 
 ## Server options
 

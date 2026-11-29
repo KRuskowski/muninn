@@ -18,6 +18,9 @@ pub enum ErrorCode {
   Unauthenticated,
   /// 403: the Host or Origin header names a host that is not allowed.
   Forbidden,
+  /// 403: a write to a server that serves its database read-only
+  /// (`muninn serve --read-only`).
+  ReadOnly,
   /// 404: unknown collection, document or route.
   NotFound,
   /// 405: the route exists but not with this method.
@@ -43,6 +46,7 @@ impl ErrorCode {
       Self::InvalidArgument => "invalid_argument",
       Self::Unauthenticated => "unauthenticated",
       Self::Forbidden => "forbidden",
+      Self::ReadOnly => "read_only",
       Self::NotFound => "not_found",
       Self::MethodNotAllowed => "method_not_allowed",
       Self::RequestTimeout => "request_timeout",
@@ -59,7 +63,7 @@ impl ErrorCode {
     match self {
       Self::InvalidArgument => StatusCode::BAD_REQUEST,
       Self::Unauthenticated => StatusCode::UNAUTHORIZED,
-      Self::Forbidden => StatusCode::FORBIDDEN,
+      Self::Forbidden | Self::ReadOnly => StatusCode::FORBIDDEN,
       Self::NotFound => StatusCode::NOT_FOUND,
       Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
       Self::RequestTimeout => StatusCode::REQUEST_TIMEOUT,
