@@ -142,8 +142,8 @@ fn preload_makes_every_segment_resident_on_open() {
   if COLD_OPENS {
     // Opening reads headers and small tables only.
     assert!(
-      s.resident_bytes < s.mapped_bytes / 2,
-      "without preload {} of {} resident",
+      s.resident_bytes.unwrap() < s.mapped_bytes / 2,
+      "without preload {:?} of {} resident",
       s.resident_bytes,
       s.mapped_bytes
     );
@@ -159,7 +159,7 @@ fn preload_makes_every_segment_resident_on_open() {
     .preload_progress(move |p| log.lock().unwrap().push(p.clone()));
   let db = Database::open(&path, o).unwrap();
   let s = db.collection("c").unwrap().stats().unwrap();
-  assert_eq!(s.resident_bytes, s.mapped_bytes);
+  assert_eq!(s.resident_bytes, Some(s.mapped_bytes));
   assert_eq!(s.locked_bytes, 0);
   let seen = seen.lock().unwrap();
   let (first, last) = (&seen[0], &seen[seen.len() - 1]);
@@ -185,7 +185,7 @@ fn read_only_opens_preload_and_lock_too() {
   let db = Database::open_read_only(&path, opts().lock_memory(true)).unwrap();
   let s = db.collection("c").unwrap().stats().unwrap();
   assert!(s.mapped_bytes > 0);
-  assert_eq!(s.resident_bytes, s.mapped_bytes);
+  assert_eq!(s.resident_bytes, Some(s.mapped_bytes));
   assert_eq!(s.locked_bytes, s.mapped_bytes);
   let held = muninn::store::locked_bytes() - lb0;
   assert!(held >= s.mapped_bytes, "{held}");
@@ -213,7 +213,7 @@ fn locked_segments_follow_flushes_and_merges() {
     let s = db.collection("c").unwrap().stats().unwrap();
     assert_eq!(s.segments.len(), segments);
     assert_eq!(s.locked_bytes, s.mapped_bytes);
-    assert_eq!(s.resident_bytes, s.mapped_bytes);
+    assert_eq!(s.resident_bytes, Some(s.mapped_bytes));
     let held = muninn::store::locked_bytes() - lb0;
     assert!(
       held >= s.mapped_bytes && held <= s.mapped_bytes + slack(segments),
@@ -259,7 +259,7 @@ fn stats_report_mapped_resident_and_locked_bytes() {
   let s = c.stats().unwrap();
   assert_eq!(
     (s.mapped_bytes, s.resident_bytes, s.locked_bytes),
-    (0, 0, 0)
+    (0, Some(0), 0)
   );
   c.flush().unwrap();
   let s = c.stats().unwrap();
@@ -274,8 +274,77 @@ fn stats_report_mapped_resident_and_locked_bytes() {
     .sum();
   assert!(on_disk > 0);
   assert_eq!(s.mapped_bytes, on_disk);
-  assert!(s.resident_bytes <= s.mapped_bytes);
+  assert!(s.resident_bytes.unwrap() <= s.mapped_bytes);
   assert_eq!(s.locked_bytes, 0);
+  // The cheap variant leaves residency out and has everything else.
+  let q = c.stats_without_residency().unwrap();
+  assert_eq!(q.resident_bytes, None);
+  let mut q2 = q.clone();
+  q2.resident_bytes = s.resident_bytes;
+  assert_eq!(q2, s);
+}
+
+/// Locking needs room in memory, not only permission: with less memory
+/// available than the collection's files, opening fails (instead of the
+/// OS killing processes to free memory), and segments written later that
+/// do not fit stay unlocked.
+#[test]
+fn lock_memory_refuses_more_than_the_available_memory() {
+  let _g = serial();
+  let dir = TestDir::new("mem-room");
+  let path = dir.path().join("db");
+  make_db(&path, 2, 4000);
+  let mapped = {
+    let db = Database::open(&path, opts()).unwrap();
+    db.collection("c").unwrap().stats().unwrap().mapped_bytes
+  };
+  let lb0 = muninn::store::locked_bytes();
+  let os0 = os_locked();
+  let mut o = opts().lock_memory(true);
+  o.available_memory = Some(mapped);
+  let e = Database::open(&path, o).unwrap_err();
+  let muninn::Error::ResourceLimit(m) = &e else {
+    panic!("not a ResourceLimit error: {e:?}");
+  };
+  for want in [
+    "collection \"c\" cannot be kept in RAM (lock_memory)",
+    "available (Options::available_memory)",
+    "out-of-memory killer",
+  ] {
+    assert!(m.contains(want), "{want:?} missing from {m:?}");
+  }
+  assert_eq!(muninn::store::locked_bytes(), lb0);
+  assert_eq!(os_locked(), os0);
+  // Room for what is there, not for a second segment of the same size.
+  let mut o = opts().lock_memory(true);
+  o.available_memory = Some(mapped * 3 / 2);
+  let db = Database::open(&path, o).unwrap();
+  let c = db.collection("c").unwrap();
+  let s = c.stats().unwrap();
+  assert_eq!(s.locked_bytes, s.mapped_bytes);
+  c.upsert(&docs(10_000, 8000)).unwrap();
+  c.flush().unwrap();
+  let s2 = c.stats().unwrap();
+  assert_eq!(s2.segments.len(), 3);
+  assert_eq!(s2.locked_bytes, s.locked_bytes, "{s2:?}");
+  search_works(&db);
+}
+
+/// `Options`, `Database` and `Collection` stay unwind safe (and `Send`,
+/// `Sync`), as in 1.1: losing an auto trait breaks code that relies on
+/// it.
+#[test]
+fn public_handles_stay_unwind_safe() {
+  fn check<T>()
+  where
+    T: std::panic::UnwindSafe + std::panic::RefUnwindSafe + Send + Sync,
+  {
+  }
+  check::<Options>();
+  check::<muninn::PreloadCallback>();
+  check::<Database>();
+  check::<muninn::Collection>();
+  check::<muninn::CollectionStats>();
 }
 
 // ---------------------------------------------------------------------
@@ -306,7 +375,9 @@ fn mem_child() {
   };
   let path = std::path::PathBuf::from(std::env::var("MUNINN_MEM_DB").unwrap());
   let limit: u64 = std::env::var("MUNINN_MEM_LIMIT").unwrap().parse().unwrap();
-  set_memlock_limit(limit);
+  if role != "merge" {
+    set_memlock_limit(limit);
+  }
   match role.as_str() {
     // Opening with lock_memory must fail, saying why and what to do.
     "lock" => {
@@ -333,8 +404,10 @@ fn mem_child() {
       let need = muninn::store::human_bytes(mapped);
       assert!(m.contains(&format!("need {need} locked")), "{m:?}");
       assert!(m.contains("is 64.0 KiB (65536 bytes)"), "{m:?}");
-      // Nothing stays locked, and the database opens without the option.
+      // Nothing stays locked, by muninn's count and the kernel's, and the
+      // database opens without the option.
       assert_eq!(muninn::store::locked_bytes(), 0);
+      assert_eq!(os_locked(), Some(0));
       let db = Database::open(&path, opts().preload(true)).unwrap();
       search_works(&db);
     }
@@ -357,6 +430,36 @@ fn mem_child() {
       search_works(&db);
       c.upsert(&docs(9000, 10)).unwrap();
       assert_eq!(c.stats().unwrap().live_docs, 8110);
+    }
+    // A merge needs its output locked while its inputs still are: with
+    // a limit of 1.5 times the data the output cannot be locked at
+    // first, and is locked once the merge has released the inputs.
+    "merge" => {
+      let db = Database::open(&path, opts().lock_memory(true)).unwrap();
+      let c = db.create_collection("c", schema()).unwrap();
+      for i in 0..3 {
+        c.upsert(&docs(i * 3000, 3000)).unwrap();
+        c.flush().unwrap();
+      }
+      let s = c.stats().unwrap();
+      assert_eq!(s.locked_bytes, s.mapped_bytes);
+      let held = os_locked().unwrap();
+      set_memlock_limit(held * 3 / 2);
+      c.compact().unwrap();
+      let start = std::time::Instant::now();
+      let s = loop {
+        let s = c.stats().unwrap();
+        if s.locked_bytes == s.mapped_bytes
+          || start.elapsed() > std::time::Duration::from_secs(20)
+        {
+          break s;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+      };
+      assert_eq!(s.segments.len(), 1);
+      assert_eq!(s.locked_bytes, s.mapped_bytes, "the merged segment");
+      assert!(os_locked().unwrap() <= held * 3 / 2);
+      search_works(&db);
     }
     other => panic!("unknown role {other}"),
   }
@@ -404,4 +507,11 @@ fn lock_memory_fails_clearly_when_the_limit_is_too_small() {
 fn segments_beyond_the_limit_stay_unlocked_and_serve() {
   let dir = TestDir::new("mem-grow");
   run_child("grow", &dir.path().join("db"), 512 << 10);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_merged_segment_is_locked_once_its_inputs_are_released() {
+  let dir = TestDir::new("mem-merge-limit");
+  run_child("merge", &dir.path().join("db"), u64::MAX);
 }

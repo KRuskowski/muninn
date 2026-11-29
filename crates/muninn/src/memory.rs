@@ -16,15 +16,15 @@
 //! Locking implies preloading: `mlock` and `VirtualLock` read every page
 //! anyway, but one page at a time on one thread.
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use muninn_core::{Error, Region, Result};
 use muninn_store::{MemoryLock, human_bytes, locked_bytes};
 
-use crate::options::{PreloadCallback, PreloadProgress};
+use crate::options::{Options, PreloadCallback, PreloadProgress};
 use crate::segment::Segment;
 
 /// Bytes read by one piece of preloading work.
@@ -42,22 +42,39 @@ const REPORT_EVERY: Duration = Duration::from_secs(1);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Residency {
   pub mapped: u64,
-  pub resident: u64,
+  /// `None` if not measured, or if the OS did not say.
+  pub resident: Option<u64>,
   pub locked: u64,
 }
 
-/// What `segs` map, hold in RAM right now and keep locked.
+/// Bytes of the files `seg` maps.
+pub(crate) fn mapped_bytes(seg: &Segment) -> u64 {
+  seg.maps.iter().map(|m| m.len() as u64).sum()
+}
+
+/// What `segs` map, keep locked and, with `measure`, hold in RAM right
+/// now (one `mincore` / `QueryWorkingSetEx` pass over every map; see
+/// `muninn_store::resident_bytes` for the cost).
 pub(crate) fn residency<'a>(
   segs: impl IntoIterator<Item = &'a Segment>,
+  measure: bool,
 ) -> Residency {
-  let mut r = Residency::default();
+  let mut r = Residency {
+    resident: measure.then_some(0),
+    ..Residency::default()
+  };
   for s in segs {
-    let mapped: u64 = s.maps.iter().map(|m| m.len() as u64).sum();
+    let mapped = mapped_bytes(s);
     r.mapped += mapped;
-    for m in &s.maps {
-      // Only a figure for monitoring: a failure (none is known to
-      // happen on a live map) counts as nothing resident.
-      r.resident += muninn_store::resident_bytes(m).unwrap_or(0);
+    if let Some(total) = r.resident {
+      // Unknown rather than a false "not in RAM" when the OS does not say.
+      r.resident = s
+        .maps
+        .iter()
+        .map(muninn_store::resident_bytes)
+        .sum::<Result<u64>>()
+        .ok()
+        .map(|b| total + b);
     }
     if s.locks.get().is_some() {
       r.locked += mapped;
@@ -161,41 +178,107 @@ pub(crate) fn preload(
   Ok(())
 }
 
-/// Locks every map of `seg` in RAM, unless already locked. On failure
-/// nothing of `seg` stays locked.
-pub(crate) fn lock(seg: &Segment) -> Result<()> {
-  if seg.locks.get().is_some() {
-    return Ok(());
+/// Locks of dropped segments, released by the collection's worker rather
+/// than by whichever thread (often a search) dropped the last reference
+/// to the segment: unlocking costs time in proportion to the size, and
+/// on Windows it waits for any lock being taken meanwhile. The locks
+/// keep their maps alive, so unmapping is deferred with them.
+pub(crate) type ReleaseQueue = Mutex<Vec<Vec<MemoryLock>>>;
+
+/// Of the available memory, this fraction (1/20) must stay free after
+/// locking, so the rest of the system is not starved.
+const KEEP_FREE_DIVISOR: u64 = 20;
+
+/// Why locking `need` more bytes is refused for lack of memory, or
+/// `None` if there is room (or if the OS does not say how much there is).
+fn no_room(opts: &Options, need: u64) -> Option<String> {
+  let (avail, by) = match opts.available_memory {
+    // Like the OS's figure, it shrinks by what is locked.
+    Some(b) => (
+      b.saturating_sub(locked_bytes()),
+      "Options::available_memory",
+    ),
+    None => {
+      let a = muninn_store::available_memory()?;
+      (a.bytes, a.limited_by)
+    }
+  };
+  let keep = avail / KEEP_FREE_DIVISOR;
+  if need <= avail.saturating_sub(keep) {
+    return None;
   }
+  Some(format!(
+    "only {} of memory is available ({by}), and {} of that should stay \
+     free. Locking more would leave the system short of memory, and the \
+     out-of-memory killer could end this or another program. Add memory, \
+     raise the memory limit of the container or cgroup, or keep less data \
+     locked (open without lock_memory)",
+    human_bytes(avail),
+    human_bytes(keep),
+  ))
+}
+
+/// Locks every map of `seg` in RAM; the locks go to `queue` when the
+/// segment is dropped. On failure nothing of `seg` stays locked.
+fn lock_maps(seg: &Segment, queue: &Arc<ReleaseQueue>) -> Result<()> {
   let locks = seg
     .maps
     .iter()
     .map(MemoryLock::new)
     .collect::<Result<Vec<_>>>()?;
-  // Only the thread that opened the segment locks it, so the slot is
-  // still empty; were it not, the extra locks would just be dropped.
+  // Only one thread locks a collection's segments (the opener, then its
+  // worker), so the slots are still empty; were they not, the extra
+  // locks would just be dropped.
+  let _ = seg.release_to.set(queue.clone());
   let _ = seg.locks.set(locks);
   Ok(())
 }
 
-/// Locks every map of `segs` (the segments of collection `name`). A
-/// limit that is too small fails with [`Error::ResourceLimit`], naming
-/// what the whole collection needs.
-pub(crate) fn lock_all(name: &str, segs: &[&Segment]) -> Result<()> {
+/// Locks `seg` unless it is locked already, if the memory available has
+/// room for it.
+pub(crate) fn lock(
+  seg: &Segment,
+  opts: &Options,
+  queue: &Arc<ReleaseQueue>,
+) -> Result<()> {
+  if seg.locks.get().is_some() {
+    return Ok(());
+  }
+  let need = mapped_bytes(seg);
+  if let Some(why) = no_room(opts, need) {
+    return Err(Error::ResourceLimit(format!(
+      "segment {} needs {} locked, but {why}",
+      seg.id,
+      human_bytes(need)
+    )));
+  }
+  lock_maps(seg, queue)
+}
+
+/// Locks every map of `segs` (the segments of collection `name`). Too
+/// little memory, or a limit that is too small, fails with
+/// [`Error::ResourceLimit`], naming what the whole collection needs.
+pub(crate) fn lock_all(
+  name: &str,
+  segs: &[&Segment],
+  opts: &Options,
+  queue: &Arc<ReleaseQueue>,
+) -> Result<()> {
+  let need: u64 = segs.iter().map(|s| mapped_bytes(s)).sum();
+  let prefix = format!(
+    "collection {name:?} cannot be kept in RAM (lock_memory): its segment \
+     files need {} locked",
+    human_bytes(need)
+  );
+  if let Some(why) = no_room(opts, need) {
+    return Err(Error::ResourceLimit(format!("{prefix}, but {why}")));
+  }
   let before = locked_bytes();
-  let need: u64 = segs
-    .iter()
-    .flat_map(|s| &s.maps)
-    .map(|m| m.len() as u64)
-    .sum();
   for s in segs {
-    if let Err(e) = lock(s) {
+    if let Err(e) = lock_maps(s, queue) {
       return Err(match e {
         Error::ResourceLimit(m) => Error::ResourceLimit(format!(
-          "collection {name:?} cannot be kept in RAM (lock_memory): its \
-           segment files need {} locked, {} together with what this \
-           process locked before. {m}",
-          human_bytes(need),
+          "{prefix}, {} together with what this process locked before. {m}",
           human_bytes(before + need),
         )),
         e => e,

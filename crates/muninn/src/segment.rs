@@ -21,7 +21,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use muninn_core::container::Container;
 use muninn_core::{BitSet, DocId, Error, Region, Result};
@@ -111,8 +111,19 @@ pub(crate) struct Segment {
   /// by `memory.rs`.
   pub maps: Vec<Region>,
   /// Locks pinning `maps` in RAM ([`crate::Options::lock_memory`]); set
-  /// once when locking succeeded, released when the segment is dropped.
+  /// once when locking succeeded. When the segment is dropped they move
+  /// to `release_to`, for the collection's worker to release.
   pub locks: OnceLock<Vec<MemoryLock>>,
+  /// The collection's queue of locks to release; set with `locks`.
+  pub release_to: OnceLock<Arc<crate::memory::ReleaseQueue>>,
+}
+
+impl Drop for Segment {
+  fn drop(&mut self) {
+    if let (Some(locks), Some(q)) = (self.locks.take(), self.release_to.get()) {
+      q.lock().unwrap_or_else(|e| e.into_inner()).push(locks);
+    }
+  }
 }
 
 impl std::fmt::Debug for Segment {
@@ -556,6 +567,7 @@ impl Segment {
       entry,
       maps,
       locks: OnceLock::new(),
+      release_to: OnceLock::new(),
     })
   }
 }

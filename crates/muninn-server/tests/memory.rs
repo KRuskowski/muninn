@@ -5,10 +5,8 @@
 
 mod common;
 
-use std::path::Path;
-
 use common::{TestDir, app_with, call};
-use muninn::{Database, Document, Metric, Options, Schema, VectorField};
+use muninn::Options;
 use muninn_server::ServerConfig;
 use serde_json::Value;
 
@@ -68,7 +66,8 @@ async fn stats_and_metrics_report_mapped_resident_and_locked_bytes() {
   // In memory only: nothing mapped yet.
   let (_, v) = call(&a, "GET", "/v1/collections/docs", "").await;
   assert_eq!(v["stats"]["mapped_bytes"], 0, "{v}");
-  assert_eq!(v["stats"]["resident_bytes"], 0, "{v}");
+  // Describing a collection does not measure residency (it is cheap).
+  assert_eq!(v["stats"]["resident_bytes"], Value::Null, "{v}");
   assert_eq!(v["stats"]["locked_bytes"], 0, "{v}");
   assert_eq!(
     call(&a, "POST", "/v1/collections/docs/flush", "").await.0,
@@ -81,6 +80,10 @@ async fn stats_and_metrics_report_mapped_resident_and_locked_bytes() {
   // A segment written by a flush is locked, so it is all resident.
   assert_eq!(s["resident_bytes"].as_u64(), Some(mapped), "{v}");
   assert_eq!(s["locked_bytes"].as_u64(), Some(mapped), "{v}");
+  let (_, d) = call(&a, "GET", "/v1/collections/docs", "").await;
+  assert_eq!(d["stats"]["mapped_bytes"].as_u64(), Some(mapped), "{d}");
+  assert_eq!(d["stats"]["locked_bytes"].as_u64(), Some(mapped), "{d}");
+  assert_eq!(d["stats"]["resident_bytes"], Value::Null, "{d}");
   let text = metrics_text(&a).await;
   assert_eq!(
     sample(&text, "muninn_collection_mapped_bytes"),
@@ -97,8 +100,17 @@ async fn stats_and_metrics_report_mapped_resident_and_locked_bytes() {
   assert!(text.contains("# TYPE muninn_collection_resident_bytes gauge"));
 }
 
+/// The server state stays unwind safe, as in 1.1.
+#[test]
+fn app_state_stays_unwind_safe() {
+  fn check<T: std::panic::UnwindSafe + std::panic::RefUnwindSafe>() {}
+  check::<muninn_server::AppState>();
+}
+
 /// A database with collection `docs` and one segment, closed again.
-fn make_data(dir: &Path) {
+#[cfg(unix)]
+fn make_data(dir: &std::path::Path) {
+  use muninn::{Database, Document, Metric, Schema, VectorField};
   let db = Database::open(dir, Options::default()).unwrap();
   let c = db
     .create_collection(

@@ -56,8 +56,9 @@ class Options:
     lock_memory: Lock every collection in RAM so the OS never pages it
       out (default False). Implies `preload`. The process must be allowed
       to lock that much memory (RLIMIT_MEMLOCK on Linux: `ulimit -l`,
-      systemd `LimitMEMLOCK=`, Docker `--ulimit memlock=`); if it is not,
-      opening raises `ResourceLimitError` naming the size needed. Only
+      systemd `LimitMEMLOCK=`, Docker `--ulimit memlock=`), and that
+      much memory must be free; if not, opening raises
+      `ResourceLimitError` naming the size needed. Only
       caching changes: writes go to disk exactly as without it.
   """
 

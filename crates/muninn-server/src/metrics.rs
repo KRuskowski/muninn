@@ -407,7 +407,8 @@ fn render_collections(o: &mut Out, db: &Database) {
       "gauge",
       "Bytes of the mapped segment files in RAM right now; searches that \
        need the rest wait for the disk.",
-      |s, _| s.resident_bytes as f64,
+      // Unknown (the OS did not say): no sample rather than 0.
+      |s, _| s.resident_bytes.map_or(f64::NAN, |b| b as f64),
     ),
     (
       "muninn_collection_locked_bytes",
@@ -468,8 +469,22 @@ fn render_collections(o: &mut Out, db: &Database) {
   for (name, kind, help, get) in gauges {
     o.head(name, kind, help);
     for (l, s, m) in &rows {
-      o.line(name, l, num(get(s, m)));
+      let v = get(s, m);
+      if v.is_nan() {
+        continue;
+      }
+      o.line(name, l, num(v));
     }
+  }
+  static WARNED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+  if rows.iter().any(|(_, s, _)| s.resident_bytes.is_none())
+    && !WARNED.swap(true, Ordering::Relaxed)
+  {
+    tracing::warn!(
+      "the OS did not report how much of a collection is in RAM: \
+       muninn_collection_resident_bytes is left out for it (logged once)"
+    );
   }
   let summaries: &[(&str, &str, Get, Get)] = &[
     (

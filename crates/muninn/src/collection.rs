@@ -126,6 +126,10 @@ pub(crate) const WAL_DAMAGED: &str = "WAL-DAMAGED";
 /// [`Options::merge_idle_delay`]).
 const MIN_IDLE_CHECK: Duration = Duration::from_millis(1);
 
+/// How often an idle worker releases and retries memory locks
+/// ([`Options::lock_memory`]; see `Core::memory_upkeep`).
+const MEMORY_UPKEEP_EVERY: Duration = Duration::from_secs(1);
+
 /// How long the worker waits before retrying after a failed job.
 const RETRY_DELAY: Duration = Duration::from_millis(500);
 
@@ -245,6 +249,10 @@ pub(crate) struct Core {
   dropped: AtomicBool,
   pins: Mutex<Pins>,
   counters: Counters,
+  /// Locks of dropped segments, released by the worker (see
+  /// `memory::ReleaseQueue`). After `current`, so locks of segments
+  /// dropped with the core are released here too.
+  released: Arc<memory::ReleaseQueue>,
   /// Must stay the last field: fields drop in declaration order, so this
   /// runs after the WAL and the segment maps owned above are released.
   remover: DirRemover,
@@ -797,7 +805,7 @@ impl Core {
       .map(|cb| (self.name.as_str(), cb));
     memory::preload(&segs, report)?;
     if self.opts.lock_memory {
-      memory::lock_all(&self.name, &segs)?;
+      memory::lock_all(&self.name, &segs, &self.opts, &self.released)?;
     }
     Ok(())
   }
@@ -815,9 +823,31 @@ impl Core {
       self.warn(&format!("segment {} was not read into RAM: {e}", seg.id));
     }
     if self.opts.lock_memory
-      && let Err(e) = memory::lock(seg)
+      && let Err(e) = memory::lock(seg, &self.opts, &self.released)
     {
       self.warn(&format!("segment {} is not locked in RAM: {e}", seg.id));
+    }
+  }
+
+  /// Memory work between jobs, on the worker: releases the locks of
+  /// dropped segments, then (with [`Options::lock_memory`]) tries again
+  /// to lock segments that could not be locked when they were written,
+  /// for example a merge's output while its inputs were still locked.
+  fn memory_upkeep(&self) {
+    let released = std::mem::take(
+      &mut *self.released.lock().unwrap_or_else(|e| e.into_inner()),
+    );
+    drop(released);
+    if !self.opts.lock_memory {
+      return;
+    }
+    let v = self.snapshot();
+    for seg in v.views[..v.nseg].iter().filter_map(View::segment) {
+      if seg.locks.get().is_none()
+        && let Err(e) = memory::lock(seg, &self.opts, &self.released)
+      {
+        self.warn(&format!("segment {} is not locked in RAM: {e}", seg.id));
+      }
     }
   }
 
@@ -1048,6 +1078,7 @@ impl Core {
       dropped: AtomicBool::new(false),
       pins: Mutex::new(Pins::default()),
       counters: Counters::default(),
+      released: Arc::default(),
       remover: DirRemover(Mutex::new(None)),
     })
   }
@@ -1138,6 +1169,10 @@ impl Core {
       st.frozen.clear();
       *write(&self.current) = empty;
     }
+    // The worker has stopped: release the locks (and maps) here.
+    drop(std::mem::take(
+      &mut *self.released.lock().unwrap_or_else(|e| e.into_inner()),
+    ));
   }
 
   /// Deletes `path` (the dropped collection's directory) when the last
@@ -1426,6 +1461,25 @@ impl Core {
             }
             continue;
           }
+          if self.opts.lock_memory {
+            // Locks to release or retry show up without a job: a search
+            // drops the last reference to a merged-away segment.
+            let (g, timeout) =
+              match self.worker_cv.wait_timeout(st, MEMORY_UPKEEP_EVERY) {
+                Ok(r) => r,
+                Err(_) => return,
+              };
+            st = g;
+            if timeout.timed_out() {
+              drop(st);
+              self.memory_upkeep();
+              st = match self.state.lock() {
+                Ok(g) => g,
+                Err(_) => return,
+              };
+            }
+            continue;
+          }
           st = match self.worker_cv.wait(st) {
             Ok(g) => g,
             Err(_) => return,
@@ -1458,6 +1512,9 @@ impl Core {
       };
       retry_wait = false;
       self.count_job(&job, &res, started.elapsed());
+      // Before callers waiting for this job are woken, so a finished
+      // merge has released (and retried) its memory locks.
+      self.memory_upkeep();
       let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
       if st.poisoned.is_some() {
         self.cv.notify_all();
@@ -2030,8 +2087,8 @@ impl Core {
     })
   }
 
-  /// Sizes and counters.
-  pub(crate) fn stats(&self) -> Result<CollectionStats> {
+  /// Sizes and counters; with `measure`, also how much is resident.
+  pub(crate) fn stats(&self, measure: bool) -> Result<CollectionStats> {
     self.check_live()?;
     let (v, last, cp, pending) = {
       let st = self.lock()?;
@@ -2053,8 +2110,10 @@ impl Core {
       checkpoint_lsn: cp,
       ..Default::default()
     };
-    let mem =
-      memory::residency(v.views.iter().filter_map(View::segment).map(|s| &**s));
+    let mem = memory::residency(
+      v.views.iter().filter_map(View::segment).map(|s| &**s),
+      measure,
+    );
     s.mapped_bytes = mem.mapped;
     s.resident_bytes = mem.resident;
     s.locked_bytes = mem.locked;
@@ -2304,9 +2363,21 @@ impl Collection {
     self.h.core.compact()
   }
 
-  /// Sizes and counters.
+  /// Sizes and counters, including how much of the collection is in RAM
+  /// right now ([`CollectionStats::resident_bytes`]). Measuring that asks
+  /// the OS about every page of the segment files (`mincore` on Unix,
+  /// `QueryWorkingSetEx` on Windows): about 0.3 ms per GiB of segment
+  /// files on Linux. Code that only needs counts, often, should call
+  /// [`Collection::stats_without_residency`].
   pub fn stats(&self) -> Result<CollectionStats> {
-    self.h.core.stats()
+    self.h.core.stats(true)
+  }
+
+  /// [`Collection::stats`] without measuring how much is in RAM:
+  /// [`CollectionStats::resident_bytes`] is `None`, everything else is
+  /// the same, and the call costs microseconds whatever the size.
+  pub fn stats_without_residency(&self) -> Result<CollectionStats> {
+    self.h.core.stats(false)
   }
 
   /// Counters of background work and disk use, for monitoring.

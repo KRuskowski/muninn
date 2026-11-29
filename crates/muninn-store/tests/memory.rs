@@ -16,8 +16,10 @@ use std::path::Path;
 
 use common::TestDir;
 use muninn_core::Region;
+#[cfg(target_os = "linux")]
+use muninn_store::advise;
 use muninn_store::{
-  Advice, MemoryLock, advise, locked_bytes, map_file_with, page_size, preload,
+  Advice, MemoryLock, locked_bytes, map_file_with, page_size, preload,
   resident_bytes,
 };
 
@@ -175,8 +177,16 @@ fn locked_pages(r: &Region) -> usize {
     .count()
 }
 
+/// Locked memory is counted per process: tests that lock take turns.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+  SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[test]
 fn memory_lock_pins_pages_until_dropped() {
+  let _g = serial();
   let dir = TestDir::new("lock");
   let p = page_size();
   let r = cold_map(&dir, "f", 64 * p + 1);
@@ -204,4 +214,95 @@ fn memory_lock_pins_pages_until_dropped() {
   assert_eq!(os_locked(), os_before);
   #[cfg(windows)]
   assert_eq!(locked_pages(&r), 0);
+}
+
+/// A lock that fails part-way leaves nothing locked. Linux marks the
+/// range locked before it reads the pages in; here reading fails because
+/// the file was cut short after it was mapped (pages past the end cannot
+/// be read), which is what a cgroup out of memory does too.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_lock_leaves_nothing_locked() {
+  let _g = serial();
+  let dir = TestDir::new("lock-fail");
+  let p = page_size();
+  let path = dir.path().join("f");
+  write_file(&path, 256 * p);
+  let r = map_file_with(&path, Advice::Random).unwrap();
+  // Never touched past the new end: that would be SIGBUS.
+  std::fs::OpenOptions::new()
+    .write(true)
+    .open(&path)
+    .unwrap()
+    .set_len(p as u64)
+    .unwrap();
+  let before = locked_bytes();
+  let os_before = os_locked();
+  let e = MemoryLock::new(&r).unwrap_err();
+  assert!(e.to_string().contains("locking 1.0 MiB"), "{e}");
+  assert!(!matches!(e, muninn_core::Error::ResourceLimit(_)), "{e}");
+  assert_eq!(locked_bytes(), before);
+  assert_eq!(os_locked(), os_before, "pages stayed locked after {e}");
+}
+
+#[cfg(windows)]
+fn working_set() -> (usize, usize) {
+  use windows_sys::Win32::System::Memory::GetProcessWorkingSetSizeEx;
+  use windows_sys::Win32::System::Threading::GetCurrentProcess;
+  let (mut min, mut max, mut flags) = (0usize, 0usize, 0u32);
+  // SAFETY: three valid out pointers; the pseudo handle needs no closing.
+  let ok = unsafe {
+    GetProcessWorkingSetSizeEx(
+      GetCurrentProcess(),
+      &mut min,
+      &mut max,
+      &mut flags,
+    )
+  };
+  assert_ne!(ok, 0);
+  (min, max)
+}
+
+/// Locking raises the minimum working set by the locked size, and the
+/// last unlock puts both sizes back.
+#[cfg(windows)]
+#[test]
+fn working_set_returns_to_its_size_when_the_last_lock_drops() {
+  let _g = serial();
+  let dir = TestDir::new("ws");
+  let r = cold_map(&dir, "f", 8 << 20);
+  let base = working_set();
+  let a = MemoryLock::new(&r.slice(0..4 << 20).unwrap()).unwrap();
+  let b = MemoryLock::new(&r.slice(4 << 20..8 << 20).unwrap()).unwrap();
+  let raised = working_set();
+  assert!(raised.0 >= base.0 + (8 << 20), "{base:?} -> {raised:?}");
+  assert!(raised.1 >= raised.0, "{raised:?}");
+  drop(a);
+  assert!(working_set().0 >= base.0 + (4 << 20));
+  drop(b);
+  assert_eq!(working_set(), base);
+}
+
+/// Without a raised working set, Windows refuses to lock more than about
+/// the default minimum working set: the error says so and nothing stays
+/// locked.
+#[cfg(windows)]
+#[test]
+fn a_lock_beyond_the_working_set_is_a_resource_limit() {
+  let _g = serial();
+  let dir = TestDir::new("ws-fail");
+  let r = cold_map(&dir, "f", 16 << 20);
+  let base = working_set();
+  let before = locked_bytes();
+  muninn_store::skip_working_set_raise_for_tests(true);
+  let res = MemoryLock::new(&r);
+  muninn_store::skip_working_set_raise_for_tests(false);
+  let e = res.unwrap_err();
+  let muninn_core::Error::ResourceLimit(m) = &e else {
+    panic!("not a ResourceLimit error: {e:?}");
+  };
+  assert!(m.contains("working set"), "{m}");
+  assert_eq!(locked_bytes(), before);
+  assert_eq!(locked_pages(&r), 0);
+  assert_eq!(working_set(), base);
 }

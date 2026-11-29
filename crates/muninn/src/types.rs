@@ -147,8 +147,10 @@ pub struct CollectionStats {
   /// Bytes of `mapped_bytes` in RAM right now. Searches that touch the
   /// rest wait for the disk. On Linux and other Unix systems this is the
   /// part in the OS page cache; on Windows the part in this process's
-  /// working set. See [`crate::Options::preload`].
-  pub resident_bytes: u64,
+  /// working set. See [`crate::Options::preload`]. `None` from
+  /// [`crate::Collection::stats_without_residency`], and when the OS
+  /// could not say (unknown, not zero).
+  pub resident_bytes: Option<u64>,
   /// Bytes of `mapped_bytes` locked in RAM
   /// ([`crate::Options::lock_memory`]). Below `mapped_bytes` with
   /// `lock_memory` only when a segment written since the open could not

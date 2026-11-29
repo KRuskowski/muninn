@@ -56,7 +56,8 @@ pub use manifest::{
   segment_prefix,
 };
 pub use memory::{
-  MemoryLock, human_bytes, locked_bytes, page_size, preload, resident_bytes,
+  AvailableMemory, MemoryLock, available_memory, human_bytes, locked_bytes,
+  page_size, preload, resident_bytes, skip_working_set_raise_for_tests,
 };
 pub use mmap::{Advice, advise, map_file, map_file_with};
 pub use payload::{

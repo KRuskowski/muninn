@@ -1,5 +1,6 @@
 //! Database options.
 
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -116,10 +117,17 @@ pub struct Options {
   /// raise it with `ulimit -l`, `LimitMEMLOCK=` (systemd) or `--ulimit
   /// memlock=` (Docker), or grant `CAP_IPC_LOCK`. If the limit is too
   /// small, opening fails with [`crate::Error::ResourceLimit`], naming
-  /// how much was needed. If a segment written later cannot be locked,
-  /// the collection keeps working with that segment unlocked;
-  /// [`crate::CollectionStats::locked_bytes`] then falls short of
-  /// `mapped_bytes`. Default false.
+  /// how much was needed. The memory must also be there: if locking
+  /// would leave less than a twentieth of the available memory free
+  /// (Linux: `MemAvailable` and the cgroup's `memory.max`; Windows:
+  /// available physical memory), opening fails the same way rather than
+  /// running the system out of memory. If a segment written later cannot
+  /// be locked, the collection keeps working with that segment unlocked
+  /// ([`crate::CollectionStats::locked_bytes`] then falls short of
+  /// `mapped_bytes`) and locking is retried about once a second, so it
+  /// succeeds once there is room, for example after a merge released its
+  /// inputs. Segments a merge replaced are unlocked by the collection's
+  /// background thread, not by a search. Default false.
   pub lock_memory: bool,
   /// Called while [`Options::preload`] (or [`Options::lock_memory`])
   /// reads a collection's files on open: once when it starts, about once
@@ -129,6 +137,13 @@ pub struct Options {
   /// Fault injection for crash tests. Not part of the stable API.
   #[doc(hidden)]
   pub failpoint: Option<Failpoint>,
+  /// Tests: pretend this many bytes of memory were available before
+  /// anything was locked (less what this process has locked since),
+  /// instead of asking the OS, when [`Options::lock_memory`] checks
+  /// there is room.
+  /// Not part of the stable API.
+  #[doc(hidden)]
+  pub available_memory: Option<u64>,
 }
 
 /// How far reading a collection into RAM got (see
@@ -151,13 +166,19 @@ pub struct PreloadProgress {
 /// A callback that receives [`PreloadProgress`] reports; set with
 /// [`Options::preload_progress`]. It is called from the thread that
 /// opens the database.
+///
+/// Like the rest of [`Options`], it is unwind safe whatever the callback
+/// captures: a callback that panics makes the open that called it panic
+/// and leaves nothing half-done behind (the database is not opened).
 #[derive(Clone)]
-pub struct PreloadCallback(Arc<dyn Fn(&PreloadProgress) + Send + Sync>);
+pub struct PreloadCallback(Arc<AssertUnwindSafe<Box<ProgressFn>>>);
+
+type ProgressFn = dyn Fn(&PreloadProgress) + Send + Sync;
 
 impl PreloadCallback {
   /// Wraps `f`.
   pub fn new(f: impl Fn(&PreloadProgress) + Send + Sync + 'static) -> Self {
-    Self(Arc::new(f))
+    Self(Arc::new(AssertUnwindSafe(Box::new(f))))
   }
 
   pub(crate) fn call(&self, p: &PreloadProgress) {
@@ -190,6 +211,7 @@ impl Default for Options {
       lock_memory: false,
       preload_progress: None,
       failpoint: None,
+      available_memory: None,
     }
   }
 }

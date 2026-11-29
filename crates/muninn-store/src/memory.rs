@@ -97,23 +97,39 @@ pub fn preload(region: &Region) -> Result<()> {
 /// not count. A page counts only with the bytes of it inside the region,
 /// so a fully resident region reports exactly its length. Platforms
 /// other than Unix and Windows report 0.
+///
+/// The cost is one system call per 64 Ki pages (Unix) or 4 Ki pages
+/// (Windows) plus a pass over one byte (Unix) or 16 bytes (Windows) per
+/// page: about 0.3 ms per GiB on Linux.
 pub fn resident_bytes(region: &Region) -> Result<u64> {
   let bytes = region.bytes();
   if bytes.is_empty() {
     return Ok(0);
   }
-  let page = page_size();
-  let start = bytes.as_ptr() as usize;
-  let end = start + bytes.len();
-  let mut total = 0u64;
-  imp::resident_pages(bytes, &mut |addr| {
-    let lo = addr.max(start);
-    let hi = (addr + page).min(end);
-    if hi > lo {
-      total += (hi - lo) as u64;
-    }
-  })?;
+  let page = page_size() as u64;
+  let r = imp::resident_pages(bytes)?;
+  // Whole pages, less the parts of the first and last page outside the
+  // region (for a one-page region both, which leaves its length).
+  let (addr, len) = span(bytes);
+  let head = (bytes.as_ptr() as usize - addr) as u64;
+  let tail = (addr + len - bytes.as_ptr() as usize - bytes.len()) as u64;
+  let mut total = r.pages * page;
+  if r.first {
+    total -= head;
+  }
+  if r.last {
+    total -= tail;
+  }
   Ok(total)
+}
+
+/// Which pages of a region's page span are resident: how many, and
+/// whether the first and the last one are.
+#[derive(Clone, Copy, Debug, Default)]
+struct ResidentPages {
+  pages: u64,
+  first: bool,
+  last: bool,
 }
 
 /// Bytes currently locked in RAM by every [`MemoryLock`] in this
@@ -180,6 +196,145 @@ impl std::fmt::Debug for MemoryLock {
   }
 }
 
+/// Memory that can still be taken, for example to lock data in RAM,
+/// without making the OS reclaim memory in use or kill processes (see
+/// [`available_memory`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AvailableMemory {
+  /// Bytes.
+  pub bytes: u64,
+  /// Where the figure comes from, for messages: `"MemAvailable in
+  /// /proc/meminfo"`, `"the cgroup's memory limit (memory.max)"`,
+  /// `"available physical memory"` (Windows).
+  pub limited_by: &'static str,
+}
+
+/// How much memory can still be taken, or `None` where that is unknown.
+///
+/// Linux: the smaller of `MemAvailable` (`/proc/meminfo`) and what the
+/// process's cgroup and its ancestors allow (cgroup v2: `memory.max` less
+/// `memory.current`, counting the cgroup's page cache, `file` in
+/// `memory.stat`, as available; cgroup v1: `memory.limit_in_bytes` less
+/// `memory.usage_in_bytes`, cache counted likewise). Page cache counts as
+/// available, so data that is cached but not yet locked is part of the
+/// figure. Windows: available physical memory (`GlobalMemoryStatusEx`).
+pub fn available_memory() -> Option<AvailableMemory> {
+  imp::available_memory()
+}
+
+/// The value in KiB of `field` (e.g. `"VmLck:"`, `"MemAvailable:"`) in
+/// the text of `/proc/self/status` or `/proc/meminfo`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn status_kib(text: &str, field: &str) -> Option<u64> {
+  text
+    .lines()
+    .find_map(|l| l.strip_prefix(field))?
+    .split_whitespace()
+    .next()?
+    .parse()
+    .ok()
+}
+
+/// The value of `key` in a cgroup `memory.stat` file (`key value` lines).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn stat_value(text: &str, key: &str) -> Option<u64> {
+  text.lines().find_map(|l| {
+    let (k, v) = l.split_once(' ')?;
+    if k == key {
+      v.trim().parse().ok()
+    } else {
+      None
+    }
+  })
+}
+
+/// What a cgroup with this limit, usage and page cache still allows;
+/// `None` without a limit (`max`, or a v1 limit beyond any real machine).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn cgroup_room(limit: &str, usage: &str, cache: u64) -> Option<u64> {
+  let limit: u64 = limit.trim().parse().ok().filter(|&l| l < 1 << 62)?;
+  let usage: u64 = usage.trim().parse().ok()?;
+  Some(limit.saturating_sub(usage.saturating_sub(cache)))
+}
+
+/// The smallest room left by the memory cgroups of this process and
+/// their ancestors, from the text of `/proc/self/cgroup`, reading the
+/// cgroup files with `read` (relative to `/sys/fs/cgroup`).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn cgroup_available(
+  proc_cgroup: &str,
+  read: &dyn Fn(&str) -> Option<String>,
+) -> Option<u64> {
+  let mut best: Option<u64> = None;
+  let mut take = |v: Option<u64>| {
+    if let Some(v) = v {
+      best = Some(best.map_or(v, |b| b.min(v)));
+    }
+  };
+  // v2: "0::/path"; v1: "N:memory:/path" or "N:a,memory,b:/path".
+  let (root, rel, v2) =
+    match proc_cgroup.lines().find_map(|l| l.strip_prefix("0::")) {
+      Some(rel) => ("", rel, true),
+      None => {
+        let rel = proc_cgroup.lines().find_map(|l| {
+          let mut f = l.splitn(3, ':');
+          let (_, ctl, path) = (f.next()?, f.next()?, f.next()?);
+          ctl.split(',').any(|c| c == "memory").then_some(path)
+        })?;
+        ("memory/", rel, false)
+      }
+    };
+  let mut dir = rel.trim().trim_start_matches('/').to_string();
+  loop {
+    let at = |f: &str| {
+      if dir.is_empty() {
+        format!("{root}{f}")
+      } else {
+        format!("{root}{dir}/{f}")
+      }
+    };
+    if v2 {
+      if let (Some(max), Some(cur)) =
+        (read(&at("memory.max")), read(&at("memory.current")))
+      {
+        let file = read(&at("memory.stat"))
+          .and_then(|s| stat_value(&s, "file"))
+          .unwrap_or(0);
+        take(cgroup_room(&max, &cur, file));
+      }
+    } else if let (Some(max), Some(cur)) = (
+      read(&at("memory.limit_in_bytes")),
+      read(&at("memory.usage_in_bytes")),
+    ) {
+      let cache = read(&at("memory.stat"))
+        .and_then(|s| stat_value(&s, "total_cache"))
+        .unwrap_or(0);
+      take(cgroup_room(&max, &cur, cache));
+    }
+    if dir.is_empty() {
+      break;
+    }
+    match dir.rfind('/') {
+      Some(i) => dir.truncate(i),
+      None => dir.clear(),
+    }
+  }
+  best
+}
+
+/// Makes [`MemoryLock::new`] on Windows skip raising the working set, so
+/// that `VirtualLock` fails for lack of it as it would on a machine short
+/// of memory. For tests of that path only; a no-op elsewhere.
+#[doc(hidden)]
+pub fn skip_working_set_raise_for_tests(skip: bool) {
+  SKIP_WORKING_SET_RAISE.store(skip, Ordering::Relaxed);
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+static SKIP_WORKING_SET_RAISE: std::sync::atomic::AtomicBool =
+  std::sync::atomic::AtomicBool::new(false);
+
 /// `n` bytes for people: `512.0 MiB (536870912 bytes)`.
 pub fn human_bytes(n: u64) -> String {
   const UNITS: [&str; 5] = ["KiB", "MiB", "GiB", "TiB", "PiB"];
@@ -200,7 +355,9 @@ pub(crate) use imp::willneed;
 
 #[cfg(unix)]
 mod imp {
-  use super::{Error, LOCKED, Ordering, Result, human_bytes, span};
+  use super::{
+    Error, LOCKED, Ordering, ResidentPages, Result, human_bytes, span,
+  };
 
   pub(super) fn page_size() -> usize {
     // SAFETY: sysconf has no preconditions and only reads system state.
@@ -228,13 +385,15 @@ mod imp {
   /// of [`WILLNEED_PIECE`]. Returns the first error.
   pub(crate) fn willneed(bytes: &[u8]) -> std::io::Result<()> {
     let (addr, len) = span(bytes);
+    // Whole pages (pages of 256 KiB exist).
+    let piece = WILLNEED_PIECE.next_multiple_of(page_size());
     let mut at = 0;
     let mut first_error = None;
     while at < len {
-      let n = WILLNEED_PIECE.min(len - at);
+      let n = piece.min(len - at);
       // SAFETY: [addr + at, addr + at + n) lies inside the pages holding
-      // `bytes`, all mapped because `bytes` is a live slice (piece and
-      // page sizes are powers of two, so pieces start on page bounds).
+      // `bytes`, all mapped because `bytes` is a live slice (pieces are
+      // whole pages, so they start on page bounds).
       // MADV_WILLNEED never changes page contents.
       let rc = unsafe {
         libc::madvise((addr + at) as *mut libc::c_void, n, libc::MADV_WILLNEED)
@@ -247,15 +406,13 @@ mod imp {
     first_error.map_or(Ok(()), Err)
   }
 
-  pub(super) fn resident_pages(
-    bytes: &[u8],
-    each: &mut dyn FnMut(usize),
-  ) -> Result<()> {
+  pub(super) fn resident_pages(bytes: &[u8]) -> Result<ResidentPages> {
     const CHUNK: usize = 1 << 16;
     let page = page_size();
     let (addr, len) = span(bytes);
     let pages = len / page;
     let mut vec = vec![0u8; pages.min(CHUNK)];
+    let mut r = ResidentPages::default();
     let mut done = 0;
     while done < pages {
       let n = (pages - done).min(CHUNK);
@@ -273,14 +430,18 @@ mod imp {
       if rc != 0 {
         return Err(std::io::Error::last_os_error().into());
       }
-      for (i, v) in vec[..n].iter().enumerate() {
-        if v & 1 != 0 {
-          each(at + i * page);
-        }
+      // Bit 0 of each byte: the page is resident.
+      let v = &vec[..n];
+      r.pages += v.iter().map(|&b| u64::from(b & 1)).sum::<u64>();
+      if done == 0 {
+        r.first = v[0] & 1 != 0;
+      }
+      if done + n == pages {
+        r.last = v[n - 1] & 1 != 0;
       }
       done += n;
     }
-    Ok(())
+    Ok(r)
   }
 
   /// The soft `RLIMIT_MEMLOCK`, or `None` if unlimited or unknown.
@@ -309,12 +470,71 @@ mod imp {
       return Ok(());
     }
     let e = std::io::Error::last_os_error();
+    // Linux marks the range locked before it reads the pages in, and does
+    // not undo that when reading fails (EAGAIN: no memory for the pages,
+    // for example the cgroup's limit; ENOMEM: a page could not be read),
+    // so part of the range may stay locked: unlock all of it.
+    // SAFETY: the same span as above, still mapped; munlock only unpins.
+    let _ = unsafe { libc::munlock(addr as *const libc::c_void, len) };
+    let len = len as u64;
     match e.raw_os_error() {
-      Some(libc::ENOMEM | libc::EPERM | libc::EAGAIN) => {
-        Err(Error::ResourceLimit(limit_message(len as u64, &e)))
+      Some(libc::EAGAIN) => Err(Error::ResourceLimit(memory_message(len, &e))),
+      Some(libc::ENOMEM | libc::EPERM) if over_limit(len) => {
+        Err(Error::ResourceLimit(limit_message(len, &e)))
       }
-      _ => Err(e.into()),
+      _ => Err(
+        std::io::Error::new(
+          e.kind(),
+          format!("locking {} in RAM failed: {e}", human_bytes(len)),
+        )
+        .into(),
+      ),
     }
+  }
+
+  /// Locked memory of this process: what the kernel counts (`VmLck`, on
+  /// Linux) or, where that is unknown, what muninn locked.
+  fn held() -> u64 {
+    let own = LOCKED.load(Ordering::Relaxed);
+    #[cfg(target_os = "linux")]
+    if let Some(kib) = std::fs::read_to_string("/proc/self/status")
+      .ok()
+      .and_then(|s| super::status_kib(&s, "VmLck:"))
+    {
+      return own.max(kib << 10);
+    }
+    own
+  }
+
+  #[cfg(target_os = "linux")]
+  pub(super) fn available_memory() -> Option<super::AvailableMemory> {
+    let read = |p: &str| std::fs::read_to_string(p).ok();
+    let mem = read("/proc/meminfo")
+      .and_then(|m| super::status_kib(&m, "MemAvailable:"))?;
+    let mut best = super::AvailableMemory {
+      bytes: mem << 10,
+      limited_by: "MemAvailable in /proc/meminfo",
+    };
+    let cg = read("/proc/self/cgroup").and_then(|c| {
+      super::cgroup_available(&c, &|f| read(&format!("/sys/fs/cgroup/{f}")))
+    });
+    if let Some(cg) = cg.filter(|&c| c < best.bytes) {
+      best = super::AvailableMemory {
+        bytes: cg,
+        limited_by: "the cgroup's memory limit (memory.max)",
+      };
+    }
+    Some(best)
+  }
+
+  #[cfg(not(target_os = "linux"))]
+  pub(super) fn available_memory() -> Option<super::AvailableMemory> {
+    None
+  }
+
+  /// Whether locking `len` more bytes exceeds `RLIMIT_MEMLOCK`.
+  fn over_limit(len: u64) -> bool {
+    memlock_limit().is_some_and(|l| held() + len > l)
   }
 
   pub(super) fn unlock(addr: usize, len: usize) {
@@ -324,18 +544,30 @@ mod imp {
     LOCKED.fetch_sub(len as u64, Ordering::Relaxed);
   }
 
+  /// The message of a lock refused for lack of memory to hold the pages.
+  fn memory_message(len: u64, e: &std::io::Error) -> String {
+    format!(
+      "locking {} in RAM failed ({e}): there is not enough free memory to \
+       keep it there, in the machine or in this process's cgroup (its \
+       memory.max). This process already has {} locked. Free memory, raise \
+       the cgroup's memory limit (for a container: its memory limit), or \
+       keep less data locked",
+      human_bytes(len),
+      human_bytes(held()),
+    )
+  }
+
   /// The message of a lock refused for lack of `RLIMIT_MEMLOCK`.
   pub(super) fn limit_message(len: u64, e: &std::io::Error) -> String {
-    let held = LOCKED.load(Ordering::Relaxed);
+    let held = held();
     let limit = match memlock_limit() {
       Some(l) => human_bytes(l),
       None => "unlimited".to_string(),
     };
     format!(
       "locking {} in RAM failed ({e}). The limit on memory the process may \
-       lock (RLIMIT_MEMLOCK) is {limit}, and muninn already holds {} \
-       locked in it. Raise \
-       the limit (unlimited is simplest): `ulimit -l unlimited` in the \
+       lock (RLIMIT_MEMLOCK) is {limit}, and it already has {} locked. \
+       Raise the limit (unlimited is simplest): `ulimit -l unlimited` in the \
        shell that starts the program, `LimitMEMLOCK=infinity` in its \
        systemd unit, `--ulimit memlock=-1:-1` for `docker run`, or a \
        `memlock` line in /etc/security/limits.conf; or give the process \
@@ -364,11 +596,14 @@ mod imp {
     PSAPI_WORKING_SET_EX_INFORMATION, QueryWorkingSetEx,
   };
   use windows_sys::Win32::System::SystemInformation::{
-    GetSystemInfo, SYSTEM_INFO,
+    GetSystemInfo, GlobalMemoryStatusEx, MEMORYSTATUSEX, SYSTEM_INFO,
   };
   use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
-  use super::{Error, LOCKED, Ordering, Result, human_bytes, span};
+  use super::{
+    Error, LOCKED, Ordering, ResidentPages, Result, SKIP_WORKING_SET_RAISE,
+    human_bytes, span,
+  };
 
   pub(super) fn page_size() -> usize {
     // SAFETY: SYSTEM_INFO is plain data; GetSystemInfo fills it in.
@@ -394,16 +629,14 @@ mod imp {
     let _ = unsafe { PrefetchVirtualMemory(GetCurrentProcess(), 1, &entry, 0) };
   }
 
-  pub(super) fn resident_pages(
-    bytes: &[u8],
-    each: &mut dyn FnMut(usize),
-  ) -> Result<()> {
+  pub(super) fn resident_pages(bytes: &[u8]) -> Result<ResidentPages> {
     const CHUNK: usize = 4096;
     let page = page_size();
     let (addr, len) = span(bytes);
     let pages = len / page;
     let mut info: Vec<PSAPI_WORKING_SET_EX_INFORMATION> =
       vec![Default::default(); pages.min(CHUNK)];
+    let mut r = ResidentPages::default();
     let mut done = 0;
     while done < pages {
       let n = (pages - done).min(CHUNK);
@@ -420,17 +653,35 @@ mod imp {
       if ok == 0 {
         return Err(std::io::Error::last_os_error().into());
       }
-      for e in &info[..n] {
-        // SAFETY: every bit pattern of the union is a valid usize.
-        let flags = unsafe { e.VirtualAttributes.Flags };
-        // Bit 0: Valid, the page is in the working set.
-        if flags & 1 != 0 {
-          each(e.VirtualAddress as usize);
-        }
+      // Bit 0 of the attributes: Valid, the page is in the working set.
+      // SAFETY: every bit pattern of the union is a valid usize.
+      let valid = |e: &PSAPI_WORKING_SET_EX_INFORMATION| unsafe {
+        e.VirtualAttributes.Flags & 1 != 0
+      };
+      let v = &info[..n];
+      r.pages += v.iter().filter(|e| valid(e)).count() as u64;
+      if done == 0 {
+        r.first = valid(&v[0]);
+      }
+      if done + n == pages {
+        r.last = valid(&v[n - 1]);
       }
       done += n;
     }
-    Ok(())
+    Ok(r)
+  }
+
+  pub(super) fn available_memory() -> Option<super::AvailableMemory> {
+    let mut m: MEMORYSTATUSEX = MEMORYSTATUSEX {
+      dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+      ..Default::default()
+    };
+    // SAFETY: `m` is a valid MEMORYSTATUSEX with its length set.
+    let ok = unsafe { GlobalMemoryStatusEx(&mut m) };
+    (ok != 0).then_some(super::AvailableMemory {
+      bytes: m.ullAvailPhys,
+      limited_by: "available physical memory",
+    })
   }
 
   /// Working-set sizes before muninn raised them, while any lock lives.
@@ -513,15 +764,20 @@ mod imp {
   pub(super) fn lock(addr: usize, len: usize) -> Result<()> {
     let mut base = BASE.lock().unwrap_or_else(|e| e.into_inner());
     let held = LOCKED.load(Ordering::Relaxed) as usize;
-    set_working_set(&mut base, held + len)
-      .map_err(|e| to_error(len as u64, e))?;
+    let raise = !SKIP_WORKING_SET_RAISE.load(Ordering::Relaxed);
+    if raise {
+      set_working_set(&mut base, held + len)
+        .map_err(|e| to_error(len as u64, e))?;
+    }
     // SAFETY: [addr, addr + len) is the page span of a live slice (see
     // `MemoryLock::new`), so it is committed, mapped memory; VirtualLock
     // only pins it.
     let ok = unsafe { VirtualLock(addr as *const core::ffi::c_void, len) };
     if ok == 0 {
       let e = std::io::Error::last_os_error();
-      let _ = set_working_set(&mut base, held);
+      if raise {
+        let _ = set_working_set(&mut base, held);
+      }
       return Err(to_error(len as u64, e));
     }
     LOCKED.fetch_add(len as u64, Ordering::Relaxed);
@@ -556,7 +812,7 @@ mod imp {
 
 #[cfg(not(any(unix, windows)))]
 mod imp {
-  use super::{Error, Result};
+  use super::{Error, ResidentPages, Result};
 
   pub(super) fn page_size() -> usize {
     4096
@@ -564,11 +820,12 @@ mod imp {
 
   pub(super) fn prefetch(_bytes: &[u8]) {}
 
-  pub(super) fn resident_pages(
-    _bytes: &[u8],
-    _each: &mut dyn FnMut(usize),
-  ) -> Result<()> {
-    Ok(())
+  pub(super) fn resident_pages(_bytes: &[u8]) -> Result<ResidentPages> {
+    Ok(ResidentPages::default())
+  }
+
+  pub(super) fn available_memory() -> Option<super::AvailableMemory> {
+    None
   }
 
   pub(super) fn lock(_addr: usize, _len: usize) -> Result<()> {
@@ -612,6 +869,58 @@ mod tests {
     assert_eq!(human_bytes(1023), "1023 bytes");
     assert_eq!(human_bytes(1536), "1.5 KiB (1536 bytes)");
     assert_eq!(human_bytes(512 << 20), "512.0 MiB (536870912 bytes)");
+  }
+
+  #[test]
+  fn proc_and_cgroup_files_parse() {
+    let status = "Name:\tx\nVmLck:\t    1234 kB\nVmRSS:\t 9 kB\n";
+    assert_eq!(status_kib(status, "VmLck:"), Some(1234));
+    assert_eq!(status_kib(status, "VmPin:"), None);
+    let stat = "anon 10\nfile 300\nfile_mapped 7\n";
+    assert_eq!(stat_value(stat, "file"), Some(300));
+    assert_eq!(stat_value(stat, "fil"), None);
+    assert_eq!(cgroup_room("1000\n", "700\n", 300), Some(600));
+    assert_eq!(cgroup_room("max\n", "700\n", 0), None);
+    assert_eq!(cgroup_room("9223372036854771712", "7", 0), None);
+    assert_eq!(cgroup_room("100", "700", 0), Some(0));
+    // v2: the process's cgroup and its ancestors; the smallest room wins.
+    let files: std::collections::HashMap<&str, &str> = [
+      ("a/b/memory.max", "max"),
+      ("a/b/memory.current", "50"),
+      ("a/memory.max", "1000"),
+      ("a/memory.current", "900"),
+      ("a/memory.stat", "anon 1\nfile 400\n"),
+      ("memory.max", "5000"),
+      ("memory.current", "10"),
+    ]
+    .into_iter()
+    .collect();
+    let read = |f: &str| files.get(f).map(|s| s.to_string());
+    assert_eq!(cgroup_available("0::/a/b\n", &read), Some(500));
+    assert_eq!(cgroup_available("0::/\n", &read), Some(4990));
+    assert_eq!(cgroup_available("0::/x\n", &read), Some(4990));
+    // v1, memory among other controllers.
+    let v1: std::collections::HashMap<&str, &str> = [
+      ("memory/docker/c1/memory.limit_in_bytes", "2000"),
+      ("memory/docker/c1/memory.usage_in_bytes", "1500"),
+      ("memory/docker/c1/memory.stat", "cache 9\ntotal_cache 300\n"),
+      ("memory/memory.limit_in_bytes", "9223372036854771712"),
+      ("memory/memory.usage_in_bytes", "1"),
+    ]
+    .into_iter()
+    .collect();
+    let read1 = |f: &str| v1.get(f).map(|s| s.to_string());
+    let pc = "12:cpu,cpuacct:/docker/c1\n4:memory:/docker/c1\n";
+    assert_eq!(cgroup_available(pc, &read1), Some(800));
+    assert_eq!(cgroup_available("1:cpu:/x\n", &read1), None);
+  }
+
+  #[cfg(any(target_os = "linux", windows))]
+  #[test]
+  fn available_memory_is_known_and_plausible() {
+    let a = available_memory().unwrap();
+    assert!(a.bytes > 0, "{a:?}");
+    assert!(a.bytes < 1 << 50, "{a:?}");
   }
 
   /// Heap memory is resident once written, so after `preload` a region
