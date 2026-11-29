@@ -4,6 +4,8 @@ All notable changes to muninn are recorded here, written for people who use muni
 
 ## Unreleased
 
+## 1.1.0 - 2026-11-29
+
 - Several programs can now read the same database at once: `Database::open_read_only` opens it for reading only, alongside any number of other readers, and changes nothing on disk, so it also works on read-only folders, on backups and restored copies, and inside sandboxes that forbid writing. While any reader has the database open, opening it for writing fails with "already open" (the message says that readers have it), and the other way round.
 - Opening can wait for the other side instead of failing at once: `Options::lock_timeout` (for example 10 seconds) makes opening for writing or reading wait up to that long. Waiting is fair: a program waiting to write goes ahead of readers that arrive after it, so a steady stream of readers can no longer keep a writer out.
 - `muninn check` and offline backups now run while other programs have the database open read-only (they still refuse while it is open for writing).
