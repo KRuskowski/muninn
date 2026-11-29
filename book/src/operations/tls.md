@@ -65,19 +65,19 @@ It trusts the certificate authorities of the operating system (on Linux the syst
 
 ## Renewing certificates without a restart
 
-The server reads the certificate and key files again every 5 seconds (`--tls-reload-interval S`; `0` turns the checks off) and, on Linux, whenever it receives SIGHUP. When the files changed and make a working pair, new connections get the new certificate at once; connections already open keep the one they started with. The log says so, with the new fingerprint:
+The server reads the certificate and key files (and the client CA file, see below) again every 5 seconds (`--tls-reload-interval S`, at most 86400; `0` turns the checks off) and, on Linux, whenever it receives SIGHUP. When the files changed and make a working pair, new connections get the new certificate at once; connections already open keep the one they started with. The log says so, with the new fingerprint:
 
 ```text
 INFO TLS certificate reloaded from /etc/muninn/tls/cert.pem (SHA-256 51:0D:...:7E); new connections use it
 ```
 
-**A broken renewal does not take the server down.** If the new files cannot be used (a half-written file, a key that does not belong to the certificate, a missing file), the server logs the problem and keeps serving the previous certificate:
+**A broken renewal does not take the server down.** If the new files cannot be used (a half-written file, a key that does not belong to the certificate, a missing file), the server logs the problem and keeps serving the previous certificate and client CA:
 
 ```text
-ERROR TLS certificate not reloaded, the previous one stays in use: /etc/muninn/tls/cert.pem with key /etc/muninn/tls/key.pem: keys may not be consistent: KeyMismatch
+ERROR TLS files not reloaded, the previous certificate and client CA stay in use: /etc/muninn/tls/cert.pem with key /etc/muninn/tls/key.pem: keys may not be consistent: KeyMismatch
 ```
 
-It tries again as soon as the files change once more, so a renewal tool that writes the key and the certificate one after the other works in either order. Watch for this error in your log monitoring: the old certificate eventually expires.
+The error is repeated at every check until the files work, and the server takes them as soon as they do, so a renewal tool that writes the key and the certificate one after the other works in either order. Watch for this error in your log monitoring: the old certificate eventually expires, and a client CA you meant to replace is still accepted.
 
 Typical setups:
 
@@ -94,8 +94,9 @@ muninn serve --data ./data --addr 0.0.0.0:7700 \
   --tls-cert cert.pem --tls-key key.pem --tls-client-ca clients-ca.pem
 ```
 
-- Every certificate the CA has signed is accepted, so use a CA dedicated to the clients of this server, not one that also signs other certificates. muninn does not check certificate revocation lists: to lock out a client, use short-lived client certificates, or replace the client CA (the file is reloaded like the certificate).
+- Every certificate the CA has signed is accepted, so use a CA dedicated to the clients of this server, not one that also signs other certificates. muninn does not check certificate revocation lists: to lock out a client, use short-lived client certificates, or replace the client CA (see below).
 - Client certificates authenticate every connection, so on a non-loopback address the server starts without an API key. If an API key is set too, it is still required on every request.
+- Browsers send a client certificate installed in them by themselves, also when a page of another site makes them send a request. So without an API key, a request carrying an `Origin` header (which browsers add to cross-site requests) is only served if that origin's host is one of the allowed host names; `--allowed-host '*'` does not change that. Programs such as curl send no `Origin` and are not affected.
 - Refused handshakes are not logged by default, since anything on the network can cause them; with `--log-level debug` the log shows each one and why (for example `TLS handshake with 10.0.0.7:51234: peer sent no certificates`).
 - Health checks need a certificate as well. Tools that cannot present one (a Kubernetes HTTP probe, for example) can check that the port accepts connections instead (`tcpSocket` probe).
 
@@ -115,7 +116,22 @@ muninn backup --server https://localhost:7700 --tls-ca ca.pem \
   --tls-client-cert client.pem --tls-client-key client.key --to /backups/today
 ```
 
-`muninn backup` also takes the client certificate from `MUNINN_TLS_CLIENT_CERT` and `MUNINN_TLS_CLIENT_KEY`.
+`muninn backup` also takes the client certificate from `MUNINN_TLS_CLIENT_CERT` and `MUNINN_TLS_CLIENT_KEY`. When the server refuses it, the command says why: "the server requires a client certificate" (none was sent) or "the server refused the client certificate" (not signed by the server's client CA, or expired).
+
+### Replacing the client CA: locking clients out
+
+The client CA file is reloaded like the certificate. Replace it with a CA that does not sign the clients you want to lock out (for example a new CA whose certificates you give only to the remaining clients), and within one check interval (or at once, with SIGHUP):
+
+- new connections are only accepted with a certificate from the new CA, and
+- connections opened under the previous client CA are closed after the request they are serving, so a client cannot keep using a connection it opened before. Its next connection is refused.
+
+The log confirms it with the fingerprints of the CA certificates now in use:
+
+```text
+INFO TLS client CA reloaded from /etc/muninn/tls/clients-ca.pem (SHA-256 9C:41:...:0B); only client certificates it signs are accepted now, and connections opened under the previous client CA are closed after their current request
+```
+
+Compare the fingerprint with `openssl x509 -in clients-ca.pem -noout -fingerprint -sha256`: the lock-out has taken effect once this line shows the new CA. If an error line appears instead ("TLS files not reloaded, the previous certificate and client CA stay in use"), the new file could not be used and **the previous CA is still accepted**; the error repeats at every check ("TLS files still not usable, ...") until the file is fixed. A broken file never turns client certificates off: the server keeps requiring the previous CA. A new server certificate alone (a renewal) does not close any connection.
 
 ## Timeouts and limits
 

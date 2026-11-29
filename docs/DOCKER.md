@@ -47,7 +47,7 @@ The server keeps its data in the volume `muninn-data`, so it survives removing a
 |---|---|
 | `MUNINN_API_KEY` | required by the default command: every request except `GET /v1/health` must carry `Authorization: Bearer <key>`. |
 | `MUNINN_INSECURE_NO_AUTH` | `1` starts the server without an API key. Anyone who can reach the port can then read and change all data, so only use it when something else (a private network, a reverse proxy with authentication) protects the port. |
-| `MUNINN_ALLOWED_HOSTS` | comma-separated host names clients may use to reach the server, in addition to `localhost`, `127.0.0.1` and `::1` (see below); IPv6 addresses in brackets, e.g. `[fd00::1]`. `--allowed-host` on the command line replaces it. `*` accepts any name; only use it together with an API key. |
+| `MUNINN_ALLOWED_HOSTS` | comma-separated host names clients may use to reach the server, in addition to `localhost`, `127.0.0.1` and `::1` (see below); IPv6 addresses in brackets, e.g. `[fd00::1]`. `--allowed-host` on the command line replaces it. `*` accepts any name; only use it together with an API key (not with client certificates alone). Without an API key, requests from web pages of other sites (carrying an `Origin` header) are refused even with `*`. |
 | `MUNINN_TLS_CERT`, `MUNINN_TLS_KEY` | serve HTTPS with this certificate (full chain) and private key, PEM files mounted into the container (see [HTTPS](#https)). |
 | `MUNINN_TLS_CLIENT_CA` | require client certificates signed by a CA in this PEM file (mutual TLS). Then the server also starts without an API key. |
 | `MUNINN_ISA` | limits which processor features vector comparisons use (`scalar`, `avx2`, `avx512`, `neon`), for troubleshooting. |
