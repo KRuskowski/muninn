@@ -27,7 +27,7 @@
 //! ```
 
 use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -57,6 +57,10 @@ pub(crate) enum ClientErrorKind {
   Tls,
   /// The server's certificate is not signed by a trusted CA.
   Untrusted,
+  /// The server requires a client certificate and none was sent.
+  ClientCertRequired,
+  /// The server refused the client certificate sent.
+  ClientCertRejected,
   /// A timeout ran out.
   Timeout,
   /// Sending or receiving failed, or the response is malformed or too
@@ -235,7 +239,7 @@ impl HttpClient {
     let deadline = self.timeout.map(|t| start + t);
     let connect_by = start + self.connect_timeout;
     let connect_by = deadline.map_or(connect_by, |d| d.min(connect_by));
-    let tcp = connect(&u, connect_by)?;
+    let tcp = connect(&u, connect_by, system_resolver)?;
     let mut io = Timed {
       tcp,
       deadline: Some(connect_by),
@@ -373,8 +377,17 @@ struct Url {
 
 impl Url {
   fn parse(url: &str) -> Result<Url, ClientError> {
-    let bad =
-      |m: &str| ClientError::new(ClientErrorKind::Setup, format!("{url}: {m}"));
+    let bad = |m: &str| {
+      ClientError::new(ClientErrorKind::Setup, format!("{url:?}: {m}"))
+    };
+    // Nothing that could end the request line or a header, or that a
+    // server could read differently.
+    if url.bytes().any(|b| b <= 0x20 || b >= 0x7f) {
+      return Err(bad(
+        "the address contains a space, a control character or a non-ASCII \
+         character (percent-encode them)",
+      ));
+    }
     let (https, rest) = if let Some(r) = url.strip_prefix("https://") {
       (true, r)
     } else if let Some(r) = url.strip_prefix("http://") {
@@ -400,7 +413,13 @@ impl Url {
     }
     let (host, port) = if let Some(r) = authority.strip_prefix('[') {
       let (h, after) = r.split_once(']').ok_or_else(|| bad("unclosed '['"))?;
-      (h, after.strip_prefix(':'))
+      let port = match after {
+        "" => None,
+        a => Some(a.strip_prefix(':').ok_or_else(|| {
+          bad("only a port (\":7700\") may follow an IPv6 address")
+        })?),
+      };
+      (h, port)
     } else {
       match authority.rsplit_once(':') {
         Some((h, p)) => (h, Some(p)),
@@ -410,8 +429,14 @@ impl Url {
     if host.is_empty() {
       return Err(bad("no host in the address"));
     }
+    if !authority.starts_with('[') && host.contains([':', '[', ']']) {
+      return Err(bad("IPv6 addresses go in brackets, e.g. [::1]:7700"));
+    }
     let port = match port {
-      Some(p) => p.parse().map_err(|_| bad("not a valid port"))?,
+      Some(p) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => {
+        p.parse().map_err(|_| bad("not a valid port"))?
+      }
+      Some(_) => return Err(bad("not a valid port")),
       None if https => 443,
       None => 80,
     };
@@ -425,17 +450,69 @@ impl Url {
   }
 }
 
+/// Resolves a host name with the operating system's resolver.
+fn system_resolver(
+  host: String,
+  port: u16,
+) -> std::io::Result<Vec<SocketAddr>> {
+  Ok((host.as_str(), port).to_socket_addrs()?.collect())
+}
+
+/// The addresses of `u`, resolved by `resolve` before `by`. The system
+/// resolver has no timeout of its own, so a name is resolved on a helper
+/// thread, which is abandoned (and finishes by itself) if `by` passes.
+fn resolve(
+  u: &Url,
+  by: Instant,
+  resolve: impl FnOnce(String, u16) -> std::io::Result<Vec<SocketAddr>>
+  + Send
+  + 'static,
+) -> Result<Vec<SocketAddr>, ClientError> {
+  if let Ok(ip) = u.host.parse::<std::net::IpAddr>() {
+    return Ok(vec![SocketAddr::new(ip, u.port)]);
+  }
+  let (tx, rx) = std::sync::mpsc::channel();
+  let (host, port) = (u.host.clone(), u.port);
+  std::thread::Builder::new()
+    .name("muninn-resolve".into())
+    .spawn(move || {
+      let _ = tx.send(resolve(host, port));
+    })
+    .map_err(|e| {
+      ClientError::new(
+        ClientErrorKind::Connect,
+        format!("resolving {}: {e}", u.host),
+      )
+    })?;
+  let left = by.saturating_duration_since(Instant::now());
+  match rx.recv_timeout(left) {
+    Ok(Ok(addrs)) => Ok(addrs),
+    Ok(Err(e)) => Err(ClientError::new(
+      ClientErrorKind::Connect,
+      format!("resolving {}: {e}", u.host),
+    )),
+    Err(_) => Err(ClientError::new(
+      ClientErrorKind::Timeout,
+      format!("resolving {}: no answer in time", u.host),
+    )),
+  }
+}
+
 /// Connects to the first address of `u` that answers before `by`.
-fn connect(u: &Url, by: Instant) -> Result<TcpStream, ClientError> {
+fn connect(
+  u: &Url,
+  by: Instant,
+  resolver: impl FnOnce(String, u16) -> std::io::Result<Vec<SocketAddr>>
+  + Send
+  + 'static,
+) -> Result<TcpStream, ClientError> {
   let fail = |m: String| {
     ClientError::new(
       ClientErrorKind::Connect,
       format!("connecting to {}: {m}", u.authority),
     )
   };
-  let addrs = (u.host.as_str(), u.port)
-    .to_socket_addrs()
-    .map_err(|e| fail(e.to_string()))?;
+  let addrs = resolve(u, by, resolver)?;
   let mut last = None;
   for a in addrs {
     let left = by.saturating_duration_since(Instant::now());
@@ -467,11 +544,54 @@ fn is_timeout(e: &std::io::Error) -> bool {
   matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock)
 }
 
+/// A TLS failure worth explaining: its kind and what it likely means.
+fn tls_hint(e: &std::io::Error) -> Option<(ClientErrorKind, &'static str)> {
+  use rustls::{AlertDescription as A, CertificateError as C, Error as R};
+  let r = e.get_ref()?.downcast_ref::<R>()?;
+  Some(match r {
+    R::InvalidCertificate(C::UnknownIssuer | C::BadSignature) => (
+      ClientErrorKind::Untrusted,
+      "the server's certificate is not signed by a CA this machine trusts \
+       (or the server does not send the intermediate certificates between \
+       its certificate and that CA)",
+    ),
+    R::AlertReceived(A::CertificateRequired) => (
+      ClientErrorKind::ClientCertRequired,
+      "the server requires a client certificate",
+    ),
+    R::AlertReceived(
+      A::BadCertificate
+      | A::UnknownCA
+      | A::CertificateUnknown
+      | A::UnsupportedCertificate
+      | A::CertificateExpired
+      | A::CertificateRevoked
+      | A::AccessDenied,
+    ) => (
+      ClientErrorKind::ClientCertRejected,
+      "the server refused the client certificate (not signed by the CA it \
+       requires, expired, or not usable for clients)",
+    ),
+    R::InvalidMessage(rustls::InvalidMessage::InvalidContentType) => (
+      ClientErrorKind::Tls,
+      "the server did not answer in TLS: is it serving plain http://? Try \
+       an http:// address",
+    ),
+    _ => return None,
+  })
+}
+
 fn io_error(
   u: &Url,
   e: std::io::Error,
   timeout: Option<Duration>,
 ) -> ClientError {
+  if let Some((kind, hint)) = tls_hint(&e) {
+    return ClientError::new(
+      kind,
+      format!("talking to {}: {e}: {hint}", u.authority),
+    );
+  }
   if is_timeout(&e) {
     return ClientError::new(
       ClientErrorKind::Timeout,
@@ -499,26 +619,10 @@ fn tls_error(u: &Url, e: std::io::Error, timeout: Duration) -> ClientError {
       ),
     );
   }
-  let untrusted = e
-    .get_ref()
-    .and_then(|i| i.downcast_ref::<rustls::Error>())
-    .is_some_and(|r| {
-      matches!(
-        r,
-        rustls::Error::InvalidCertificate(
-          rustls::CertificateError::UnknownIssuer
-            | rustls::CertificateError::BadSignature
-        )
-      )
-    });
-  if untrusted {
+  if let Some((kind, hint)) = tls_hint(&e) {
     return ClientError::new(
-      ClientErrorKind::Untrusted,
-      format!(
-        "TLS handshake with {}: {e}: the server's certificate is not signed \
-         by a CA this machine trusts",
-        u.authority
-      ),
+      kind,
+      format!("TLS handshake with {}: {e}: {hint}", u.authority),
     );
   }
   ClientError::new(
@@ -713,15 +817,25 @@ fn read_response(
       body
     }
     Framing::Chunked => {
+      // The framing may add a little to the body: an eighth and 64 KiB.
+      let max_wire = max_body
+        .saturating_add(max_body / 8)
+        .saturating_add(64 << 10);
+      let mut wire = body.len();
       let mut d = Dechunk::default();
       loop {
-        if let Some(out) = d.feed(&body, max_body)? {
+        if wire > max_wire {
+          return Err(ReadError::TooLarge(max_body));
+        }
+        if let Some(out) = d.feed(&mut body, max_body)? {
           break out;
         }
         if eof {
           return Err(ReadError::Malformed("truncated chunked body".into()));
         }
+        let before = body.len();
         fill(&mut body, &mut eof)?;
+        wire += body.len() - before;
       }
     }
   };
@@ -732,49 +846,85 @@ fn read_response(
   })
 }
 
-/// Incremental decoder of a `Transfer-Encoding: chunked` body.
+/// Longest chunk-size line, extensions included.
+const MAX_CHUNK_LINE: usize = 64;
+
+/// Incremental decoder of a `Transfer-Encoding: chunked` body. It
+/// consumes (drains) what it decodes, so the undecoded rest stays small.
 #[derive(Default)]
 struct Dechunk {
-  /// Where the next chunk-size line starts in the raw bytes.
-  pos: usize,
+  /// Bytes of chunk data still to come in the current chunk.
+  data_left: usize,
+  /// Whether the CRLF after a chunk's data is next.
+  crlf_next: bool,
   out: Vec<u8>,
 }
 
 impl Dechunk {
-  /// Decodes what `raw` (everything received so far) completes; returns
-  /// the body once the last chunk has arrived.
+  /// Decodes and removes what the front of `raw` completes; returns the
+  /// body once the last chunk has arrived.
   fn feed(
     &mut self,
-    raw: &[u8],
+    raw: &mut Vec<u8>,
     max_body: usize,
   ) -> Result<Option<Vec<u8>>, ReadError> {
-    loop {
-      let b = &raw[self.pos..];
-      let Some(eol) = b.windows(2).position(|w| w == b"\r\n") else {
-        if b.len() > 1024 {
-          return Err(ReadError::Malformed("malformed chunk size".into()));
+    let bad = |m: &str| ReadError::Malformed(format!("chunked body: {m}"));
+    let mut pos = 0;
+    let r = loop {
+      let b = &raw[pos..];
+      if self.data_left > 0 {
+        let n = self.data_left.min(b.len());
+        if n == 0 {
+          break Ok(None);
         }
-        return Ok(None);
+        self.out.extend_from_slice(&b[..n]);
+        self.data_left -= n;
+        pos += n;
+        continue;
+      }
+      if self.crlf_next {
+        if b.len() < 2 {
+          break Ok(None);
+        }
+        if &b[..2] != b"\r\n" {
+          break Err(bad("chunk data not followed by CRLF"));
+        }
+        self.crlf_next = false;
+        pos += 2;
+        continue;
+      }
+      let window = &b[..b.len().min(MAX_CHUNK_LINE + 2)];
+      let Some(eol) = window.windows(2).position(|w| w == b"\r\n") else {
+        if b.len() >= MAX_CHUNK_LINE + 2 {
+          break Err(bad("chunk-size line too long"));
+        }
+        break Ok(None);
       };
-      let size = std::str::from_utf8(&b[..eol])
-        .ok()
-        .map(|s| s.split(';').next().unwrap_or("").trim())
-        .and_then(|s| usize::from_str_radix(s, 16).ok())
-        .ok_or_else(|| ReadError::Malformed("malformed chunk size".into()))?;
+      let line = &b[..eol];
+      let digits = line.split(|&c| c == b';').next().unwrap_or(&[]);
+      let digits = digits.trim_ascii();
+      if digits.is_empty()
+        || digits.len() > 15
+        || !digits.iter().all(u8::is_ascii_hexdigit)
+      {
+        break Err(bad("malformed chunk size"));
+      }
+      let size = digits.iter().fold(0usize, |n, &c| {
+        (n << 4) | (c as char).to_digit(16).unwrap_or(0) as usize
+      });
+      pos += eol + 2;
       if size == 0 {
         // Trailers are not used; the body is complete.
-        return Ok(Some(std::mem::take(&mut self.out)));
+        break Ok(Some(std::mem::take(&mut self.out)));
       }
       if self.out.len().saturating_add(size) > max_body {
-        return Err(ReadError::TooLarge(max_body));
+        break Err(ReadError::TooLarge(max_body));
       }
-      let data = eol + 2;
-      if b.len() < data + size + 2 {
-        return Ok(None);
-      }
-      self.out.extend_from_slice(&b[data..data + size]);
-      self.pos += data + size + 2;
-    }
+      self.data_left = size;
+      self.crlf_next = true;
+    };
+    raw.drain(..pos);
+    r
   }
 }
 
@@ -811,6 +961,26 @@ mod tests {
       parse(b"HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\nab", 100).is_err()
     );
     assert!(parse(b"HTTP/1.1 200 OK\r\n\r\n5\r\nab", 100).is_ok());
+    let chunked = |body: &str| {
+      let r =
+        format!("HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n{body}");
+      parse(r.as_bytes(), 1000).map(|r| r.body)
+    };
+    assert_eq!(chunked("2;a=b\r\nok\r\n0\r\n\r\n").unwrap(), b"ok");
+    for bad in [
+      "+2\r\nok\r\n0\r\n\r\n",
+      "2\r\nokXX0\r\n\r\n",
+      "-1\r\n",
+      "\r\nok",
+      "ffffffffffffffffff\r\n",
+    ] {
+      assert!(
+        matches!(chunked(bad), Err(ReadError::Malformed(_))),
+        "{bad:?}"
+      );
+    }
+    let long = format!("2;{}\r\nok\r\n0\r\n\r\n", "e".repeat(70));
+    assert!(matches!(chunked(&long), Err(ReadError::Malformed(_))));
     assert!(
       parse(
         b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n5\r\nab",
@@ -831,6 +1001,18 @@ mod tests {
       6\r\n012345\r\n6\r\n678901\r\n0\r\n\r\n";
     assert!(matches!(parse(chunked, 10), Err(ReadError::TooLarge(10))));
     assert_eq!(parse(chunked, 12).unwrap().body, b"012345678901");
+    // Framing counts too: a body of many tiny chunks.
+    let mut tiny =
+      b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+    for _ in 0..40_000 {
+      tiny.extend_from_slice(b"1;ext=padding-padding-padding\r\nx\r\n");
+    }
+    tiny.extend_from_slice(b"0\r\n\r\n");
+    assert!(matches!(
+      parse(&tiny, 100_000),
+      Err(ReadError::TooLarge(100_000))
+    ));
+    assert_eq!(parse(&tiny, 4 << 20).unwrap().body.len(), 40_000);
     let head =
       format!("HTTP/1.1 200 OK\r\nx: {}\r\n\r\n", "a".repeat(MAX_HEAD));
     assert!(matches!(
@@ -855,11 +1037,22 @@ mod tests {
     let u = Url::parse("http://example.com?q").unwrap();
     assert_eq!((u.port, u.target.as_str()), (80, "/?q"));
     assert_eq!(Url::parse("https://example.com").unwrap().port, 443);
+    assert_eq!(Url::parse("http://[::1]/").unwrap().port, 80);
     for bad in [
       "ftp://x",
       "http://",
       "https://u:p@x/",
       "https://user@example.com/",
+      "http://a b/",
+      "http://x/a b",
+      "http://x/\r\nHost: y",
+      "http://x/\u{e9}",
+      "http://x/\u{7f}",
+      "http://[::1]x/",
+      "http://[::1]:/",
+      "http://[::1]:+80/",
+      "http://x:+80/",
+      "http://::1/",
       "http://x:port/",
       "x",
     ] {
@@ -868,54 +1061,7 @@ mod tests {
     }
   }
 
-  /// Test certificates: a CA, a server certificate for 127.0.0.1 and
-  /// localhost, and a client certificate, written to `dir`.
-  struct Pki {
-    ca: PathBuf,
-    cert: PathBuf,
-    key: PathBuf,
-    client_cert: PathBuf,
-    client_key: PathBuf,
-  }
-
-  fn pki(dir: &std::path::Path) -> Pki {
-    use rcgen::{
-      BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair,
-      KeyUsagePurpose,
-    };
-    let mut params = CertificateParams::new(Vec::<String>::new()).unwrap();
-    params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-    params.key_usages = vec![
-      KeyUsagePurpose::KeyCertSign,
-      KeyUsagePurpose::DigitalSignature,
-    ];
-    let ca_key = KeyPair::generate().unwrap();
-    let ca_cert = params.self_signed(&ca_key).unwrap();
-    let issuer = Issuer::new(params, ca_key);
-    let write = |name: &str, text: String| {
-      let p = dir.join(name);
-      std::fs::write(&p, text).unwrap();
-      p
-    };
-    let leaf = |names: &[&str]| {
-      let names: Vec<String> = names.iter().map(|s| s.to_string()).collect();
-      let key = KeyPair::generate().unwrap();
-      let cert = CertificateParams::new(names)
-        .unwrap()
-        .signed_by(&key, &issuer)
-        .unwrap();
-      (cert.pem(), key.serialize_pem())
-    };
-    let (cert, key) = leaf(&["127.0.0.1", "localhost"]);
-    let (client_cert, client_key) = leaf(&["client"]);
-    Pki {
-      ca: write("ca.pem", ca_cert.pem()),
-      cert: write("server.pem", cert),
-      key: write("server.key", key),
-      client_cert: write("client.pem", client_cert),
-      client_key: write("client.key", client_key),
-    }
-  }
+  use crate::tls::test_pki::{Pki, pki};
 
   /// A muninn server on 127.0.0.1 with `tls`, running until dropped.
   struct Server {
@@ -1027,15 +1173,60 @@ mod tests {
       ca: Some(pki.ca.clone()),
       ..Default::default()
     };
-    assert!(
-      get_json(&url, &tls).is_err(),
-      "served without a certificate"
-    );
+    let e = get_json(&url, &tls).expect_err("served without a certificate");
+    assert_eq!(e.kind, ClientErrorKind::ClientCertRequired, "{e}");
+    assert!(e.message.contains("requires a client certificate"), "{e}");
     tls.client_cert = Some(pki.client_cert.clone());
     let e = get_json(&url, &tls).unwrap_err();
     assert_eq!(e.kind, ClientErrorKind::Setup, "a certificate without key");
     tls.client_key = Some(pki.client_key.clone());
     assert_eq!(get_json(&url, &tls).unwrap()["status"], "ok");
+    // A certificate from another CA.
+    let other = s.dir.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let stranger = crate::tls::test_pki::pki(&other);
+    tls.client_cert = Some(stranger.client_cert);
+    tls.client_key = Some(stranger.client_key);
+    let e = get_json(&url, &tls).expect_err("served a stranger");
+    assert_eq!(e.kind, ClientErrorKind::ClientCertRejected, "{e}");
+  }
+
+  /// An https request to a plain HTTP server says what is likely wrong.
+  #[test]
+  fn https_to_a_plain_server_suggests_http() {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let answer = std::thread::spawn(move || {
+      let (mut c, _) = l.accept().unwrap();
+      let mut buf = [0u8; 1024];
+      let _ = c.read(&mut buf);
+      let _ = c.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
+    });
+    let e = HttpClient::new(TlsClientConfig::default())
+      .get_json(&format!("https://{addr}/"), &[])
+      .unwrap_err();
+    assert!(e.message.contains("plain http://"), "{e}");
+    answer.join().unwrap();
+  }
+
+  /// A name that takes too long to resolve gives up at the deadline.
+  #[test]
+  fn name_resolution_is_bounded() {
+    let u = Url::parse("http://slow.example:7700/").unwrap();
+    let t = Instant::now();
+    let slow = |_: String, _: u16| {
+      std::thread::sleep(Duration::from_secs(3));
+      Ok(Vec::new())
+    };
+    let e = connect(&u, t + Duration::from_millis(200), slow).unwrap_err();
+    assert_eq!(e.kind, ClientErrorKind::Timeout, "{e}");
+    assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+    // Addresses skip the resolver.
+    let u = Url::parse("http://127.0.0.1:9/").unwrap();
+    let never = |_: String, _: u16| -> std::io::Result<Vec<SocketAddr>> {
+      panic!("resolved an address")
+    };
+    let _ = connect(&u, Instant::now() + Duration::from_secs(1), never);
   }
 
   /// A server that accepts and never answers: the request gives up at

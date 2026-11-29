@@ -43,7 +43,6 @@ hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = [
   "http1",
   "server",
-  "server-graceful",
   "service",
   "tokio",
 ] }

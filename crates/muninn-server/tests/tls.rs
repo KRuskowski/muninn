@@ -20,6 +20,18 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use serde_json::Value;
 
+/// Options for every database a test opens. A child process that another
+/// test starts at the same moment inherits a copy of the directory lock
+/// of a database open here until it has exec'd its program, which may be
+/// just after the database was closed; reopening the directory then would
+/// find it "already locked". Waiting a few seconds for the lock rides that
+/// out (as in ops.rs).
+fn opts() -> Options {
+  Options::default()
+    .auto_compact(false)
+    .lock_timeout(Duration::from_secs(10))
+}
+
 struct Server {
   addr: SocketAddr,
   db: Option<Arc<Database>>,
@@ -30,8 +42,7 @@ struct Server {
 
 impl Server {
   fn start(dir: &Path, cfg: ServerConfig) -> Server {
-    let opts = Options::default().auto_compact(false);
-    let db = Arc::new(Database::open(dir, opts).unwrap());
+    let db = Arc::new(Database::open(dir, opts()).unwrap());
     let rt = tokio::runtime::Builder::new_multi_thread()
       .worker_threads(2)
       .enable_all()
@@ -131,6 +142,7 @@ fn client_config(ca: &str, client: Option<&Leaf>) -> Arc<rustls::ClientConfig> {
 
 /// An HTTPS response: status, JSON body, the server's certificate (DER),
 /// and whether the server ended the connection with close_notify.
+#[derive(Debug)]
 struct Reply {
   status: u16,
   body: Value,
@@ -328,8 +340,7 @@ fn certificates_are_verified_and_checked_at_start() {
   );
   let other = client_config(&Ca::new("another CA").pem, None);
   let e = https(s.addr, &other, "GET", "/v1/health", &[], None)
-    .err()
-    .expect("a client trusting another CA accepted the server");
+    .expect_err("a client trusting another CA accepted the server");
   assert!(e.contains("UnknownIssuer"), "{e}");
   drop(s);
   // A key of another certificate, and a missing file.
@@ -340,9 +351,8 @@ fn certificates_are_verified_and_checked_at_start() {
     (&p.cert, &dir.path().join("missing.key"), "missing.key"),
     (&wrong_key, &p.key, "no certificate"),
   ] {
-    let db = Arc::new(
-      Database::open(dir.path().join("data2"), Options::default()).unwrap(),
-    );
+    let db =
+      Arc::new(Database::open(dir.path().join("data2"), opts()).unwrap());
     let cfg = ServerConfig::default().tls(Some(TlsConfig::new(cert, key)));
     // Fails at once; serving would end only after the 2 s.
     let e = rt
@@ -407,24 +417,241 @@ fn client_certificates_are_required_with_a_client_ca() {
   );
   let none = client_config(&p.ca.pem, None);
   let e = https(s.addr, &none, "GET", "/v1/health", &[], None)
-    .err()
-    .expect("served a client without a certificate");
-  assert!(
-    e.contains("CertificateRequired") || e.contains("alert"),
-    "{e}"
-  );
+    .expect_err("served a client without a certificate");
+  assert!(e.contains("CertificateRequired"), "{e}");
+  // The client learns why also when it already sent a large request (TLS
+  // 1.3 clients send it before the server checked their certificate):
+  // the server reads it instead of resetting the connection.
+  let big = format!(r#"{{"text": "{}"}}"#, "x".repeat(512 << 10));
+  for _ in 0..5 {
+    let e = https(s.addr, &none, "POST", "/v1/stats", &[], Some(&big))
+      .expect_err("served a client without a certificate");
+    assert!(e.contains("CertificateRequired"), "{e}");
+  }
   let stranger = Ca::new("stranger CA").client("intruder");
   let wrong = client_config(&p.ca.pem, Some(&stranger));
   let e = https(s.addr, &wrong, "GET", "/v1/health", &[], None)
-    .err()
-    .expect("served a client certificate from another CA");
-  assert!(e.contains("UnknownCA") || e.contains("alert"), "{e}");
+    .expect_err("served a client certificate from another CA");
+  assert!(e.contains("UnknownCA"), "{e}");
   // The server's own CA did not sign client certificates.
   let mixed = client_config(&p.ca.pem, Some(&p.ca.client("server-ca")));
-  assert!(https(s.addr, &mixed, "GET", "/v1/health", &[], None).is_err());
+  let e = https(s.addr, &mixed, "GET", "/v1/health", &[], None)
+    .expect_err("served a client certificate from the server's CA");
+  assert!(e.contains("UnknownCA"), "{e}");
   let good = client_config(&p.ca.pem, Some(&clients.client("backup-job")));
   let r = https(s.addr, &good, "GET", "/v1/stats", &[], None).unwrap();
   assert_eq!(r.status, 200, "{}", r.body);
+}
+
+/// An HTTPS connection kept open for several requests.
+struct KeepAlive(rustls::StreamOwned<rustls::ClientConnection, TcpStream>);
+
+impl KeepAlive {
+  fn open(addr: SocketAddr, config: &Arc<rustls::ClientConfig>) -> KeepAlive {
+    let tcp = TcpStream::connect(addr).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let name = ServerName::try_from("localhost").unwrap();
+    let conn = rustls::ClientConnection::new(config.clone(), name).unwrap();
+    KeepAlive(rustls::StreamOwned::new(conn, tcp))
+  }
+
+  /// `GET path` on this connection; the status, or why it failed.
+  fn get(&mut self, path: &str) -> Result<u16, String> {
+    let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+    self
+      .0
+      .write_all(req.as_bytes())
+      .map_err(|e| e.to_string())?;
+    self.0.flush().map_err(|e| e.to_string())?;
+    let mut head = Vec::new();
+    let mut b = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+      match self.0.read(&mut b) {
+        Ok(0) => return Err("closed".into()),
+        Ok(_) => head.push(b[0]),
+        Err(e) => return Err(e.to_string()),
+      }
+    }
+    let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+    let len: usize = head
+      .split("content-length:")
+      .nth(1)
+      .and_then(|r| r.split("\r\n").next())
+      .and_then(|v| v.trim().parse().ok())
+      .unwrap_or(0);
+    let mut body = vec![0u8; len];
+    self.0.read_exact(&mut body).map_err(|e| e.to_string())?;
+    head
+      .split(' ')
+      .nth(1)
+      .and_then(|c| c.parse().ok())
+      .ok_or_else(|| format!("bad response: {head}"))
+  }
+
+  /// Whether the server closes this idle connection within `secs`.
+  fn closed_within(&mut self, secs: u64) -> bool {
+    let tcp = self.0.get_ref();
+    tcp
+      .set_read_timeout(Some(Duration::from_secs(secs)))
+      .unwrap();
+    let mut b = [0u8; 1];
+    match self.0.read(&mut b) {
+      Ok(0) => true,
+      Ok(_) => false,
+      Err(e) => {
+        !matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+      }
+    }
+  }
+}
+
+/// Replacing the client CA locks out the clients it no longer signs: new
+/// connections are refused and open ones are closed. A broken
+/// replacement keeps the previous requirement (never none).
+#[test]
+fn replacing_the_client_ca_locks_out_its_clients() {
+  let dir = TestDir::new("tls-rotate");
+  let p = pki(dir.path());
+  let old_ca = Ca::new("old client CA");
+  let ca_file = old_ca.write(dir.path(), "clients.pem");
+  let s = Server::start(
+    &dir.path().join("data"),
+    ServerConfig::default().tls(Some(
+      TlsConfig::new(&p.cert, &p.key)
+        .client_ca(Some(ca_file.clone()))
+        .reload_interval(Duration::from_millis(100)),
+    )),
+  );
+  let old = client_config(&p.ca.pem, Some(&old_ca.client("old-job")));
+  let mut kept = KeepAlive::open(s.addr, &old);
+  assert_eq!(kept.get("/v1/health"), Ok(200));
+  assert_eq!(kept.get("/v1/health"), Ok(200), "not kept alive");
+  let new_ca = Ca::new("new client CA");
+  new_ca.write(dir.path(), "clients.pem");
+  assert!(
+    eventually(5, || https(s.addr, &old, "GET", "/v1/health", &[], None)
+      .is_err_and(|e| e.contains("UnknownCA"))),
+    "the old client CA is still accepted on new connections"
+  );
+  assert!(
+    kept.closed_within(5),
+    "the connection of a locked-out client stayed open"
+  );
+  let new = client_config(&p.ca.pem, Some(&new_ca.client("new-job")));
+  let r = https(s.addr, &new, "GET", "/v1/health", &[], None).unwrap();
+  assert_eq!(r.status, 200);
+  // A half-written replacement: the new CA stays required.
+  std::fs::write(&ca_file, "-----BEGIN CERT").unwrap();
+  std::thread::sleep(Duration::from_millis(400));
+  let none = client_config(&p.ca.pem, None);
+  let e = https(s.addr, &none, "GET", "/v1/health", &[], None)
+    .expect_err("a broken client CA file let clients without certificates in");
+  assert!(e.contains("CertificateRequired"), "{e}");
+  let e = https(s.addr, &old, "GET", "/v1/health", &[], None).unwrap_err();
+  assert!(e.contains("UnknownCA"), "{e}");
+  let r = https(s.addr, &new, "GET", "/v1/health", &[], None).unwrap();
+  assert_eq!(r.status, 200);
+}
+
+/// Browsers send client certificates by themselves, so without an API
+/// key a page of another site must not reach the server through a
+/// visitor's browser, even with `--allowed-host '*'`; clients that send
+/// no Origin (curl, programs) are not affected.
+#[test]
+fn without_an_api_key_other_sites_are_refused_even_with_any_host() {
+  let dir = TestDir::new("tls-csrf");
+  let p = pki(dir.path());
+  let clients = Ca::new("client CA");
+  let ca_file = clients.write(dir.path(), "clients.pem");
+  let tls = TlsConfig::new(&p.cert, &p.key).client_ca(Some(ca_file));
+  let good = client_config(&p.ca.pem, Some(&clients.client("browser")));
+  let s = Server::start(
+    &dir.path().join("data"),
+    ServerConfig::default()
+      .allow_host("*")
+      .tls(Some(tls.clone())),
+  );
+  let body = Some(r#"{"text_fields": ["t"]}"#);
+  let put = https(s.addr, &good, "PUT", "/v1/collections/c", &[], body);
+  assert_eq!(put.unwrap().status, 201);
+  let flush = |headers: &[(&str, &str)]| {
+    https(
+      s.addr,
+      &good,
+      "POST",
+      "/v1/collections/c/flush",
+      headers,
+      None,
+    )
+    .unwrap()
+  };
+  let r = flush(&[("Origin", "https://evil.example")]);
+  assert_eq!(r.status, 403, "{}", r.body);
+  assert_eq!(r.body["error"]["code"], "forbidden");
+  assert_eq!(flush(&[("Origin", "null")]).status, 403);
+  // No Origin, or a listed one: served; any Host is still accepted.
+  assert_eq!(flush(&[]).status, 200);
+  assert_eq!(flush(&[("Host", "any.example")]).status, 200);
+  assert_eq!(flush(&[("Origin", "https://localhost:7700")]).status, 200);
+  drop(s);
+  // With an API key, `*` also covers Origin, as before.
+  let s = Server::start(
+    &dir.path().join("data"),
+    ServerConfig::default()
+      .allow_host("*")
+      .api_key(Some("k3y".into()))
+      .tls(Some(tls)),
+  );
+  let key = ("Authorization", "Bearer k3y");
+  let origin = ("Origin", "https://app.example");
+  let r = https(
+    s.addr,
+    &good,
+    "POST",
+    "/v1/collections/c/flush",
+    &[key, origin],
+    None,
+  );
+  assert_eq!(r.unwrap().status, 200);
+}
+
+/// A reload interval too long to represent turns the checks off instead
+/// of failing; the command line takes at most a day.
+#[test]
+fn a_huge_reload_interval_turns_the_checks_off() {
+  let dir = TestDir::new("tls-interval");
+  let p = pki(dir.path());
+  let s = Server::start(
+    &dir.path().join("data"),
+    ServerConfig::default().tls(Some(
+      TlsConfig::new(&p.cert, &p.key).reload_interval(Duration::MAX),
+    )),
+  );
+  let cfg = client_config(&p.ca.pem, None);
+  assert_eq!(served_cert(s.addr, &cfg), p.leaf.der);
+  drop(s);
+  let data = dir.path().join("data2");
+  // A server that starts anyway is killed when `s` is dropped.
+  let mut s = ServeProcess::start(
+    &[
+      "--data",
+      data.to_str().unwrap(),
+      "--addr",
+      "127.0.0.1:0",
+      "--tls-cert",
+      p.cert.to_str().unwrap(),
+      "--tls-key",
+      p.key.to_str().unwrap(),
+      "--tls-reload-interval",
+      "18446744073709551615",
+    ],
+    &[],
+  );
+  let log = s
+    .wait_for("listening on")
+    .expect_err("started with a reload interval over a day");
+  assert!(log.contains("0..=86400"), "{log}");
+  assert_eq!(s.child.wait().unwrap().code(), Some(2), "{log}");
 }
 
 /// Changed certificate files are picked up by new connections; a broken
@@ -635,7 +862,7 @@ fn backup_command_talks_https() {
   let backups = dir.path().join("backups");
   std::fs::create_dir_all(&backups).unwrap();
   {
-    let db = Database::open(&data, Options::default()).unwrap();
+    let db = Database::open(&data, opts()).unwrap();
     let c = db
       .create_collection("docs", muninn::Schema::text(["t"]))
       .unwrap();
@@ -695,6 +922,7 @@ fn backup_command_talks_https() {
     err.contains("not signed by a CA this machine trusts"),
     "{err}"
   );
+  assert!(err.contains("intermediate certificates"), "{err}");
   assert!(err.contains("--tls-ca"), "{err}");
   // http:// to the HTTPS port.
   let plain = format!("http://127.0.0.1:{}", s.addr.port());
@@ -703,6 +931,12 @@ fn backup_command_talks_https() {
   let err = text(&o);
   assert!(err.contains("(400)") && err.contains("https://"), "{err}");
   assert!(!backups.join("b4").exists() && !backups.join("b5").exists());
+  // https:// to a plain HTTP server.
+  let plain = Server::start(&dir.path().join("plain"), ServerConfig::default());
+  let url = format!("https://127.0.0.1:{}", plain.addr.port());
+  let o = muninn(&["backup", "--server", &url, "--to", &to("b6")], &key);
+  assert!(!o.status.success());
+  assert!(text(&o).contains("plain http://"), "{}", text(&o));
 }
 
 /// `muninn backup` presents a client certificate to a server that
@@ -743,6 +977,35 @@ fn backup_command_presents_a_client_certificate() {
   assert!(
     !o.status.success(),
     "backed up without a client certificate"
+  );
+  let err = text(&o);
+  assert!(err.contains("requires a client certificate"), "{err}");
+  assert!(err.contains("--tls-client-cert"), "{err}");
+  let (sc, sk) = Ca::new("stranger CA").client("x").write(dir.path(), "x");
+  let o = muninn(
+    &[
+      "backup",
+      "--server",
+      &url,
+      "--tls-ca",
+      ca,
+      "--tls-client-cert",
+      sc.to_str().unwrap(),
+      "--tls-client-key",
+      sk.to_str().unwrap(),
+      "--to",
+      &to("b0"),
+    ],
+    &[],
+  );
+  assert!(
+    !o.status.success(),
+    "backed up with a stranger's certificate"
+  );
+  assert!(
+    text(&o).contains("refused the client certificate"),
+    "{}",
+    text(&o)
   );
   let o = muninn(
     &[
@@ -907,26 +1170,50 @@ fn serve_command_serves_https() {
 fn client_certificates_count_as_authentication_on_public_addresses() {
   let dir = TestDir::new("tls-public");
   let p = pki(dir.path());
-  let clients = Ca::new("client CA").write(dir.path(), "clients.pem");
+  let clients = Ca::new("client CA");
+  let clients_file = clients.write(dir.path(), "clients.pem");
   let data = dir.path().join("data");
-  let serve = |extra: &[&str]| {
-    let mut args = vec!["--data", data.to_str().unwrap()];
-    args.extend(["--addr", "0.0.0.0:0", "--durability", "none"]);
-    args.extend(["--tls-cert", p.cert.to_str().unwrap()]);
-    args.extend(["--tls-key", p.key.to_str().unwrap()]);
-    args.extend(extra);
-    let mut s = ServeProcess::start(&args, &[]);
-    // The certificate is logged after the address.
-    let r = s.wait_for("SHA-256").map(|_| s.log.clone());
-    drop(s);
-    r
+  let args = |extra: &[&'static str]| {
+    let mut a: Vec<String> = ["--data", data.to_str().unwrap()]
+      .iter()
+      .map(|s| s.to_string())
+      .collect();
+    for x in ["--addr", "0.0.0.0:0", "--durability", "none"] {
+      a.push(x.into());
+    }
+    a.extend(["--tls-cert".into(), p.cert.to_str().unwrap().into()]);
+    a.extend(["--tls-key".into(), p.key.to_str().unwrap().into()]);
+    a.extend(extra.iter().map(|s| s.to_string()));
+    a
   };
-  let log = serve(&[]).expect_err("listened without authentication");
-  assert!(!log.contains("listening on"), "{log}");
+  let a = args(&[]);
+  let a: Vec<&str> = a.iter().map(String::as_str).collect();
+  let mut s = ServeProcess::start(&a, &[]);
+  let log = s
+    .wait_for("listening on")
+    .expect_err("listened without auth");
   assert!(log.contains("refusing to listen on 0.0.0.0:0"), "{log}");
   assert!(log.contains("--tls-client-ca"), "{log}");
-  let log = serve(&["--tls-client-ca", clients.to_str().unwrap()]).unwrap();
-  assert!(log.contains("listening on https://"), "{log}");
-  assert!(log.contains("client certificates signed by"), "{log}");
-  assert!(!log.contains("without an API key"), "{log}");
+  drop(s);
+  let mut a = args(&[]);
+  a.extend([
+    "--tls-client-ca".into(),
+    clients_file.to_str().unwrap().into(),
+  ]);
+  let a: Vec<&str> = a.iter().map(String::as_str).collect();
+  let mut s = ServeProcess::start(&a, &[]);
+  let line = s.wait_for("listening on https://").unwrap();
+  let port: u16 = line.rsplit(':').next().unwrap().trim().parse().unwrap();
+  let line = s.wait_for("SHA-256").unwrap();
+  assert!(line.contains("client certificates signed by"), "{line}");
+  assert!(!s.log.contains("without an API key"), "{}", s.log);
+  // It really requires the certificate.
+  let addr = SocketAddr::from(([127, 0, 0, 1], port));
+  let none = client_config(&p.ca.pem, None);
+  let e = https(addr, &none, "GET", "/v1/stats", &[], None)
+    .expect_err("served a client without a certificate");
+  assert!(e.contains("CertificateRequired"), "{e}");
+  let good = client_config(&p.ca.pem, Some(&clients.client("job")));
+  let r = https(addr, &good, "GET", "/v1/stats", &[], None).unwrap();
+  assert_eq!(r.status, 200, "{}", r.body);
 }

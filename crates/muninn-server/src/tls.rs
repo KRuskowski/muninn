@@ -9,7 +9,10 @@
 //! that matches the certificate, parseable PEM); otherwise the error is
 //! logged and the previous certificate stays in use, so a renewal that
 //! went wrong, or a file caught half written, never takes the server
-//! down. New connections get the new certificate; open ones keep theirs.
+//! down. New connections get the new certificate; open ones keep theirs,
+//! except when the client CA changed: connections accepted under the
+//! previous client CA are then closed after their current request, so
+//! replacing the client CA locks out the clients it no longer signs.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
@@ -169,6 +172,17 @@ impl Files {
     })
   }
 
+  /// A digest of the client CA file, if one is configured.
+  fn ca_digest(&self) -> Option<[u8; 32]> {
+    self.client_ca.as_ref().map(|b| {
+      let mut out = [0u8; 32];
+      out.copy_from_slice(
+        ring::digest::digest(&ring::digest::SHA256, b).as_ref(),
+      );
+      out
+    })
+  }
+
   /// A digest of all three, to notice changes without keeping a copy of
   /// the private key.
   fn digest(&self) -> [u8; 32] {
@@ -187,12 +201,9 @@ impl Files {
     out
   }
 
-  /// The server configuration these files make, and the fingerprint of
-  /// the certificate.
-  fn build(
-    &self,
-    cfg: &TlsConfig,
-  ) -> Result<(rustls::ServerConfig, String), String> {
+  /// The server configuration these files make, the fingerprint of the
+  /// certificate, and those of the client CA certificates (if any).
+  fn build(&self, cfg: &TlsConfig) -> Result<Built, String> {
     let chain = parse_certs(&self.cert, &cfg.cert)?;
     let key = parse_key(&self.key, &cfg.key)?;
     let fp = fingerprint(&chain[0]);
@@ -200,10 +211,12 @@ impl Files {
     let builder = rustls::ServerConfig::builder_with_provider(provider.clone())
       .with_safe_default_protocol_versions()
       .map_err(|e| format!("TLS setup: {e}"))?;
+    let mut ca_fps = Vec::new();
     let builder = match (&self.client_ca, &cfg.client_ca) {
       (Some(bytes), Some(path)) => {
         let mut roots = rustls::RootCertStore::empty();
         for c in parse_certs(bytes, path)? {
+          ca_fps.push(fingerprint(&c));
           roots.add(c).map_err(|e| {
             format!("{}: unusable CA certificate: {e}", path.display())
           })?;
@@ -216,14 +229,46 @@ impl Files {
         .map_err(|e| format!("{}: {e}", path.display()))?;
         builder.with_client_cert_verifier(verifier)
       }
-      _ => builder.with_no_client_auth(),
+      (None, None) => builder.with_no_client_auth(),
+      // Never without client certificates when a client CA is configured.
+      _ => {
+        return Err(
+          "internal error: the client CA file and its contents disagree".into(),
+        );
+      }
     };
     let mut config = builder.with_single_cert(chain, key).map_err(|e| {
       format!("{} with key {}: {e}", cfg.cert.display(), cfg.key.display())
     })?;
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok((config, fp))
+    Ok(Built { config, fp, ca_fps })
   }
+}
+
+/// What [`Files::build`] makes.
+struct Built {
+  config: rustls::ServerConfig,
+  /// SHA-256 of the server certificate.
+  fp: String,
+  /// SHA-256 of each client CA certificate (empty without client CA).
+  ca_fps: Vec<String>,
+}
+
+/// The configuration new connections get, and the client CA generation
+/// it belongs to.
+struct Current {
+  config: Arc<rustls::ServerConfig>,
+  generation: u64,
+}
+
+/// What the last (re)load attempt saw.
+struct Last {
+  /// Digest of the files, or the error reading them.
+  files: Result<[u8; 32], String>,
+  /// Digest of the client CA in use.
+  ca: Option<[u8; 32]>,
+  /// Why the files seen last are not in use, if they are not.
+  error: Option<String>,
 }
 
 /// The outcome of [`Tls::reload`].
@@ -233,17 +278,24 @@ pub(crate) enum Reload {
   Unchanged,
   /// A new configuration is in use.
   Reloaded,
-  /// The files changed but do not work; the previous configuration stays.
+  /// The files do not work (changed or not since the last attempt); the
+  /// previous configuration stays.
   Failed,
 }
 
-/// The server's TLS state: the configuration new connections use, and
-/// what the files held at the last (re)load.
+/// The server's TLS state: the configuration new connections use, the
+/// client CA generation, and what the files held at the last (re)load.
+///
+/// The generation goes up whenever a reload installs a different client
+/// CA. Each connection remembers the generation it was accepted under
+/// and is closed (after its current request) once the generation moves
+/// on, so replacing the client CA locks out clients whose certificates
+/// it no longer signs, also on connections they keep open.
 pub(crate) struct Tls {
   cfg: TlsConfig,
-  current: RwLock<Arc<rustls::ServerConfig>>,
-  /// Digest of the files at the last attempt, or the error reading them.
-  last: Mutex<Result<[u8; 32], String>>,
+  current: RwLock<Current>,
+  generation: tokio::sync::watch::Sender<u64>,
+  last: Mutex<Last>,
 }
 
 impl Tls {
@@ -257,32 +309,54 @@ impl Tls {
   /// naming the file at fault.
   pub(crate) fn load(cfg: TlsConfig) -> Result<Tls, String> {
     let files = Files::read(&cfg)?;
-    let (config, fp) = files.build(&cfg)?;
+    let built = files.build(&cfg)?;
     tracing::info!(
-      "TLS certificate {} (SHA-256 {fp}){}",
+      "TLS certificate {} (SHA-256 {}){}",
       cfg.cert.display(),
+      built.fp,
       match &cfg.client_ca {
-        Some(ca) =>
-          format!("; client certificates signed by {} required", ca.display()),
+        Some(ca) => format!(
+          "; client certificates signed by {} (SHA-256 {}) required",
+          ca.display(),
+          built.ca_fps.join(", ")
+        ),
         None => String::new(),
       }
     );
     Ok(Tls {
-      current: RwLock::new(Arc::new(config)),
-      last: Mutex::new(Ok(files.digest())),
+      current: RwLock::new(Current {
+        config: Arc::new(built.config),
+        generation: 0,
+      }),
+      generation: tokio::sync::watch::Sender::new(0),
+      last: Mutex::new(Last {
+        files: Ok(files.digest()),
+        ca: files.ca_digest(),
+        error: None,
+      }),
       cfg,
     })
   }
 
-  /// An acceptor with the current configuration.
-  pub(crate) fn acceptor(&self) -> TlsAcceptor {
-    TlsAcceptor::from(
-      self
-        .current
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone(),
-    )
+  /// An acceptor with the current configuration, and the client CA
+  /// generation it belongs to.
+  pub(crate) fn acceptor(&self) -> (TlsAcceptor, u64) {
+    let cur = self.current.read().unwrap_or_else(|e| e.into_inner());
+    (TlsAcceptor::from(cur.config.clone()), cur.generation)
+  }
+
+  /// Completes once the client CA generation is no longer `generation`
+  /// (never, if the server stops first).
+  pub(crate) fn superseded(
+    &self,
+    generation: u64,
+  ) -> impl std::future::Future<Output = ()> + Send + 'static {
+    let mut rx = self.generation.subscribe();
+    async move {
+      if rx.wait_for(|g| *g != generation).await.is_err() {
+        std::future::pending::<()>().await;
+      }
+    }
   }
 
   pub(crate) fn handshake_timeout(&self) -> Duration {
@@ -291,32 +365,72 @@ impl Tls {
 
   /// Reads the files again and installs what they hold if they changed
   /// since the last attempt (or `force`) and make a working
-  /// configuration. Logs the outcome. Blocking (file I/O).
+  /// configuration. Logs the outcome; files that do not work are logged
+  /// as an error at every call until they are fixed. Blocking (file I/O).
   pub(crate) fn reload(&self, force: bool) -> Reload {
     let files = Files::read(&self.cfg);
     let seen = files.as_ref().map(Files::digest).map_err(Clone::clone);
-    {
-      let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
-      if !force && *last == seen {
-        return Reload::Unchanged;
-      }
-      *last = seen;
+    let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+    if !force && last.files == seen {
+      return match &last.error {
+        None => Reload::Unchanged,
+        Some(e) => {
+          tracing::error!(
+            "TLS files still not usable, the previous certificate and \
+             client CA stay in use: {e}"
+          );
+          Reload::Failed
+        }
+      };
     }
-    match files.and_then(|f| f.build(&self.cfg)) {
-      Ok((config, fp)) => {
-        *self.current.write().unwrap_or_else(|e| e.into_inner()) =
-          Arc::new(config);
+    last.files = seen;
+    let built = files.and_then(|f| {
+      let b = f.build(&self.cfg)?;
+      Ok((b, f.ca_digest()))
+    });
+    match built {
+      Ok((b, ca)) => {
+        let ca_changed = ca != last.ca;
+        let generation = {
+          let mut cur = self.current.write().unwrap_or_else(|e| e.into_inner());
+          cur.config = Arc::new(b.config);
+          if ca_changed {
+            cur.generation += 1;
+          }
+          cur.generation
+        };
+        last.ca = ca;
+        last.error = None;
         tracing::info!(
-          "TLS certificate reloaded from {} (SHA-256 {fp}); new connections \
+          "TLS certificate reloaded from {} (SHA-256 {}); new connections \
            use it",
-          self.cfg.cert.display()
+          self.cfg.cert.display(),
+          b.fp
         );
+        if ca_changed {
+          self.generation.send_replace(generation);
+          tracing::info!(
+            "TLS client CA reloaded from {} (SHA-256 {}); only client \
+             certificates it signs are accepted now, and connections opened \
+             under the previous client CA are closed after their current \
+             request",
+            self
+              .cfg
+              .client_ca
+              .as_deref()
+              .unwrap_or(Path::new(""))
+              .display(),
+            b.ca_fps.join(", ")
+          );
+        }
         Reload::Reloaded
       }
       Err(e) => {
         tracing::error!(
-          "TLS certificate not reloaded, the previous one stays in use: {e}"
+          "TLS files not reloaded, the previous certificate and client CA \
+           stay in use: {e}"
         );
+        last.error = Some(e);
         Reload::Failed
       }
     }
@@ -340,9 +454,10 @@ impl Tls {
       }
     };
     let every = self.cfg.reload_interval;
-    let mut tick = (!every.is_zero()).then(|| {
-      let mut t =
-        tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+    // An interval too long to represent means no checks.
+    let first = tokio::time::Instant::now().checked_add(every);
+    let mut tick = first.filter(|_| !every.is_zero()).map(|first| {
+      let mut t = tokio::time::interval_at(first, every);
       t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
       t
     });
@@ -392,11 +507,14 @@ pub(crate) enum Accepted {
   Plain(LingerStream),
   /// Neither: closed without an answer.
   Other,
+  /// The handshake failed; close it with [`close_failed`], so the client
+  /// receives the alert that says why.
+  Failed(std::io::Error, LingerStream),
 }
 
 /// Waits for the client's first byte, then completes the TLS handshake,
 /// unless the client speaks plain HTTP. Callers bound it with the
-/// handshake timeout.
+/// handshake timeout. Fails only if peeking fails.
 pub(crate) async fn accept(
   acceptor: TlsAcceptor,
   io: LingerStream,
@@ -414,7 +532,21 @@ pub(crate) async fn accept(
       Accepted::Other
     });
   }
-  Ok(Accepted::Tls(Box::new(acceptor.accept(io).await?)))
+  // The alert describing a failure is already written when this returns.
+  Ok(match acceptor.accept(io).into_fallible().await {
+    Ok(stream) => Accepted::Tls(Box::new(stream)),
+    Err((e, io)) => Accepted::Failed(e, io),
+  })
+}
+
+/// Closes a connection whose handshake failed: shuts down the sending
+/// side after the alert and reads what the client still sends for a
+/// moment (see `linger.rs`). Closing at once with unread client data
+/// (a TLS 1.3 client sends its request before it learns that its
+/// certificate was refused) would reset the connection, and the client
+/// would see "connection reset" instead of the server's reason.
+pub(crate) async fn close_failed(mut io: LingerStream) {
+  let _ = tokio::time::timeout(Duration::from_secs(5), io.shutdown()).await;
 }
 
 /// Answers a plain HTTP request on the HTTPS port with 400 and a message
@@ -437,4 +569,134 @@ pub(crate) async fn refuse_plain(mut io: LingerStream) {
     io.shutdown().await
   })
   .await;
+}
+
+/// Test certificates for the unit tests.
+#[cfg(test)]
+pub(crate) mod test_pki {
+  use std::path::PathBuf;
+
+  /// Test certificates: a CA, a server certificate for 127.0.0.1 and
+  /// localhost, and a client certificate, written to `dir`.
+  pub(crate) struct Pki {
+    pub(crate) ca: PathBuf,
+    pub(crate) cert: PathBuf,
+    pub(crate) key: PathBuf,
+    pub(crate) client_cert: PathBuf,
+    pub(crate) client_key: PathBuf,
+  }
+
+  pub(crate) fn pki(dir: &std::path::Path) -> Pki {
+    use rcgen::{
+      BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair,
+      KeyUsagePurpose,
+    };
+    let mut params = CertificateParams::new(Vec::<String>::new()).unwrap();
+    params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    // Distinct names: a verifier finds a CA by its name.
+    params.distinguished_name.push(
+      rcgen::DnType::CommonName,
+      format!("muninn unit test CA {}", dir.display()),
+    );
+    params.key_usages = vec![
+      KeyUsagePurpose::KeyCertSign,
+      KeyUsagePurpose::DigitalSignature,
+    ];
+    let ca_key = KeyPair::generate().unwrap();
+    let ca_cert = params.self_signed(&ca_key).unwrap();
+    let issuer = Issuer::new(params, ca_key);
+    let write = |name: &str, text: String| {
+      let p = dir.join(name);
+      std::fs::write(&p, text).unwrap();
+      p
+    };
+    let leaf = |names: &[&str]| {
+      let names: Vec<String> = names.iter().map(|s| s.to_string()).collect();
+      let key = KeyPair::generate().unwrap();
+      let cert = CertificateParams::new(names)
+        .unwrap()
+        .signed_by(&key, &issuer)
+        .unwrap();
+      (cert.pem(), key.serialize_pem())
+    };
+    let (cert, key) = leaf(&["127.0.0.1", "localhost"]);
+    let (client_cert, client_key) = leaf(&["client"]);
+    Pki {
+      ca: write("ca.pem", ca_cert.pem()),
+      cert: write("server.pem", cert),
+      key: write("server.key", key),
+      client_cert: write("client.pem", client_cert),
+      client_key: write("client.key", client_key),
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir()
+      .join(format!("muninn-tls-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+  }
+
+  /// Files that do not work are reported at every check, not only the
+  /// first time, until they are fixed.
+  #[test]
+  fn broken_files_are_reported_at_every_check() {
+    let d = dir("broken");
+    let p = test_pki::pki(&d);
+    let cfg = TlsConfig::new(&p.cert, &p.key).client_ca(Some(p.ca.clone()));
+    let t = Tls::load(cfg).unwrap();
+    assert_eq!(t.reload(false), Reload::Unchanged);
+    let good = std::fs::read(&p.ca).unwrap();
+    std::fs::write(&p.ca, "-- half written --").unwrap();
+    assert_eq!(t.reload(false), Reload::Failed);
+    assert_eq!(t.reload(false), Reload::Failed, "reported only once");
+    std::fs::write(&p.ca, &good).unwrap();
+    assert_eq!(t.reload(false), Reload::Reloaded);
+    assert_eq!(t.reload(false), Reload::Unchanged);
+    let _ = std::fs::remove_dir_all(&d);
+  }
+
+  /// A new server certificate keeps the client CA generation; a new
+  /// client CA starts the next one, which ends the previous one's.
+  #[test]
+  fn only_a_new_client_ca_starts_a_new_generation() {
+    let (d, d2) = (dir("gen"), dir("gen2"));
+    let (p, other) = (test_pki::pki(&d), test_pki::pki(&d2));
+    let cfg = TlsConfig::new(&p.cert, &p.key).client_ca(Some(p.ca.clone()));
+    let t = Tls::load(cfg).unwrap();
+    assert_eq!(t.acceptor().1, 0);
+    std::fs::copy(&other.cert, &p.cert).unwrap();
+    std::fs::copy(&other.key, &p.key).unwrap();
+    assert_eq!(t.reload(false), Reload::Reloaded);
+    assert_eq!(t.acceptor().1, 0, "a new certificate is no new client CA");
+    let rt = tokio::runtime::Builder::new_current_thread()
+      .enable_time()
+      .build()
+      .unwrap();
+    let ended = |g: u64| {
+      let f = t.superseded(g);
+      rt.block_on(async {
+        tokio::time::timeout(Duration::from_millis(100), f)
+          .await
+          .is_ok()
+      })
+    };
+    assert!(!ended(0));
+    std::fs::copy(&other.ca, &p.ca).unwrap();
+    assert_eq!(t.reload(false), Reload::Reloaded);
+    assert_eq!(t.acceptor().1, 1);
+    assert!(ended(0), "connections of the old client CA were not ended");
+    assert!(!ended(1));
+    // Forcing a reload of the same files changes nothing.
+    assert_eq!(t.reload(true), Reload::Reloaded);
+    assert_eq!(t.acceptor().1, 1);
+    let _ = std::fs::remove_dir_all(&d);
+    let _ = std::fs::remove_dir_all(&d2);
+  }
 }

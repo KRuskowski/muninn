@@ -264,10 +264,11 @@ pub struct ServeArgs {
     requires = "tls_cert"
   )]
   pub tls_client_ca: Option<PathBuf>,
-  /// Seconds between checks of the TLS files for changes (0: never; on
-  /// Unix, SIGHUP still reloads). A TLS handshake must finish within
-  /// --header-timeout.
-  #[arg(long, value_name = "S", default_value_t = 5)]
+  /// Seconds between checks of the TLS files for changes (0: never; at
+  /// most 86400; on Unix, SIGHUP still reloads). A TLS handshake must
+  /// finish within --header-timeout.
+  #[arg(long, value_name = "S", default_value_t = 5,
+        value_parser = clap::value_parser!(u64).range(0..=86_400))]
   pub tls_reload_interval: u64,
 }
 
@@ -576,7 +577,8 @@ pub fn serve(a: ServeArgs) -> CliResult {
     crate::tls::Tls::check(t)?;
   }
   // Client certificates authenticate every connection, like a key.
-  let authenticated = cfg.api_key.is_some() || a.tls_client_ca.is_some();
+  let authenticated = cfg.api_key.is_some()
+    || cfg.tls.as_ref().is_some_and(|t| t.client_ca.is_some());
   if !authenticated && !is_loopback(&a.addr) {
     if !a.insecure_no_auth {
       return Err(
@@ -1040,6 +1042,10 @@ pub fn backup(a: BackupArgs) -> CliResult {
       .map_err(|e| match e.kind {
         ClientErrorKind::Untrusted => format!(
           "{e}; pass the CA that signed it with --tls-ca (or MUNINN_TLS_CA)"
+        ),
+        ClientErrorKind::ClientCertRequired => format!(
+          "{e}: pass one with --tls-client-cert and --tls-client-key (or \
+           MUNINN_TLS_CLIENT_CERT and MUNINN_TLS_CLIENT_KEY)"
         ),
         _ => e.to_string(),
       })?;

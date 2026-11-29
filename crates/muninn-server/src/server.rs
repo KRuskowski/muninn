@@ -68,8 +68,10 @@ pub struct ServerConfig {
   /// finish before they are closed. Default 30 s.
   pub shutdown_timeout: Duration,
   /// Host names (lowercase, IPv6 without brackets) accepted in the `Host`
-  /// and `Origin` headers; `"*"` accepts any. Default `localhost`,
-  /// `127.0.0.1` and `::1`.
+  /// and `Origin` headers; `"*"` accepts any `Host`, and any `Origin` only
+  /// when an [`ServerConfig::api_key`] is set (from 1.2; without a key,
+  /// `Origin` must name a listed host). Default `localhost`, `127.0.0.1`
+  /// and `::1`.
   pub allowed_hosts: Vec<String>,
   /// When set, every request except `GET /v1/health` must carry
   /// `Authorization: Bearer <api_key>`.

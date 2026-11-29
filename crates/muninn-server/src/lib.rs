@@ -48,7 +48,6 @@ use std::time::{Duration, Instant};
 
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
-use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
 use muninn::Database;
 use tokio::sync::{Semaphore, watch};
@@ -110,7 +109,10 @@ pub async fn serve(
     .timer(TokioTimer::new())
     .header_read_timeout(cfg.header_timeout)
     .keep_alive(true);
-  let graceful = GracefulShutdown::new();
+  // Every connection holds a receiver; the shutdown sends `true` and
+  // waits until all of them are gone (like hyper-util's GracefulShutdown,
+  // which cannot also close a connection for another reason).
+  let (stop, _) = watch::channel(false);
   let mut conns = JoinSet::new();
   tokio::pin!(shutdown);
   loop {
@@ -139,11 +141,14 @@ pub async fn serve(
       tracing::debug!("cannot set TCP_NODELAY: {e}");
     }
     let io = linger::LingerStream::new(tcp);
+    let stopping = stop.subscribe();
     let Some(https) = &https else {
-      let conn = graceful
-        .watch(http.serve_connection(TokioIo::new(io), service.clone()));
+      let conn = http.serve_connection(TokioIo::new(io), service.clone());
       conns.spawn(async move {
-        if let Err(e) = conn.await {
+        let r = drive(conn, stopping, std::future::pending(), |c| {
+          c.graceful_shutdown()
+        });
+        if let Err(e) = r.await {
           tracing::debug!("connection from {peer}: {e}");
         }
         drop(slot);
@@ -152,27 +157,40 @@ pub async fn serve(
     };
     // The handshake runs in the connection's task, holding its slot; a
     // shutdown waits for it like for a request (both are bounded).
-    let acceptor = https.acceptor();
+    let (acceptor, generation) = https.acceptor();
+    let superseded = https.superseded(generation);
     let timeout = https.handshake_timeout();
-    let watcher = graceful.watcher();
     let http = http.clone();
     let service = service.clone();
     conns.spawn(async move {
       match tokio::time::timeout(timeout, tls::accept(acceptor, io)).await {
         Ok(Ok(tls::Accepted::Tls(stream))) => {
-          let conn = watcher
-            .watch(http.serve_connection(TokioIo::new(*stream), service));
-          if let Err(e) = conn.await {
+          let conn = http.serve_connection(TokioIo::new(*stream), service);
+          // A new client CA closes the connections accepted under the
+          // previous one, after their current request.
+          let superseded = async move {
+            superseded.await;
+            tracing::debug!(
+              "closing the connection from {peer}: the client CA changed"
+            );
+          };
+          let r = drive(conn, stopping, superseded, |c| c.graceful_shutdown());
+          if let Err(e) = r.await {
             tracing::debug!("connection from {peer}: {e}");
           }
         }
         Ok(Ok(tls::Accepted::Plain(io))) => {
-          drop(watcher);
+          drop(stopping);
           tracing::debug!("plain HTTP from {peer} on the HTTPS port");
           tls::refuse_plain(io).await;
         }
         Ok(Ok(tls::Accepted::Other)) => {}
-        Ok(Err(e)) => tracing::debug!("TLS handshake with {peer}: {e}"),
+        Ok(Ok(tls::Accepted::Failed(e, io))) => {
+          drop(stopping);
+          tracing::debug!("TLS handshake with {peer}: {e}");
+          tls::close_failed(io).await;
+        }
+        Ok(Err(e)) => tracing::debug!("connection from {peer}: {e}"),
         Err(_) => tracing::debug!(
           "TLS handshake with {peer} not done after {timeout:?}; closed"
         ),
@@ -188,8 +206,9 @@ pub async fn serve(
       cfg.shutdown_timeout
     );
   }
+  let _ = stop.send(true);
   tokio::select! {
-    () = graceful.shutdown() => {}
+    () = stop.closed() => {}
     () = tokio::time::sleep(cfg.shutdown_timeout) => {
       tracing::warn!(
         "closing {} connection(s) still open after {:?}",
@@ -206,6 +225,37 @@ pub async fn serve(
   conns.abort_all();
   drop(conns);
   Ok(())
+}
+
+/// Serves `conn` to its end. Once `stopping` turns true (the server shuts
+/// down) or `close_early` completes, it calls `graceful` on the
+/// connection, which then finishes its current request and closes.
+async fn drive<C, E>(
+  conn: C,
+  mut stopping: watch::Receiver<bool>,
+  close_early: impl Future<Output = ()>,
+  mut graceful: impl FnMut(std::pin::Pin<&mut C>),
+) -> Result<(), E>
+where
+  C: Future<Output = Result<(), E>>,
+{
+  tokio::pin!(conn);
+  tokio::pin!(close_early);
+  let mut closing = false;
+  loop {
+    tokio::select! {
+      r = conn.as_mut() => return r,
+      // An error means the server is gone: close as well.
+      _ = stopping.wait_for(|s| *s), if !closing => {
+        closing = true;
+        graceful(conn.as_mut());
+      }
+      () = &mut close_early, if !closing => {
+        closing = true;
+        graceful(conn.as_mut());
+      }
+    }
+  }
 }
 
 /// Aborts a task when dropped.
