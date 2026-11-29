@@ -20,6 +20,10 @@
 //! <dir>/seg-<id>.<version>.tomb    tombstones
 //! ```
 //!
+//! Maps can be read into RAM ahead of use ([`preload`]), pinned there
+//! ([`MemoryLock`]) and measured ([`resident_bytes`]); see the `memory`
+//! functions for what each does per platform.
+//!
 //! Portable to Unix and Windows. Platform differences: directory fsync
 //! and `madvise` hints exist on Unix only and are no-ops elsewhere (see
 //! [`fs`] and [`advise`]); on Windows a memory-mapped file cannot be
@@ -35,6 +39,7 @@ mod hash;
 mod idmap;
 mod lock;
 mod manifest;
+mod memory;
 mod mmap;
 mod payload;
 mod tombstone;
@@ -49,6 +54,10 @@ pub use manifest::{
   KEEP_MANIFESTS, MANIFEST_KIND, MANIFEST_PREFIX, MANIFEST_VERSION, Manifest,
   ManifestStore, SegmentEntry, manifest_file_name, segment_file_name,
   segment_prefix,
+};
+pub use memory::{
+  AvailableMemory, MemoryLock, available_memory, human_bytes, locked_bytes,
+  page_size, preload, resident_bytes, skip_working_set_raise_for_tests,
 };
 pub use mmap::{Advice, advise, map_file, map_file_with};
 pub use payload::{

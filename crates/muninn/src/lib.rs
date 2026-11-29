@@ -117,6 +117,7 @@ mod codec;
 mod collection;
 mod database;
 mod idfilter;
+mod memory;
 mod memtable;
 mod options;
 mod query;
@@ -148,7 +149,7 @@ pub use idfilter::{IdFilter, IdRef};
 pub use muninn_filter::Filter;
 #[doc(hidden)]
 pub use options::Failpoint;
-pub use options::{Durability, Options};
+pub use options::{Durability, Options, PreloadCallback, PreloadProgress};
 pub use query::{Fusion, Query};
 pub use scan::{Scan, ScanCursor, ScanPage};
 pub use schema::{FieldKind, FieldSpec, IndexKind, Schema, VectorField};

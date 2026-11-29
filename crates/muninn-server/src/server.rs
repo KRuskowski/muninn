@@ -502,11 +502,14 @@ async fn health() -> Result<Response, ApiError> {
   )
 }
 
+/// A collection's name, schema and statistics. Without measuring how
+/// much of it is in RAM (`resident_bytes` is null; `GET /v1/stats` has
+/// it): that asks the OS about every page of its files.
 fn describe(c: &Collection) -> Result<Value, ApiError> {
   Ok(json!({
     "name": c.name(),
     "schema": model::schema_to_json(c.schema()),
-    "stats": model::stats_to_json(&c.stats()?),
+    "stats": model::stats_to_json(&c.stats_without_residency()?),
   }))
 }
 

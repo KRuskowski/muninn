@@ -58,6 +58,10 @@ For [hybrid search](concepts/hybrid.md), `candidates` sets how many results each
 {{#include ../../crates/muninn/examples/tuning.rs:load}}
 ```
 
+## First searches: preload and memory locking
+
+Segment files are read from disk the first time a search needs them, so right after a start, and after the OS dropped them under memory pressure, searches wait for the disk. `preload` reads every collection into RAM when the database opens, so the first searches are as fast as later ones; `lock_memory` also keeps it there, so it can never be paged out. Both only change caching, never what is written to disk. See [Keeping data in RAM](operations/memory.md) for when to use them, the memory limits involved and the numbers.
+
 ## Threads
 
 - Searches and index builds use a shared pool with one thread per CPU core. One search runs on several cores when the collection has several parts or is searched exactly; many concurrent searches share the pool. The environment variable `RAYON_NUM_THREADS` limits the pool, for example to leave cores for other programs.

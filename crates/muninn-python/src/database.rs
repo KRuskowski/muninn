@@ -156,6 +156,8 @@ const OPTION_NAMES: &[&str] = &[
   "compact_deleted_ratio",
   "max_merge_docs",
   "wal_segment_size",
+  "preload",
+  "lock_memory",
 ];
 
 /// Builds engine options from an `Options` object (anything with a
@@ -217,6 +219,8 @@ fn parse_options(
         o.merge_idle_delay = Duration::from_millis(ms()?)
       }
       "auto_compact" => o.auto_compact = v.extract().map_err(bad)?,
+      "preload" => o.preload = v.extract().map_err(bad)?,
+      "lock_memory" => o.lock_memory = v.extract().map_err(bad)?,
       "merge_factor" => o.merge_factor = n(2)?,
       "compact_deleted_ratio" => {
         o.compact_deleted_ratio = v.extract().map_err(bad)?

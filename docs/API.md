@@ -56,7 +56,8 @@ Messages say exactly what is wrong and where, for example `request body: unknown
   "live_docs": 1000, "deleted_docs": 12, "memtable_docs": 200,
   "pending_flushes": 0,
   "segments": [{"id": 3, "docs": 812, "deleted": 12, "vector_index": "hnsw"}],
-  "last_lsn": 57, "durable_lsn": 57, "checkpoint_lsn": 41
+  "last_lsn": 57, "durable_lsn": 57, "checkpoint_lsn": 41,
+  "mapped_bytes": 1048576, "resident_bytes": 1048576, "locked_bytes": 0
 }},
  "unavailable": {}}
 ```
@@ -66,6 +67,7 @@ Messages say exactly what is wrong and where, for example `request body: unknown
 - `memtable_docs`: recent documents held in memory (already durable in the write-ahead log), not yet in an on-disk segment.
 - `segments`: the immutable on-disk parts; `vector_index` is `hnsw`, `flat` or `none`.
 - `last_lsn`, `durable_lsn`, `checkpoint_lsn`: sequence numbers of the last applied write, of the last write on stable storage, and of the last write contained in segments.
+- `mapped_bytes`, `resident_bytes`, `locked_bytes`: bytes of segment files memory-mapped, how many of them are in RAM right now (on Linux the part in the page cache, on Windows the part in the server's working set), and how many are locked in RAM (`--lock-memory`). `resident_bytes` asks the OS about every page (about 0.3 ms per GiB), so only `GET /v1/stats` measures it; `GET /v1/collections/{name}` and creating a collection return it as `null`, as does any response for which the OS did not say. Searches that need parts outside RAM wait for the disk; `muninn serve --preload` reads everything in at startup. See [Keeping data in RAM](https://kruskowski.github.io/muninn/operations/memory.html).
 - `unavailable`: collections whose files could not be opened when the server started, with the reason, for example `{"old": "corrupt data: ..."}`. The other collections work normally. Every endpoint of an unavailable collection answers `500 internal` with that reason; `DELETE /v1/collections/{name}` removes it.
 
 If a disk failure leaves a collection in an unknown state, it stops accepting writes and its write endpoints answer `503 unavailable` without a `Retry-After` header and with a message saying so; retrying does not help until the server is restarted. Restarting the server reopens it and recovers every acknowledged write.
@@ -291,7 +293,7 @@ If the backup fails, or the server dies during it, the database is not affected 
 
 ## Metrics: `GET /metrics`
 
-Prometheus metrics in the text exposition format (`text/plain; version=0.0.4`): requests by route, method and status code, a latency histogram per route, requests in flight, per-collection documents, segments, bytes on disk, log size, flush and compaction counts and durations, failures, and backups. The list of metrics and suggested alerts are in [Monitoring](https://kruskowski.github.io/muninn/operations/monitoring.html).
+Prometheus metrics in the text exposition format (`text/plain; version=0.0.4`): requests by route, method and status code, a latency histogram per route, requests in flight, per-collection documents, segments, bytes on disk and in RAM, log size, flush and compaction counts and durations, failures, and backups. The list of metrics and suggested alerts are in [Monitoring](https://kruskowski.github.io/muninn/operations/monitoring.html).
 
 The endpoint is guarded like every other: it needs `Authorization: Bearer <key>` when the server has an API key, and an allowed `Host`.
 
@@ -302,6 +304,10 @@ curl -sS http://127.0.0.1:7700/metrics
 ## Serving read-only
 
 `muninn serve --read-only --data DIR` opens the database for reading only (`Database::open_read_only`): it changes nothing in `DIR`, so `DIR` may be a backup, a snapshot or on read-only storage, and several read-only servers (and other read-only programs, `muninn check` and offline backups) can have the same database open at once. Reads work as usual; every write (creating or deleting collections, writing or deleting documents, flush, compact, backup) is answered with `403 read_only` before its body is read. It serves what was on disk when it started: every write acknowledged before then, replayed from the write-ahead log. To see newer writes, restart it. While a read-only server has a database open, opening it for writing (another `muninn serve`, `muninn import`) fails with "already open read-only by another process"; `--lock-timeout S` makes either side wait up to `S` seconds for the other to close, with fair turns.
+
+## Keeping the database in RAM
+
+`muninn serve --preload` reads every collection into RAM before the server starts listening (progress is logged), so the first searches are as fast as later ones; segments written later are read in too. `--lock-memory` also locks everything in RAM so it is never paged out (it implies `--preload`); it needs a memory-lock limit large enough for all segment files (`ulimit -l`, systemd `LimitMEMLOCK=`, Docker `--ulimit memlock=-1:-1`), else the server does not start and the error says how much it needs. Both work with `--read-only`, and neither changes what is written to disk. `GET /v1/stats` and `/metrics` show how much of each collection is in RAM. Details: [Keeping data in RAM](https://kruskowski.github.io/muninn/operations/memory.html).
 
 ## Shutdown
 

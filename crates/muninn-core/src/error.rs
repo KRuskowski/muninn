@@ -33,6 +33,12 @@ pub enum Error {
   /// file written by a newer version of muninn. Nothing was changed on
   /// disk: open the data with the newer version again.
   Unsupported(String),
+  /// An operating system limit is too small for what was asked, for
+  /// example the amount of memory a process may lock in RAM
+  /// (`RLIMIT_MEMLOCK` on Linux) when opening with
+  /// `Options::lock_memory`. Nothing was changed on disk. The message
+  /// names the limit, how much was needed and how to raise it.
+  ResourceLimit(String),
 }
 
 impl Error {
@@ -86,6 +92,7 @@ impl fmt::Display for Error {
       Self::AlreadyExists(m) => write!(f, "already exists: {m}"),
       Self::Unavailable(m) => write!(f, "unavailable: {m}"),
       Self::Unsupported(m) => write!(f, "unsupported: {m}"),
+      Self::ResourceLimit(m) => write!(f, "resource limit: {m}"),
     }
   }
 }
