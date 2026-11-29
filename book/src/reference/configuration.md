@@ -19,6 +19,9 @@ These apply to every collection of a database. In Rust they are the fields of `m
 | `merge_idle_delay` | | `merge_idle_delay_ms` | 1 s | after this long without writes, segments written without a graph during a bulk load get one |
 | `wal_segment_size` | | `wal_segment_size` | 64 MiB | size of one write-ahead log file before a new one is started |
 | `lock_timeout` (`.lock_timeout(d)`) | `--lock-timeout S` | `lock_timeout` (seconds) | 0 | how long opening waits for another process to close the database, taking fair turns; 0 fails at once |
+| `preload` (`.preload(true)`) | `muninn serve --preload` | `preload` | off | read every collection into RAM when the database opens; see [Keeping data in RAM](../operations/memory.md) |
+| `lock_memory` (`.lock_memory(true)`) | `muninn serve --lock-memory` | `lock_memory` | off | also lock it there, so it is never paged out; needs a raised memory-lock limit |
+| `preload_progress` (`.preload_progress(f)`) | (logged by the server) | | none | a function called with the progress of reading each collection in |
 
 [Segments, flushes and compaction](../concepts/storage.md) explains what these control, and [Tuning](../tuning.md) when to change them.
 

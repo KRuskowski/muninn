@@ -32,6 +32,12 @@ Options:
           
           [default: 0]
 
+      --preload
+          Read every collection into RAM before listening, so the first searches are as fast as later ones (progress is logged). Segments written later are read in too. The OS may still page them out under memory pressure; --lock-memory prevents that
+
+      --lock-memory
+          Lock every collection in RAM so it is never paged out (implies --preload). The process must be allowed to lock that much memory: raise the limit with `ulimit -l unlimited`, LimitMEMLOCK=infinity (systemd) or --ulimit memlock=-1:-1 (Docker). Starting fails with the size needed if the limit is too small
+
       --addr <ADDR>
           Address to listen on. Keep 127.0.0.1 unless the port is protected by a firewall. Any other address needs an API key, client certificates (--tls-client-ca) or --insecure-no-auth
           

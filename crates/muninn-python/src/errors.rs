@@ -107,6 +107,7 @@ pub fn to_py(py: Python<'_>, f: Failure) -> PyErr {
     E::Corrupt(m) => raise(py, "CorruptionError", m),
     E::Unavailable(m) => raise(py, "UnavailableError", m),
     E::Unsupported(m) => raise(py, "UnsupportedError", m),
+    E::ResourceLimit(m) => raise(py, "ResourceLimitError", m),
     E::Io(io) if io.kind() == std::io::ErrorKind::WouldBlock => {
       raise(py, "DatabaseLockedError", io.to_string())
     }

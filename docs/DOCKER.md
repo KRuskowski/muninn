@@ -123,6 +123,33 @@ volumes:
   muninn-data:
 ```
 
+## Keeping the database in RAM
+
+`--preload` reads every collection into RAM before the server starts listening, and `--lock-memory` also keeps it locked there so it is never paged out (see [Keeping data in RAM](https://kruskowski.github.io/muninn/operations/memory.html)). A container may lock only as much memory as the Docker daemon's default limit allows (8 MiB or 64 KiB, depending on the host), so `--lock-memory` needs a higher limit: `--ulimit memlock=-1:-1` (unlimited). Without it the server does not start and says how much it needs:
+
+```sh
+docker run -d --name muninn \
+  -p 127.0.0.1:7700:7700 -v muninn-data:/data -e MUNINN_API_KEY \
+  --ulimit memlock=-1:-1 \
+  ghcr.io/kruskowski/muninn:1.2.0 \
+  serve --data /data --addr 0.0.0.0:7700 --lock-memory
+```
+
+In Docker Compose:
+
+```yaml
+services:
+  muninn:
+    image: ghcr.io/kruskowski/muninn:1.2
+    command: ["serve", "--data", "/data", "--addr", "0.0.0.0:7700", "--lock-memory"]
+    ulimits:
+      memlock: -1
+```
+
+The capability `IPC_LOCK` (`--cap-add IPC_LOCK`, `cap_add: [IPC_LOCK]`) also lifts the limit, but only for a process running as root inside the container: the image runs as the unprivileged user 65532, which does not receive added capabilities (Docker sets no ambient capabilities). So with this image, raise the limit with `--ulimit` rather than adding the capability; `--cap-add IPC_LOCK` works only together with `--user 0`, which gives up running unprivileged.
+
+Kubernetes has no setting for the limit: containers get the container runtime's limit (for containerd, `LimitMEMLOCK=infinity` in its systemd unit raises it for every container on the node), and a capability added in `securityContext` takes effect only for containers that run as root, for the same reason as above. Locked memory counts towards the container's memory limit, so set that above the size of the data (`mapped_bytes` in `GET /v1/stats`) plus room for the server's own memory.
+
 ## Stopping and upgrading
 
 `docker stop` sends SIGTERM: muninn stops accepting connections, lets open requests finish (up to 30 seconds), writes recent documents to their data files and closes the database. Acknowledged writes are already in the write-ahead log (on disk, with the default `--durability each`), but a clean shutdown makes the next start faster. Docker only waits 10 seconds by default before killing the server, so give it more time: `docker stop -t 60`, `stop_grace_period: 60s` in Compose, or `terminationGracePeriodSeconds: 60` in Kubernetes.

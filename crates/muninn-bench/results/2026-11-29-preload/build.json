@@ -1,0 +1,24 @@
+{
+  "background_merge_seconds_after_flush": 5.038659701999997,
+  "batch": 1000,
+  "compact_seconds": 6.299701659,
+  "dim": 128,
+  "dir_bytes": 737225335,
+  "durability": "sync every 10 ms",
+  "flush_seconds": 16.309999197,
+  "live_docs": 1000000,
+  "n": 1000000,
+  "peak_rss_bytes": 1602138112,
+  "quantization": "none",
+  "raw_vector_bytes": 512000000,
+  "rss_bytes_end": 159625216,
+  "segments": [
+    {
+      "docs": 1000000,
+      "index": "hnsw"
+    }
+  ],
+  "total_ingest_seconds": 101.854619388,
+  "upsert_docs_per_second": 22624.205483878617,
+  "upsert_seconds": 44.200447203
+}

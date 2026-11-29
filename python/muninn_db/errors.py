@@ -12,6 +12,7 @@ built-in exception that fits, so code that catches `ValueError`,
     ├── CorruptionError
     ├── UnsupportedError
     ├── UnavailableError
+    ├── ResourceLimitError
     ├── DatabaseClosedError   (also ValueError)
     ├── ForkedProcessError    (also RuntimeError)
     └── StorageError          (also OSError)
@@ -29,6 +30,7 @@ __all__ = [
   "CorruptionError",
   "UnsupportedError",
   "UnavailableError",
+  "ResourceLimitError",
   "DatabaseClosedError",
   "ForkedProcessError",
   "StorageError",
@@ -62,6 +64,12 @@ class UnsupportedError(MuninnError):
 class UnavailableError(MuninnError):
   """A collection that stopped accepting writes after a disk failure.
   Reopening the database recovers every acknowledged write."""
+
+class ResourceLimitError(MuninnError):
+  """An operating system limit is too small for what was asked, for
+  example the memory a process may lock in RAM (RLIMIT_MEMLOCK on Linux)
+  when opening with `lock_memory=True`. The message says how much was
+  needed and how to raise the limit. Nothing was changed on disk."""
 
 class DatabaseClosedError(MuninnError, ValueError):
   """The database, or the collection's database, was closed."""

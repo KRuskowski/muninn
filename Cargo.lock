@@ -982,6 +982,7 @@ name = "muninn-bench"
 version = "1.1.0"
 dependencies = [
  "clap",
+ "libc",
  "muninn-core",
  "muninn-db",
  "muninn-simd",
@@ -1002,6 +1003,7 @@ version = "1.1.0"
 name = "muninn-db"
 version = "1.1.0"
 dependencies = [
+ "libc",
  "muninn-core",
  "muninn-filter",
  "muninn-simd",
@@ -1042,6 +1044,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "libc",
  "muninn-db",
  "rayon",
  "rcgen",

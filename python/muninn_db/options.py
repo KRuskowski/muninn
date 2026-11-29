@@ -47,6 +47,19 @@ class Options:
       (default 0: at once). Waiting is fair: a writer that waits goes
       ahead of readers that arrive after it, and while it waits, new
       readers wait (and may time out) behind it.
+    preload: Read every collection into RAM when the database opens, so
+      the first searches are as fast as later ones (default False).
+      Opening returns once everything is read; segments written later
+      are read in too. The OS may still page them out under memory
+      pressure; `lock_memory` prevents that. `stats()["resident_bytes"]`
+      shows how much is in RAM.
+    lock_memory: Lock every collection in RAM so the OS never pages it
+      out (default False). Implies `preload`. The process must be allowed
+      to lock that much memory (RLIMIT_MEMLOCK on Linux: `ulimit -l`,
+      systemd `LimitMEMLOCK=`, Docker `--ulimit memlock=`), and that
+      much memory must be free; if not, opening raises
+      `ResourceLimitError` naming the size needed. Only
+      caching changes: writes go to disk exactly as without it.
   """
 
   durability: Optional[str] = None
@@ -62,6 +75,8 @@ class Options:
   max_merge_docs: Optional[int] = None
   wal_segment_size: Optional[int] = None
   lock_timeout: Optional[float] = None
+  preload: Optional[bool] = None
+  lock_memory: Optional[bool] = None
 
   def to_dict(self) -> Dict[str, Any]:
     """The options that are set."""

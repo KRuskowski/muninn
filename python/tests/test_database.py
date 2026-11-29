@@ -148,7 +148,9 @@ def test_stats(db):
   assert st["live_docs"] == 5 and st["memtable_docs"] == 5
   assert set(st) == {"live_docs", "deleted_docs", "memtable_docs",
                      "pending_flushes", "segments", "last_lsn",
-                     "durable_lsn", "checkpoint_lsn"}
+                     "durable_lsn", "checkpoint_lsn", "mapped_bytes",
+                     "resident_bytes", "locked_bytes"}
+  assert st["mapped_bytes"] == st["resident_bytes"] == 0
   c.compact()
   st = c.stats()
   assert st["memtable_docs"] == 0

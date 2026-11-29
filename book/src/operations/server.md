@@ -83,3 +83,7 @@ Logs go to standard error. `--log-level` chooses how much: `error`, `warn`, `inf
 ## Running it as a service
 
 Run it under a service manager that restarts it on failure, as an unprivileged user that owns the data directory. Pass the API key through the environment from a file only that user and root can read (with systemd, `EnvironmentFile=`), and allow the server `--shutdown-timeout` plus a few seconds to stop (with systemd, `TimeoutStopSec=`), so it can write everything to disk before it is killed.
+
+## Fast from the first request
+
+`--preload` reads every collection into RAM before the server starts listening, so the first searches do not wait for the disk; `--lock-memory` also locks it there, so it is never paged out. Locking needs a raised memory-lock limit, with systemd `LimitMEMLOCK=infinity` in the `[Service]` section, with Docker `--ulimit memlock=-1:-1`; without it the server does not start and says how much it needs. Details and a complete unit file are in [Keeping data in RAM](memory.md).

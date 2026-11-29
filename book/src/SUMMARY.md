@@ -27,6 +27,7 @@
   - [Backups and restore](operations/backups.md)
   - [Monitoring](operations/monitoring.md)
   - [Sizing memory and disk](operations/sizing.md)
+  - [Keeping data in RAM](operations/memory.md)
   - [Upgrading](operations/upgrading.md)
 - [Reference](reference/index.md)
   - [HTTP API](reference/http-api.md)

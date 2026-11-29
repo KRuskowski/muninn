@@ -433,6 +433,9 @@ pub fn stats_to_json(s: &CollectionStats) -> Value {
     "last_lsn": s.last_lsn,
     "durable_lsn": s.durable_lsn,
     "checkpoint_lsn": s.checkpoint_lsn,
+    "mapped_bytes": s.mapped_bytes,
+    "resident_bytes": s.resident_bytes,
+    "locked_bytes": s.locked_bytes,
   })
 }
 

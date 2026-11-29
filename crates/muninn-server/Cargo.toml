@@ -105,5 +105,9 @@ tower = { version = "0.5", default-features = false, features = ["util"] }
 # write_all and shutdown in the lingering-close tests.
 tokio = { version = "1.40", features = ["io-util"] }
 
+[target.'cfg(unix)'.dev-dependencies]
+# geteuid in the memory-lock tests (already a dependency of muninn-store).
+libc = "0.2"
+
 [lints]
 workspace = true
