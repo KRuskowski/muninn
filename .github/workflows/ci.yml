@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Branches are merged without pull requests; run CI on one before merging
+  # with `gh workflow run ci.yml --ref <branch>`.
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
