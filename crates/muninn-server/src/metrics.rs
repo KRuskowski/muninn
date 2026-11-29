@@ -6,7 +6,9 @@
 //! short table lookup and a few relaxed atomic adds per request.
 //! Collection metrics are read from the engine when scraped.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -15,30 +17,21 @@ use axum::middleware::Next;
 use axum::response::Response;
 use muninn::Database;
 
+use crate::auth::AuditInfo;
+use crate::auth::policy::Kind;
+use crate::auth::routes::ROUTES;
 use crate::server::AppState;
 
-/// The endpoints, as (method, route template). Requests matching none
-/// (unknown routes, wrong methods) are counted as route `other`.
-pub(crate) const ENDPOINTS: &[(&str, &str)] = &[
-  ("GET", "/metrics"),
-  ("GET", "/v1/health"),
-  ("GET", "/v1/stats"),
-  ("POST", "/v1/backup"),
-  ("GET", "/v1/collections"),
-  ("PUT", "/v1/collections/{name}"),
-  ("GET", "/v1/collections/{name}"),
-  ("DELETE", "/v1/collections/{name}"),
-  ("POST", "/v1/collections/{name}/documents"),
-  ("DELETE", "/v1/collections/{name}/documents"),
-  ("POST", "/v1/collections/{name}/documents:bulk"),
-  ("POST", "/v1/collections/{name}/documents:write"),
-  ("GET", "/v1/collections/{name}/documents"),
-  ("POST", "/v1/collections/{name}/documents:scan"),
-  ("GET", "/v1/collections/{name}/documents/{id}"),
-  ("POST", "/v1/collections/{name}/search"),
-  ("POST", "/v1/collections/{name}/flush"),
-  ("POST", "/v1/collections/{name}/compact"),
-];
+/// The endpoints: [`ROUTES`], as (method, route template). Requests
+/// matching none (unknown routes, wrong methods) are counted as route
+/// `other`.
+fn endpoint_at(i: usize) -> Option<(&'static str, &'static str)> {
+  ROUTES.get(i).map(|r| (r.method, r.path))
+}
+
+/// Principals counted separately in the per-principal metrics; further
+/// ones are counted together as `other`.
+const MAX_PRINCIPALS: usize = 1000;
 
 /// Status codes the server answers with; anything else counts as
 /// `other`.
@@ -62,10 +55,21 @@ struct Endpoint {
   sum_nanos: AtomicU64,
 }
 
+/// Requests of one principal, by status class (1xx to 5xx), and their
+/// total time.
+#[derive(Default)]
+struct PrincipalStats {
+  classes: [u64; 5],
+  count: u64,
+  sum_nanos: u64,
+}
+
 /// Server-wide counters.
 pub(crate) struct Metrics {
-  /// Per entry of [`ENDPOINTS`], then `other`.
+  /// Per entry of [`ROUTES`], then `other`.
   endpoints: Vec<Endpoint>,
+  /// Per principal, when the access file turns that on.
+  principals: Mutex<HashMap<(Kind, String), PrincipalStats>>,
   in_flight: AtomicI64,
   started_unix: f64,
   backups_ok: AtomicU64,
@@ -77,7 +81,8 @@ pub(crate) struct Metrics {
 impl Default for Metrics {
   fn default() -> Self {
     Self {
-      endpoints: (0..=ENDPOINTS.len()).map(|_| Endpoint::default()).collect(),
+      endpoints: (0..=ROUTES.len()).map(|_| Endpoint::default()).collect(),
+      principals: Mutex::new(HashMap::new()),
       in_flight: AtomicI64::new(0),
       started_unix: unix_now(),
       backups_ok: AtomicU64::new(0),
@@ -107,8 +112,12 @@ impl Drop for InFlight<'_> {
 impl Metrics {
   fn endpoint(&self, method: &str, route: Option<&str>) -> &Endpoint {
     let i = route
-      .and_then(|r| ENDPOINTS.iter().position(|&(m, p)| m == method && p == r))
-      .unwrap_or(ENDPOINTS.len());
+      .and_then(|r| {
+        ROUTES
+          .iter()
+          .position(|e| e.method == method && e.path == r)
+      })
+      .unwrap_or(ROUTES.len());
     &self.endpoints[i]
   }
 
@@ -127,6 +136,22 @@ impl Metrics {
     ep.sum_nanos.fetch_add(nanos, Ordering::Relaxed);
   }
 
+  /// Counts a request of principal `kind` `name`.
+  fn principal_done(&self, kind: Kind, name: &str, status: u16, nanos: u64) {
+    let mut m = self.principals.lock().unwrap_or_else(|e| e.into_inner());
+    let key = (kind, name.to_string());
+    let key = if m.contains_key(&key) || m.len() < MAX_PRINCIPALS {
+      key
+    } else {
+      (kind, "other".to_string())
+    };
+    let p = m.entry(key).or_default();
+    let class = usize::from((status / 100).clamp(1, 5)) - 1;
+    p.classes[class] += 1;
+    p.count += 1;
+    p.sum_nanos = p.sum_nanos.saturating_add(nanos);
+  }
+
   /// Records the outcome of an HTTP backup.
   pub(crate) fn backup_done(&self, ok: bool, millis: u64) {
     if ok {
@@ -143,7 +168,7 @@ impl Metrics {
 
 /// Middleware recording every request: route, method, status, latency,
 /// and the number in flight. Installed outermost, so requests refused by
-/// the guards (host, API key, request cap) are counted too.
+/// the guards (host, authentication, request cap) are counted too.
 pub(crate) async fn track(
   State(st): State<AppState>,
   req: Request,
@@ -160,6 +185,12 @@ pub(crate) async fn track(
   let took = start.elapsed();
   let nanos = u64::try_from(took.as_nanos()).unwrap_or(u64::MAX);
   m.record(ep, resp.status().as_u16(), took.as_secs_f64(), nanos);
+  if let Some(info) = resp.extensions().get::<AuditInfo>()
+    && info.per_principal
+  {
+    let p = &info.principal;
+    m.principal_done(p.kind, &p.name, resp.status().as_u16(), nanos);
+  }
   resp
 }
 
@@ -229,8 +260,8 @@ pub(crate) fn render(m: &Metrics, db: &Database) -> String {
     "",
     m.in_flight.load(Ordering::Relaxed),
   );
-  let label = |i: usize| match ENDPOINTS.get(i) {
-    Some(&(meth, route)) => {
+  let label = |i: usize| match endpoint_at(i) {
+    Some((meth, route)) => {
       format!("method=\"{meth}\",route=\"{}\"", esc(route))
     }
     None => "method=\"other\",route=\"other\"".to_string(),
@@ -324,8 +355,58 @@ pub(crate) fn render(m: &Metrics, db: &Database) -> String {
     );
   }
 
+  render_principals(&mut o, m);
   render_collections(&mut o, db);
   o.0
+}
+
+/// Requests per principal (only when the access file turns it on, so
+/// only principals that sent requests since then appear).
+fn render_principals(o: &mut Out, m: &Metrics) {
+  let map = m.principals.lock().unwrap_or_else(|e| e.into_inner());
+  if map.is_empty() {
+    return;
+  }
+  let mut rows: Vec<_> = map.iter().collect();
+  rows.sort_by(|a, b| (a.0.0.name(), &a.0.1).cmp(&(b.0.0.name(), &b.0.1)));
+  let label = |(kind, name): &(Kind, String)| {
+    format!("kind=\"{}\",principal=\"{}\"", kind.name(), esc(name))
+  };
+  o.head(
+    "muninn_principal_requests_total",
+    "counter",
+    "HTTP requests by principal (key name, token subject or proxy user) \
+     and status class.",
+  );
+  for (k, p) in &rows {
+    for (c, n) in p.classes.iter().enumerate() {
+      if *n > 0 {
+        o.line(
+          "muninn_principal_requests_total",
+          &format!("{},class=\"{}xx\"", label(k), c + 1),
+          n,
+        );
+      }
+    }
+  }
+  o.head(
+    "muninn_principal_request_duration_seconds",
+    "summary",
+    "Time to answer the HTTP requests of each principal.",
+  );
+  for (k, p) in &rows {
+    let l = label(k);
+    o.line(
+      "muninn_principal_request_duration_seconds_sum",
+      &l,
+      num(p.sum_nanos as f64 / 1e9),
+    );
+    o.line(
+      "muninn_principal_request_duration_seconds_count",
+      &l,
+      p.count,
+    );
+  }
 }
 
 /// Per-collection figures. A collection dropped between listing and

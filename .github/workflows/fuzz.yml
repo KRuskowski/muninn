@@ -20,7 +20,7 @@ jobs:
       matrix:
         target: [container, flat, hnsw, text, payload, idmap, filter_index,
           manifest, tombstone, wal, engine_files, engine_wal, filter_json,
-          schema_json, server]
+          schema_json, server, auth]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly

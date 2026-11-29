@@ -1,6 +1,6 @@
-//! Request guards: which hosts may call the API, the optional API key,
-//! the cap on requests in flight, and reading request bodies within the
-//! size, memory and time limits.
+//! Request guards: which hosts may call the API, the cap on requests in
+//! flight, and reading request bodies within the size, memory and time
+//! limits. Who may call it is decided in `crate::auth`.
 //!
 //! Browsers are the threat these checks address. Any web page can send a
 //! "simple" cross-origin POST (`text/plain`, no preflight) to a server on
@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
-use axum::http::header::{AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, HOST};
-use axum::http::{HeaderMap, Method};
+use axum::http::HeaderMap;
+use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE, HOST};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
@@ -96,46 +96,6 @@ pub(crate) async fn check_host(
       return ApiError::new(
         ErrorCode::Forbidden,
         "cross-origin requests from web pages are not allowed",
-      )
-      .into_response();
-    }
-  }
-  next.run(req).await
-}
-
-/// Compares two byte strings in time that depends only on their lengths.
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-  let mut diff = u8::from(a.len() != b.len());
-  for i in 0..a.len().max(b.len()) {
-    let x = a.get(i).copied().unwrap_or(0);
-    let y = b.get(i).copied().unwrap_or(0);
-    diff |= x ^ y;
-  }
-  diff == 0
-}
-
-/// Requires `Authorization: Bearer <key>` when an API key is configured,
-/// on every route except `GET /v1/health`.
-pub(crate) async fn check_api_key(
-  State(st): State<AppState>,
-  req: Request,
-  next: Next,
-) -> Response {
-  if let Some(key) = &st.cfg.api_key {
-    let health =
-      req.method() == Method::GET && req.uri().path() == "/v1/health";
-    let given = req
-      .headers()
-      .get(AUTHORIZATION)
-      .and_then(|h| h.to_str().ok())
-      .and_then(|h| h.strip_prefix("Bearer "))
-      .map(str::trim);
-    let ok =
-      given.is_some_and(|g| constant_time_eq(g.as_bytes(), key.as_bytes()));
-    if !health && !ok {
-      return ApiError::new(
-        ErrorCode::Unauthenticated,
-        "missing or wrong API key; send \"Authorization: Bearer <key>\"",
       )
       .into_response();
     }
@@ -294,14 +254,5 @@ mod tests {
       Some("evil.example")
     );
     assert_eq!(origin_host("null"), None);
-  }
-
-  #[test]
-  fn constant_time_comparison() {
-    assert!(constant_time_eq(b"secret", b"secret"));
-    assert!(!constant_time_eq(b"secret", b"secreT"));
-    assert!(!constant_time_eq(b"secret", b"secret2"));
-    assert!(!constant_time_eq(b"", b"x"));
-    assert!(constant_time_eq(b"", b""));
   }
 }

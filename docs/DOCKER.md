@@ -38,7 +38,7 @@ The server keeps its data in the volume `muninn-data`, so it survives removing a
 - It runs as the unprivileged user 65532 (`nonroot`), never as root.
 - `/data` is a volume, owned by that user, where the database lives.
 - The server listens on port 7700 on all interfaces of the container.
-- The default command is `muninn serve --data /data --addr 0.0.0.0:7700`. Because that address is not a loopback address, the server only starts with an API key (`MUNINN_API_KEY`); without one it exits with an error saying so. To run without a key on a port that is protected in another way, set `MUNINN_INSECURE_NO_AUTH=1`.
+- The default command is `muninn serve --data /data --addr 0.0.0.0:7700`. Because that address is not a loopback address, the server only starts with an API key (`MUNINN_API_KEY`) or an access file (`MUNINN_AUTH_CONFIG`); without one it exits with an error saying so. To run without a key on a port that is protected in another way, set `MUNINN_INSECURE_NO_AUTH=1`.
 - Optional features stay off unless you turn them on: for example, backups over HTTP need `--backup-dir`.
 
 ## Settings
@@ -46,6 +46,7 @@ The server keeps its data in the volume `muninn-data`, so it survives removing a
 | environment variable | effect |
 |---|---|
 | `MUNINN_API_KEY` | required by the default command: every request except `GET /v1/health` must carry `Authorization: Bearer <key>`. |
+| `MUNINN_AUTH_CONFIG` | an access file inside the container (mount it, e.g. `-v /etc/muninn/access.toml:/etc/muninn/access.toml:ro -e MUNINN_AUTH_CONFIG=/etc/muninn/access.toml`): API keys with roles and collections, single sign-on with an identity provider's tokens, trusted proxy headers, audit log; it counts as an API key for the default command. Mount the directory instead of the file if your tool replaces the file on edit, so the server sees new versions. See [Users, roles and single sign-on](https://kruskowski.github.io/muninn/operations/auth.html). |
 | `MUNINN_INSECURE_NO_AUTH` | `1` starts the server without an API key. Anyone who can reach the port can then read and change all data, so only use it when something else (a private network, a reverse proxy with authentication) protects the port. |
 | `MUNINN_ALLOWED_HOSTS` | comma-separated host names clients may use to reach the server, in addition to `localhost`, `127.0.0.1` and `::1` (see below); IPv6 addresses in brackets, e.g. `[fd00::1]`. `--allowed-host` on the command line replaces it. `*` accepts any name; only use it together with an API key. |
 | `MUNINN_ISA` | limits which processor features vector comparisons use (`scalar`, `avx2`, `avx512`, `neon`), for troubleshooting. |

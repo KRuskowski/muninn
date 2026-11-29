@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "forbidden",
+    "message": "API key \"search-app\" may not do this: it needs the write role on collection \"notes\", and has read on notes"
+  }
+}

@@ -1,6 +1,6 @@
 //! The `muninn` command-line tool: run the server, or work on a data
 //! directory directly (import, search, stats, compact, backup, restore,
-//! check).
+//! check), or make API keys for the server's access file (auth).
 //!
 //! The direct commands open the database themselves, so they cannot run
 //! while a server has the same directory open; they fail with an
@@ -21,6 +21,7 @@ use muninn::{
 };
 use serde_json::{Value, json};
 
+use crate::auth::Access;
 use crate::model::{self, SearchRequest, SearchResponse};
 use crate::server::{AppState, ServerConfig};
 
@@ -56,6 +57,9 @@ pub enum Command {
   /// anything. Exit code 0: no problems; 1: problems found; 2: the check
   /// could not run.
   Check(CheckArgs),
+  /// Make API keys for the server's access file (--auth-config), and
+  /// check access files.
+  Auth(AuthArgs),
 }
 
 /// When writes are acknowledged.
@@ -155,10 +159,21 @@ pub struct ServeArgs {
   )]
   pub insecure_no_auth: bool,
   /// Require "Authorization: Bearer KEY" on every request except
-  /// /v1/health. Prefer the environment variable: command lines are
-  /// visible to other users.
+  /// /v1/health; this key may do everything. Prefer the environment
+  /// variable: command lines are visible to other users.
   #[arg(long, env = "MUNINN_API_KEY", hide_env_values = true)]
   pub api_key: Option<String>,
+  /// Access file (TOML): API keys with roles and collections, single
+  /// sign-on with an identity provider's tokens, trusted proxy headers,
+  /// audit log. Read again when it changes. Works together with
+  /// --api-key.
+  #[arg(
+    long,
+    value_name = "FILE",
+    env = "MUNINN_AUTH_CONFIG",
+    hide_env_values = true
+  )]
+  pub auth_config: Option<PathBuf>,
   /// Also accept this host name in Host and Origin headers (repeatable
   /// or comma-separated; "*" accepts any). localhost, 127.0.0.1, ::1 and
   /// the --addr host are always accepted.
@@ -395,6 +410,61 @@ pub struct CheckArgs {
   pub verbose: bool,
 }
 
+/// `muninn auth`.
+#[derive(Clone, Debug, Args)]
+pub struct AuthArgs {
+  /// What to do.
+  #[command(subcommand)]
+  pub command: AuthCommand,
+}
+
+/// `muninn auth` subcommands.
+#[derive(Clone, Debug, Subcommand)]
+pub enum AuthCommand {
+  /// Make a new random API key. The key goes to standard error, shown
+  /// only now; the entry for the access file (with the key's SHA-256, not
+  /// the key) to standard output, e.g. `>> access.toml`.
+  NewKey(KeyEntryArgs),
+  /// Print the access-file entry of an existing key, read from standard
+  /// input (for example the value of MUNINN_API_KEY).
+  HashKey(KeyEntryArgs),
+  /// Check an access file and print what it grants. Exit code 0: it
+  /// loads; 1: it does not.
+  Check(AuthCheckArgs),
+}
+
+/// A role of the access file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum RoleArg {
+  /// Search, fetch and list documents, describe collections.
+  Read,
+  /// Also write and delete documents, flush.
+  Write,
+  /// Also create and drop collections, compact, backups, metrics.
+  Admin,
+}
+
+/// The settings of a `[[key]]` entry.
+#[derive(Clone, Debug, Args)]
+pub struct KeyEntryArgs {
+  /// Name of the key, shown in the audit log and metrics.
+  #[arg(long)]
+  pub name: String,
+  /// What the key may do.
+  #[arg(long, value_enum)]
+  pub role: RoleArg,
+  /// A collection the key may use (repeatable; default all).
+  #[arg(long = "collection", value_name = "NAME")]
+  pub collections: Vec<String>,
+}
+
+/// `muninn auth check`.
+#[derive(Clone, Debug, Args)]
+pub struct AuthCheckArgs {
+  /// The access file.
+  pub file: PathBuf,
+}
+
 /// Default address of a local server.
 pub const DEFAULT_SERVER: &str = "http://127.0.0.1:7700";
 
@@ -433,6 +503,7 @@ pub fn main() -> ExitCode {
     Command::Backup(a) => backup(a),
     Command::Restore(a) => restore(a),
     Command::Check(a) => return check(a),
+    Command::Auth(a) => auth(a),
   };
   match r {
     Ok(()) => ExitCode::SUCCESS,
@@ -445,18 +516,27 @@ pub fn main() -> ExitCode {
 
 type CliResult = std::result::Result<(), Box<dyn std::error::Error>>;
 
+/// Logs to standard error at `level`; the audit log (target
+/// `muninn::audit`) is shown at every level (the access file turns it
+/// off).
 fn init_logging(level: LogLevel) {
+  use tracing_subscriber::prelude::*;
   let level = match level {
     LogLevel::Error => tracing::Level::ERROR,
     LogLevel::Warn => tracing::Level::WARN,
     LogLevel::Info => tracing::Level::INFO,
     LogLevel::Debug => tracing::Level::DEBUG,
   };
-  let _ = tracing_subscriber::fmt()
-    .with_max_level(level)
+  let filter = tracing_subscriber::filter::Targets::new()
+    .with_default(level)
+    .with_target(crate::auth::AUDIT_TARGET, tracing::Level::INFO);
+  let out = tracing_subscriber::fmt::layer()
     .with_writer(std::io::stderr)
     .with_ansi(false)
-    .with_target(false)
+    .with_target(false);
+  let _ = tracing_subscriber::registry()
+    .with(out)
+    .with(filter)
     .try_init();
 }
 
@@ -474,16 +554,30 @@ fn is_loopback(addr: &str) -> bool {
 /// `muninn serve`: runs until SIGINT/SIGTERM, then flushes and closes.
 pub fn serve(a: ServeArgs) -> CliResult {
   init_logging(a.log_level);
-  let cfg = a.config();
-  if cfg.api_key.is_none() && !is_loopback(&a.addr) {
+  let mut cfg = a.config();
+  if let Some(path) = &a.auth_config {
+    let access = Access::load(path)?;
+    tracing::info!(
+      "access rules from {}: {}",
+      path.display(),
+      access.summary()
+    );
+    for w in access.warnings() {
+      tracing::warn!("{}: {w}", path.display());
+    }
+    cfg.access = Some(access);
+  }
+  let auth = cfg.api_key.is_some() || cfg.access.is_some();
+  let loopback = is_loopback(&a.addr);
+  if !auth && !loopback {
     if !a.insecure_no_auth {
       return Err(
         format!(
           "refusing to listen on {} without an API key: anyone who can \
            reach it could read and change all data. Set MUNINN_API_KEY \
-           (or --api-key), listen on 127.0.0.1, or pass \
-           --insecure-no-auth (MUNINN_INSECURE_NO_AUTH=1) if the port is \
-           protected otherwise",
+           (or --api-key) or --auth-config FILE, listen on 127.0.0.1, or \
+           pass --insecure-no-auth (MUNINN_INSECURE_NO_AUTH=1) if the port \
+           is protected otherwise",
           a.addr
         )
         .into(),
@@ -495,7 +589,16 @@ pub fn serve(a: ServeArgs) -> CliResult {
       a.addr
     );
   }
-  if cfg.allowed_hosts.iter().any(|h| h == "*") && cfg.api_key.is_none() {
+  if auth && !loopback {
+    tracing::warn!(
+      "API keys and tokens travel unencrypted: {} is not a loopback \
+       address and this server speaks plain HTTP; anyone on the network \
+       path can read them. Put a TLS proxy in front of it, or keep the \
+       network private",
+      a.addr
+    );
+  }
+  if cfg.allowed_hosts.iter().any(|h| h == "*") && !auth {
     tracing::warn!(
       "any Host is accepted and no API key is set: web pages can reach this \
        server through DNS rebinding"
@@ -1080,6 +1183,77 @@ pub fn check(a: CheckArgs) -> ExitCode {
     ExitCode::SUCCESS
   } else {
     ExitCode::from(1)
+  }
+}
+
+/// The `[[key]]` entry of a key with SHA-256 `digest`, validated by the
+/// access-file parser.
+fn key_entry(a: &KeyEntryArgs, digest: &[u8; 32]) -> Result<String, String> {
+  let q = |s: &str| serde_json::to_string(s).unwrap_or_default();
+  let role = match a.role {
+    RoleArg::Read => "read",
+    RoleArg::Write => "write",
+    RoleArg::Admin => "admin",
+  };
+  let collections = if a.collections.is_empty() {
+    "[\"*\"]".to_string()
+  } else {
+    let c: Vec<String> = a.collections.iter().map(|c| q(c)).collect();
+    format!("[{}]", c.join(", "))
+  };
+  let entry = format!(
+    "[[key]]\nname = {}\nrole = \"{role}\"\ncollections = {collections}\n\
+     sha256 = \"{}\"\n",
+    q(&a.name),
+    crate::auth::hex(digest)
+  );
+  crate::auth::policy::parse(&entry)?;
+  Ok(entry)
+}
+
+/// `muninn auth`.
+pub fn auth(a: AuthArgs) -> CliResult {
+  match a.command {
+    AuthCommand::NewKey(k) => {
+      let key = crate::auth::new_key()?;
+      let entry = key_entry(&k, &crate::auth::sha256(key.as_bytes()))?;
+      eprintln!(
+        "New API key {:?} (shown only now; the access file keeps only its \
+         SHA-256):\n\n  {key}\n\nGive it to the client \
+         (\"Authorization: Bearer <key>\") and add this entry to the access \
+         file:\n",
+        k.name
+      );
+      print!("{entry}");
+      Ok(())
+    }
+    AuthCommand::HashKey(k) => {
+      let mut key = String::new();
+      std::io::stdin()
+        .read_line(&mut key)
+        .map_err(|e| format!("reading the key from standard input: {e}"))?;
+      let key = key.trim_end_matches(['\r', '\n']);
+      if key.is_empty() {
+        return Err("no key on standard input".into());
+      }
+      if key.len() < 16 {
+        eprintln!(
+          "warning: a key of {} characters can be guessed; `muninn auth \
+           new-key` makes one of 50",
+          key.len()
+        );
+      }
+      print!("{}", key_entry(&k, &crate::auth::sha256(key.as_bytes()))?);
+      Ok(())
+    }
+    AuthCommand::Check(c) => {
+      let access = Access::load(&c.file)?;
+      println!("{}: {}", c.file.display(), access.summary());
+      for w in access.warnings() {
+        println!("warning: {w}");
+      }
+      Ok(())
+    }
   }
 }
 

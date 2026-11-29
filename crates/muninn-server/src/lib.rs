@@ -28,6 +28,7 @@
 // scripts/check.sh run clippy with `-D warnings`, which makes it an error.
 #![warn(missing_docs)]
 
+mod auth;
 mod bulk;
 mod cli;
 mod client;
@@ -43,6 +44,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use axum::extract::ConnectInfo;
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::GracefulShutdown;
@@ -51,6 +53,7 @@ use muninn::Database;
 use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinSet;
 
+pub use auth::{Access, AccessError};
 pub use error::{ApiError, ErrorCode};
 pub use server::{AppState, MAX_BULK_BATCH, ServerConfig, router};
 
@@ -73,7 +76,10 @@ pub fn run_cli() -> std::process::ExitCode {
 /// new connections are closed at once. A closing connection first reads
 /// and discards what the client still sends (for up to 2 s and 1 MiB), so
 /// a response sent before the request body was read is not destroyed by a
-/// connection reset.
+/// connection reset. Requests carry the peer's address as
+/// `ConnectInfo<SocketAddr>`, by which trusted-proxy headers are judged
+/// (see [`Access`]), and an access file loaded with [`Access::load`] is
+/// checked for changes in the background.
 pub async fn serve(
   listener: tokio::net::TcpListener,
   state: AppState,
@@ -81,6 +87,8 @@ pub async fn serve(
   force: impl Future<Output = ()>,
 ) -> std::io::Result<()> {
   let cfg = state.config().clone();
+  // Reloads the access file when it changes.
+  let watcher = cfg.access.clone().map(|a| tokio::spawn(a.watch()));
   let service = TowerToHyperService::new(router(state));
   let slots = Arc::new(Semaphore::new(cfg.max_connections.max(1)));
   let mut http = http1::Builder::new();
@@ -117,7 +125,11 @@ pub async fn serve(
       tracing::debug!("cannot set TCP_NODELAY: {e}");
     }
     let io = TokioIo::new(linger::LingerStream::new(tcp));
-    let conn = graceful.watch(http.serve_connection(io, service.clone()));
+    let svc = WithPeer {
+      inner: service.clone(),
+      peer,
+    };
+    let conn = graceful.watch(http.serve_connection(io, svc));
     conns.spawn(async move {
       if let Err(e) = conn.await {
         tracing::debug!("connection from {peer}: {e}");
@@ -126,6 +138,9 @@ pub async fn serve(
     });
   }
   drop(listener);
+  if let Some(w) = watcher {
+    w.abort();
+  }
   let open = conns.len();
   if open > 0 {
     tracing::info!(
@@ -151,6 +166,28 @@ pub async fn serve(
   conns.abort_all();
   drop(conns);
   Ok(())
+}
+
+/// A connection's service: the router, with the peer's address added to
+/// every request.
+#[derive(Clone)]
+struct WithPeer<S> {
+  inner: S,
+  peer: std::net::SocketAddr,
+}
+
+impl<S, B> hyper::service::Service<hyper::Request<B>> for WithPeer<S>
+where
+  S: hyper::service::Service<hyper::Request<B>>,
+{
+  type Response = S::Response;
+  type Error = S::Error;
+  type Future = S::Future;
+
+  fn call(&self, mut req: hyper::Request<B>) -> Self::Future {
+    req.extensions_mut().insert(ConnectInfo(self.peer));
+    self.inner.call(req)
+  }
 }
 
 /// Counts SIGINT (Ctrl-C) and, on Unix, SIGTERM signals for the life of

@@ -4,7 +4,7 @@
 The guide includes its commands and their output from book/samples/, so
 what this script checks is exactly what readers see:
 
-- http/, security/, ops/: shell commands (mostly curl) run in order
+- http/, security/, access/, ops/: shell commands (mostly curl) run in order
   against a real `muninn serve` on a free port; `00-serve.sh` starts the
   server.
 - cli/: `muninn` commands run in order in a fresh directory.
@@ -13,7 +13,8 @@ what this script checks is exactly what readers see:
 - rust/: `<name>.out` is the output of `cargo run --example <name>` of
   the muninn-db crate (the examples themselves also run in cargo test).
 - python/: Python samples; skipped unless `muninn_db` can be imported.
-- cli-help/: `muninn [command] --help`, shown in the CLI reference.
+- cli-help/: `muninn [command] --help`, shown in the CLI reference
+  (`auth.new-key.txt` is `muninn auth new-key --help`).
 - The shell blocks of README.md and docs/API.md, run against a server.
 
 `NN-name.sh` is compared with `NN-name.out`: as JSON values when the
@@ -321,7 +322,8 @@ def python_suite(env, bless, required):
 def help_suite(env, bless):
   """cli-help/<command>.txt equals `muninn <command> --help`."""
   for f in sorted((SAMPLES / "cli-help").glob("*.txt")):
-    args = ["muninn"] + ([] if f.stem == "muninn" else [f.stem]) + ["--help"]
+    args = ["muninn"] + ([] if f.stem == "muninn" else f.stem.split(".")) \
+      + ["--help"]
     actual = run_shell(" ".join(args), ROOT, env)
     name = f"cli-help/{f.name}"
     if bless:
@@ -393,6 +395,7 @@ def main():
   suites = {
     "http": lambda: shell_suite("http", env, a.bless),
     "security": lambda: shell_suite("security", env, a.bless),
+    "access": lambda: shell_suite("access", env, a.bless),
     "cli": lambda: shell_suite("cli", env, a.bless),
     "ops": lambda: shell_suite("ops", env, a.bless),
     "filters": lambda: filters_suite(env, a.bless),

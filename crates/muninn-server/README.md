@@ -4,7 +4,7 @@
 
 This crate builds the `muninn` program:
 
-- `muninn serve --data <dir>` offers every database operation over HTTP with JSON: collections, documents, vector, keyword and hybrid search with filters, bulk imports, backups, statistics and Prometheus metrics. See the [HTTP API](https://github.com/KRuskowski/muninn/blob/main/docs/API.md).
+- `muninn serve --data <dir>` offers every database operation over HTTP with JSON: collections, documents, vector, keyword and hybrid search with filters, bulk imports, backups, statistics and Prometheus metrics, with API keys, roles per collection, single sign-on through an identity provider (OpenID Connect tokens or a signing-in proxy) and an audit log. See the [HTTP API](https://github.com/KRuskowski/muninn/blob/main/docs/API.md).
 - `muninn import`, `search`, `stats`, `compact`, `backup`, `restore` and `check` work on a data directory directly.
 
 Most people should use a prebuilt binary or Docker (below) rather than this crate. To build the program from crates.io:

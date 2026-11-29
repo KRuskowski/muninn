@@ -6,11 +6,11 @@ Every request needs:
 
 - `Host` naming an allowed host (see [Security](#security)): by default `localhost`, `127.0.0.1`, `[::1]` or the host given in `--addr`.
 - `Content-Type: application/json` on every request with a body (`application/x-ndjson` is also accepted for the bulk import). Other types are refused with 415.
-- `Authorization: Bearer <key>` when the server runs with an API key (`--api-key` or `MUNINN_API_KEY`), on every route except `GET /v1/health`.
+- `Authorization: Bearer <key or token>` when the server runs with an API key (`--api-key` or `MUNINN_API_KEY`) or an access file (`--auth-config`), on every route except `GET /v1/health` (see [Authentication and permissions](#authentication-and-permissions)).
 
 ## Security
 
-The server is meant for the machine it runs on. It listens on `127.0.0.1` by default and has no users or permissions: whoever can send it requests can read and change everything.
+The server is meant for the machine it runs on. It listens on `127.0.0.1` by default; without an API key or access file, whoever can send it requests can read and change everything.
 
 What it defends against:
 
@@ -18,7 +18,28 @@ What it defends against:
 - **Clients that hold resources.** Request headers must arrive within `--header-timeout` (10 s), which also closes idle keep-alive connections; a request body within `--body-timeout` (60 s); a bulk import may not pause longer than `--bulk-idle-timeout` (30 s). At most `--max-connections` (512) connections are open; more are closed at once. At most `--max-requests` (256) requests run at once and `--max-bulk` (2) bulk imports; beyond that the answer is 503 with `Retry-After: 1`.
 - **Memory exhaustion.** A parsed request takes several times its size in memory, so bodies are limited to `--body-limit` (16 MiB), bulk lines to `--bulk-line-limit` (1 MiB), and all bodies held at once to `--max-body-in-flight` (64 MiB; each bulk import reserves about 18 MiB of it). A body announced larger than the limit is refused with 413 before it is read; a request that would exceed the in-flight budget gets 503.
 
-What it does not do: encryption (TLS) and user accounts. To reach it from other machines, put it behind a reverse proxy that provides TLS and authentication, or at least set an API key, open the port only to trusted hosts, and add the name clients use with `--allowed-host NAME` or the environment variable `MUNINN_ALLOWED_HOSTS` (comma-separated names, IPv6 addresses in brackets such as `[fd00::1]`; `--allowed-host` on the command line replaces the variable; `*` turns the Host check off; only do that with an API key). `muninn serve` refuses to listen on any address other than a loopback one (`127.0.0.1`, `::1`, `localhost`) without an API key, unless it is started with `--insecure-no-auth` (or `MUNINN_INSECURE_NO_AUTH=1`) for a port that is protected in another way. Prefer `MUNINN_API_KEY` over `--api-key`: command lines are visible to other users of the machine.
+What it does not do: encryption (TLS). To reach it from other machines, put it behind a reverse proxy that provides TLS, set an API key or an access file (see [Authentication and permissions](#authentication-and-permissions)), open the port only to trusted hosts, and add the name clients use with `--allowed-host NAME` or the environment variable `MUNINN_ALLOWED_HOSTS` (comma-separated names, IPv6 addresses in brackets such as `[fd00::1]`; `--allowed-host` on the command line replaces the variable; `*` turns the Host check off; only do that with an API key). `muninn serve` refuses to listen on any address other than a loopback one (`127.0.0.1`, `::1`, `localhost`) without an API key or access file, and warns that credentials travel unencrypted when it has one, unless it is started with `--insecure-no-auth` (or `MUNINN_INSECURE_NO_AUTH=1`) for a port that is protected in another way. Prefer `MUNINN_API_KEY` over `--api-key`: command lines are visible to other users of the machine.
+
+## Authentication and permissions
+
+With `--api-key KEY` (or `MUNINN_API_KEY`), every request except `GET /v1/health` must send `Authorization: Bearer KEY`, and may then do everything.
+
+With an access file, `--auth-config FILE` (or `MUNINN_AUTH_CONFIG`), each caller has its own credentials and a role on some or all collections; the file is read again when it changes. The guide's [Users, roles and single sign-on](https://kruskowski.github.io/muninn/operations/auth.html) explains it with worked examples, and [docs/access.example.toml](https://github.com/KRuskowski/muninn/blob/main/docs/access.example.toml) is an annotated file. A request is identified by, in this order:
+
+1. `Authorization: Bearer <credential>`: an API key of the file (stored there as its SHA-256), the `--api-key`, or an access token (a signed JWT) of an identity provider in the file. A token must be signed with RS256, PS256, ES256 or EdDSA by a key the provider publishes (found through `<issuer>/.well-known/openid-configuration`), name the configured issuer exactly, carry one of the configured audiences, and be within its validity times (`exp` required; 60 s leeway). Unsigned, HMAC-signed (HS256 ...) and encrypted tokens are refused. Rules in the file map the token's claims (groups, scopes, roles or any other claim) to roles. Other schemes than `Bearer` count as no credentials. An invalid credential is refused; it never falls back to step 2.
+2. The user and group headers of a trusted proxy (by default Authentik's `X-authentik-username` and `X-authentik-groups`, groups separated by `|`), believed only from the proxy addresses in the file and mapped to roles by its rules.
+
+Roles, each including the ones before it:
+
+| role | routes |
+|---|---|
+| `read` | `GET /v1/collections` and `GET /v1/stats` (both list only collections the caller may read), `GET /v1/collections/{name}`, `POST .../search`, `GET .../documents/{id}`, `GET .../documents`, `POST .../documents:scan` |
+| `write` | also `POST .../documents`, `DELETE .../documents`, `POST .../documents:bulk`, `POST .../documents:write`, `POST .../flush` |
+| `admin` | also `PUT` and `DELETE /v1/collections/{name}`, `POST .../compact`, `POST /v1/backup`, `GET /metrics` |
+
+A role limited to some collections allows routes with `{name}` only for those collections (403 for any other, whether or not it exists). `GET /metrics` and a backup of all collections need the role on all collections; a backup of named collections (`"collections": [...]`) needs `admin` on each of them. `GET /v1/health` is public.
+
+Missing or invalid credentials get `401 unauthenticated` with `WWW-Authenticate: Bearer` (`Bearer error="invalid_token"` for a credential that was sent but is not valid); the message says why, for example `the token is not accepted: the token has expired`. Known callers without the permission get `403 forbidden`, with a message naming the caller, the role the request needs and the roles it has.
 
 ## Errors
 
@@ -31,8 +52,8 @@ Every failure returns the same body, with a matching status code:
 | code | status | when |
 |---|---|---|
 | `invalid_argument` | 400 | malformed JSON, unknown keys, a wrong vector dimension, an invalid schema or filter, an undeclared text or filter field |
-| `unauthenticated` | 401 | an API key is set and the request lacks it or has a wrong one |
-| `forbidden` | 403 | the `Host` or `Origin` header names a host that is not allowed; a backup while backups over HTTP are off, or into a path outside `--backup-dir` |
+| `unauthenticated` | 401 | an API key or access file is set and the request has no valid credentials (no key, a wrong key, a token that is expired, for another audience, from another issuer, or not validly signed) |
+| `forbidden` | 403 | the caller's role or collections do not allow the request; the `Host` or `Origin` header names a host that is not allowed; a backup while backups over HTTP are off, or into a path outside `--backup-dir` |
 | `read_only` | 403 | a write (creating or deleting a collection, writing or deleting documents, flush, compact, backup) to a server started with `--read-only` |
 | `not_found` | 404 | unknown collection, document or route |
 | `method_not_allowed` | 405 | the route exists but not with this method |
@@ -257,7 +278,7 @@ Fields must be declared `filterable` in the schema. A field holding a list match
 
 Writes a consistent backup of the database (or of some collections) into a new directory on the server's machine, while searches and writes continue. The backup is a data directory: restore it with `muninn restore` or by starting a server on it (see [Backups and restore](https://kruskowski.github.io/muninn/operations/backups.html)).
 
-Backups over HTTP are off unless the server runs with `--backup-dir DIR`; then every backup goes into a new directory inside `DIR`. Like every other endpoint, this one needs the API key when one is set.
+Backups over HTTP are off unless the server runs with `--backup-dir DIR`; then every backup goes into a new directory inside `DIR`. Like every other endpoint, this one needs the API key when one is set; with an access file, the `admin` role on every collection it backs up (on all collections when `collections` is left out).
 
 ```json
 {"path": "2026-11-28", "collections": ["docs"], "copy": false}
@@ -293,7 +314,7 @@ If the backup fails, or the server dies during it, the database is not affected 
 
 Prometheus metrics in the text exposition format (`text/plain; version=0.0.4`): requests by route, method and status code, a latency histogram per route, requests in flight, per-collection documents, segments, bytes on disk, log size, flush and compaction counts and durations, failures, and backups. The list of metrics and suggested alerts are in [Monitoring](https://kruskowski.github.io/muninn/operations/monitoring.html).
 
-The endpoint is guarded like every other: it needs `Authorization: Bearer <key>` when the server has an API key, and an allowed `Host`.
+The endpoint is guarded like every other: it needs `Authorization: Bearer <key>` when the server has an API key (with an access file, the `admin` role on all collections), and an allowed `Host`. With `per_principal = true` in the access file's `[metrics]`, it also counts requests per caller (`muninn_principal_requests_total`).
 
 ```sh
 curl -sS http://127.0.0.1:7700/metrics

@@ -298,5 +298,6 @@ pub fn all() -> Vec<(&'static str, Vec<Vec<u8>>)> {
     ("filter_json", filter_json()),
     ("schema_json", schema_json()),
     ("server", server()),
+    ("auth", crate::auth::seeds()),
   ]
 }

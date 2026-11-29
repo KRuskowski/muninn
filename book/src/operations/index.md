@@ -3,6 +3,7 @@
 This part is for running muninn in production: as a server, or embedded in a service that must not lose data.
 
 - [Running the server](server.md): access, security, limits, shutdown and logs.
+- [Users, roles and single sign-on](auth.md): API keys with roles and collections, identity-provider tokens (Authentik, Keycloak, Entra ID), signing-in proxies, the audit log.
 - [The data directory](data-directory.md): what is on disk, and what not to do with it.
 - [Backups and restore](backups.md).
 - [Monitoring](monitoring.md).

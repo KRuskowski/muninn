@@ -14,9 +14,11 @@ use axum::response::{IntoResponse, Response};
 pub enum ErrorCode {
   /// 400: the request is malformed or does not fit the collection.
   InvalidArgument,
-  /// 401: an API key is configured and the request lacks it.
+  /// 401: authentication is configured and the request has no valid
+  /// API key, token or trusted proxy identity.
   Unauthenticated,
-  /// 403: the Host or Origin header names a host that is not allowed.
+  /// 403: the Host or Origin header names a host that is not allowed, or
+  /// the principal's role or collections do not allow the request.
   Forbidden,
   /// 404: unknown collection, document or route.
   NotFound,
@@ -88,6 +90,8 @@ pub struct ApiError {
   /// much in flight). False for a collection that refuses writes until
   /// the server restarts, where retrying cannot help.
   retry_after: bool,
+  /// The `WWW-Authenticate` value of a 401, if not plain `Bearer`.
+  challenge: Option<&'static str>,
 }
 
 impl ApiError {
@@ -98,7 +102,15 @@ impl ApiError {
       code,
       message: message.into(),
       retry_after: code == ErrorCode::Unavailable,
+      challenge: None,
     }
+  }
+
+  /// Sends `challenge` as the `WWW-Authenticate` header of a 401 (for
+  /// example `Bearer error="invalid_token"`).
+  pub(crate) fn with_challenge(mut self, challenge: &'static str) -> Self {
+    self.challenge = Some(challenge);
+    self
   }
 
   /// Whether the response carries `Retry-After`: true for a transient
@@ -171,7 +183,8 @@ impl IntoResponse for ApiError {
     let h = resp.headers_mut();
     match self.code {
       ErrorCode::Unauthenticated => {
-        h.insert(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        let c = self.challenge.unwrap_or("Bearer");
+        h.insert(WWW_AUTHENTICATE, HeaderValue::from_static(c));
       }
       ErrorCode::Unavailable if self.retry_after() => {
         h.insert(RETRY_AFTER, HeaderValue::from_static("1"));

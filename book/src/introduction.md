@@ -15,7 +15,7 @@ muninn fits when you want search close to your data and your code:
 - **Search inside an application.** A desktop app, a service or a command-line tool gets fast search without running and operating a separate cluster.
 - **Filtering on what you know.** Restrict any search to documents of one user, language, date range or category, with the filter applied while searching, so you always get as many results as you asked for.
 
-muninn is a single-node database for one machine's disk. It does not replicate, shard or run across several machines, it has no user accounts, and its HTTP server is meant for the local machine or a trusted network (see [Running the server](operations/server.md)). If you need a distributed cluster, muninn is not that.
+muninn is a single-node database for one machine's disk. It does not replicate, shard or run across several machines, and its HTTP server is meant for the local machine or a trusted network (it can check users' permissions and sign them in through an identity provider, but does not encrypt traffic itself) (see [Running the server](operations/server.md)). If you need a distributed cluster, muninn is not that.
 
 ## What it offers
 
