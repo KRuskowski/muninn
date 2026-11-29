@@ -66,13 +66,13 @@ impl Rng {
   }
 }
 
-/// Copies a directory tree, skipping the database lock file.
+/// Copies a directory tree, skipping the database lock files.
 pub fn copy_dir(from: &Path, to: &Path) {
   std::fs::create_dir_all(to).unwrap();
   for e in std::fs::read_dir(from).unwrap() {
     let e = e.unwrap();
     let name = e.file_name();
-    if name == "LOCK" {
+    if name == "LOCK" || name == "LOCK.turn" {
       continue;
     }
     let ty = e.file_type().unwrap();

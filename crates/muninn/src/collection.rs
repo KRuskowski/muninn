@@ -225,8 +225,15 @@ pub(crate) struct Core {
   /// `schema`'s filterable fields, for checking query filters.
   pub filter_schema: muninn_filter::Schema,
   pub opts: Options,
-  /// `None` once the collection is dropped (its files are released).
+  /// `None` once the collection is dropped (its files are released), and
+  /// always for a read-only collection.
   wal: RwLock<Option<Wal>>,
+  /// Opened with [`Core::open_read_only`]: nothing on disk is changed.
+  read_only: bool,
+  /// Distinguishes this open of the collection from every other, so
+  /// scan cursors naming a memtable (whose ids restart at each open)
+  /// are not resolved against another open's memtables.
+  pub(crate) epoch: u64,
   state: Mutex<State>,
   /// Writers waiting for their turn or for room, and flush/compact
   /// callers waiting for the worker.
@@ -245,6 +252,18 @@ pub(crate) struct Core {
 /// Marker file in a dropped collection's directory that could not be
 /// renamed aside; such a directory is deleted, never opened.
 pub(crate) const DROPPED_MARKER: &str = "DROPPED";
+
+/// Total size of the files directly in `dir` (0 where unreadable).
+fn dir_bytes(dir: &Path) -> u64 {
+  std::fs::read_dir(dir)
+    .map(|rd| {
+      rd.filter_map(|e| e.ok()?.metadata().ok())
+        .filter(|m| m.is_file())
+        .map(|m| m.len())
+        .sum()
+    })
+    .unwrap_or(0)
+}
 
 /// Deletes a dropped collection's directory. A directory carrying the
 /// [`DROPPED_MARKER`] loses the marker last, so a removal that fails
@@ -288,6 +307,28 @@ impl Drop for DirRemover {
       let _ = remove_collection_dir(&p);
     }
   }
+}
+
+/// A value unlikely to repeat across opens: the clock, the process id
+/// and a per-process counter, hashed with a random key.
+fn new_epoch() -> u64 {
+  use std::hash::{BuildHasher, Hasher};
+  static N: AtomicU64 = AtomicU64::new(0);
+  let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+  h.write_u128(
+    std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .map_or(0, |d| d.as_nanos()),
+  );
+  h.write_u32(std::process::id());
+  h.write_u64(N.fetch_add(1, Ordering::Relaxed));
+  h.finish()
+}
+
+fn read_only_err(name: &str) -> Error {
+  Error::invalid(format!(
+    "collection {name:?} is open read-only (Database::open_read_only)"
+  ))
 }
 
 fn poisoned_err(msg: &str) -> Error {
@@ -369,6 +410,15 @@ fn apply_record(
           killed += usize::from(kill(id, &mut g));
         }
       }
+      Op::Write(ids, docs) => {
+        for id in ids {
+          killed += usize::from(kill(id, &mut g));
+        }
+        for d in docs {
+          kill(&d.id, &mut g);
+          active.insert(&mut g, d)?;
+        }
+      }
     }
     Ok(killed)
   })();
@@ -396,7 +446,7 @@ fn freeze(
   current: &RwLock<Arc<Version>>,
   st: &mut State,
 ) -> Result<()> {
-  let m = Memtable::new(st.next_mem_id, schema)?;
+  let m = Memtable::new(st.next_mem_id, schema, st.applied_lsn + 1)?;
   st.next_mem_id += 1;
   let old = st.version.active().id;
   let mut nv = (*st.version).clone();
@@ -422,12 +472,12 @@ fn is_full(opts: &Options, st: &State) -> bool {
   bytes >= opts.memtable_max_bytes
 }
 
-/// Removes files of segments a crashed flush or merge wrote but never
-/// committed: ids at or above the manifest's `next_segment_id`. The
-/// store's gc keeps those, because in a running collection they belong to
-/// work in flight; at open nothing is in flight (the directory is locked).
-fn remove_uncommitted(dir: &Path, next_id: u64) -> Result<()> {
-  let mut removed = false;
+/// Files of segments a crashed flush or merge wrote but never committed:
+/// ids at or above the manifest's `next_segment_id`. The store's gc
+/// keeps those, because in a running collection they belong to work in
+/// flight; at open nothing is in flight (the directory is locked).
+fn uncommitted(dir: &Path, next_id: u64) -> Result<Vec<PathBuf>> {
+  let mut out = Vec::new();
   for e in std::fs::read_dir(dir)? {
     let e = e?;
     let name = e.file_name();
@@ -439,18 +489,38 @@ fn remove_uncommitted(dir: &Path, next_id: u64) -> Result<()> {
     if digits.is_empty() || !e.file_type()?.is_file() {
       continue;
     }
-    // A file still in use (Windows refuses to delete mapped files) is
-    // left for a later attempt; it is never referenced by a manifest.
-    if digits.parse::<u64>().is_ok_and(|id| id >= next_id)
-      && std::fs::remove_file(e.path()).is_ok()
-    {
-      removed = true;
+    if digits.parse::<u64>().is_ok_and(|id| id >= next_id) {
+      out.push(e.path());
     }
   }
-  if removed {
+  Ok(out)
+}
+
+/// Removes `files` (from [`uncommitted`]). A file still in use (Windows
+/// refuses to delete mapped files) is left for a later attempt; it is
+/// never referenced by a manifest.
+fn remove_files(dir: &Path, files: &[PathBuf]) -> Result<()> {
+  let removed = files
+    .iter()
+    .filter(|p| std::fs::remove_file(p).is_ok())
+    .count();
+  if removed > 0 {
     muninn_store::fs::sync_dir(dir)?;
   }
   Ok(())
+}
+
+/// Fails with [`Error::Unsupported`] if the log after `cp` holds a
+/// segment or a record of a newer format. Damage is left to recovery.
+fn check_log_formats(dir: &Path, cp: Lsn) -> Result<()> {
+  match muninn_store::wal::inspect(&dir.join(WAL_DIR), cp + 1, |_, rec| {
+    codec::check_format(rec)
+  }) {
+    Ok(_) => Ok(()),
+    Err(e @ Error::Unsupported(_)) => Err(e),
+    // Missing or damaged: recovery decides.
+    Err(_) => Ok(()),
+  }
 }
 
 /// Above this many segments, background merging first merges the
@@ -686,6 +756,28 @@ impl Core {
   /// Opens the collection at `dir`: loads the manifest and segments and
   /// replays the WAL.
   pub(crate) fn open(dir: &Path, name: &str, opts: &Options) -> Result<Core> {
+    Core::open_with(dir, name, opts, false)
+  }
+
+  /// Opens the collection at `dir` for reading only: like
+  /// [`Core::open`], but nothing on disk is written, deleted or repaired.
+  /// The WAL is read as recovery would read it; a torn tail is ignored
+  /// (recovery would cut it), damage before the end is refused, since
+  /// only a writer may set it aside.
+  pub(crate) fn open_read_only(
+    dir: &Path,
+    name: &str,
+    opts: &Options,
+  ) -> Result<Core> {
+    Core::open_with(dir, name, opts, true)
+  }
+
+  fn open_with(
+    dir: &Path,
+    name: &str,
+    opts: &Options,
+    read_only: bool,
+  ) -> Result<Core> {
     match std::fs::read_to_string(dir.join(WAL_DAMAGED)) {
       Ok(msg) => {
         return Err(Error::corrupt(format!("{}: {msg}", dir.display())));
@@ -703,8 +795,6 @@ impl Core {
         crate::segment::check_roles(e, &schema)?;
       }
     }
-    remove_uncommitted(dir, m.next_segment_id)?;
-    store.gc(true, &[])?;
     let mut views = Vec::with_capacity(m.segments.len() + 1);
     let mut tombs = HashMap::new();
     for e in &m.segments {
@@ -736,7 +826,23 @@ impl Core {
       views.push(view);
     }
     let nseg = views.len();
-    views.push(View::mem(Arc::new(Memtable::new(1, &schema)?)));
+    if !read_only {
+      // Clean-up deletes files, so first refuse what a newer muninn wrote
+      // (manifest, schema, segment files and tombstones above, the log
+      // here): a collection this version cannot open must stay exactly
+      // as it is.
+      let doomed = uncommitted(dir, m.next_segment_id)?;
+      if !doomed.is_empty() || !store.gc(false, &[])?.is_empty() {
+        check_log_formats(dir, m.wal_checkpoint_lsn)?;
+      }
+      remove_files(dir, &doomed)?;
+      store.gc(true, &[])?;
+    }
+    views.push(View::mem(Arc::new(Memtable::new(
+      1,
+      &schema,
+      m.wal_checkpoint_lsn + 1,
+    )?)));
     let version = Arc::new(Version { views, nseg });
     let current = RwLock::new(version.clone());
     let cp = m.wal_checkpoint_lsn;
@@ -760,6 +866,46 @@ impl Core {
       err_gen: 0,
       shutdown: false,
     };
+    if read_only {
+      let insp = muninn_store::wal::inspect(
+        &dir.join(WAL_DIR),
+        cp + 1,
+        |lsn, payload| {
+          apply_record(&schema, &current, &mut st, payload)?;
+          st.applied_lsn = lsn;
+          if is_full(opts, &st) {
+            freeze(&schema, &current, &mut st)?;
+          }
+          Ok(())
+        },
+      )?;
+      if insp.scan_start_lsn > cp + 1 && insp.last_lsn >= insp.scan_start_lsn {
+        return Err(Error::corrupt(format!(
+          "{}: the write-ahead log lacks records {} to {} after the last \
+           checkpoint",
+          dir.display(),
+          cp + 1,
+          insp.scan_start_lsn - 1
+        )));
+      }
+      // A torn tail is what a crash leaves; recovery would cut it, and
+      // reading up to it is what recovery would replay. Damage that
+      // recovery would set aside or that reaches below the checkpoint
+      // needs a writer to record it.
+      let below_checkpoint = insp.cut.is_some() && insp.last_lsn < cp;
+      if !insp.would_discard.is_empty() || below_checkpoint {
+        return Err(Error::corrupt(format!(
+          "{}: the write-ahead log is damaged before its end ({:?}); open \
+           the database for writing to recover what survived",
+          dir.display(),
+          insp.cut
+        )));
+      }
+      st.applied_lsn = st.applied_lsn.max(insp.last_lsn);
+      return Core::assemble(
+        dir, name, schema, opts, None, st, current, store, m, tombs,
+      );
+    }
     let wal_opts = WalOptions::default()
       .durability(opts.durability)
       .segment_size(opts.wal_segment_size)
@@ -804,20 +950,50 @@ impl Core {
       return Err(Error::corrupt(format!("{}: {msg}", dir.display())));
     }
     st.applied_lsn = st.applied_lsn.max(wal.last_lsn());
+    Core::assemble(
+      dir,
+      name,
+      schema,
+      opts,
+      Some(wal),
+      st,
+      current,
+      store,
+      m,
+      tombs,
+    )
+  }
+
+  /// The opened parts as a `Core`; read-only without a WAL.
+  #[allow(clippy::too_many_arguments)]
+  fn assemble(
+    dir: &Path,
+    name: &str,
+    schema: Schema,
+    opts: &Options,
+    wal: Option<Wal>,
+    st: State,
+    current: RwLock<Arc<Version>>,
+    store: ManifestStore,
+    manifest: Manifest,
+    tombs: HashMap<u64, (u64, Option<Arc<BitSet>>)>,
+  ) -> Result<Core> {
     Ok(Core {
       dir: dir.to_path_buf(),
       name: name.to_string(),
       filter_schema: schema.filter_schema()?,
+      read_only: wal.is_none(),
+      epoch: new_epoch(),
       schema,
       opts: opts.clone(),
-      wal: RwLock::new(Some(wal)),
+      wal: RwLock::new(wal),
       state: Mutex::new(st),
       cv: Condvar::new(),
       worker_cv: Condvar::new(),
       current,
       disk: Mutex::new(Disk {
         store,
-        manifest: m,
+        manifest,
         tombs,
       }),
       dropped: AtomicBool::new(false),
@@ -873,7 +1049,16 @@ impl Core {
   }
 
   /// Runs `f` on the open WAL; `NotFound` once the collection is dropped.
+  /// Fails for a read-only collection.
+  pub(crate) fn check_writable(&self) -> Result<()> {
+    if self.read_only {
+      return Err(read_only_err(&self.name));
+    }
+    Ok(())
+  }
+
   fn with_wal<T>(&self, f: impl FnOnce(&Wal) -> Result<T>) -> Result<T> {
+    self.check_writable()?;
     let g = read(&self.wal);
     match g.as_ref() {
       Some(w) => f(w),
@@ -894,7 +1079,7 @@ impl Core {
     if let Some(w) = wal {
       let _ = w.close();
     }
-    if let Ok(m) = Memtable::new(u64::MAX, &self.schema) {
+    if let Ok(m) = Memtable::new(u64::MAX, &self.schema, 0) {
       let empty = Arc::new(Version {
         views: vec![View::mem(Arc::new(m))],
         nseg: 0,
@@ -996,6 +1181,23 @@ impl Core {
     self.write(codec::encode_delete(ids)?)
   }
 
+  /// Deletes, then upserts, in one record; returns how many of `ids`
+  /// named a live document.
+  pub(crate) fn write_batch(
+    &self,
+    docs: &[Document],
+    ids: &[Id],
+  ) -> Result<usize> {
+    match (docs.is_empty(), ids.is_empty()) {
+      (true, true) => Ok(0),
+      (false, true) => self.upsert(docs).map(|()| 0),
+      (true, false) => self.delete(ids),
+      (false, false) => {
+        self.write(codec::encode_write(&self.schema, docs, ids)?)
+      }
+    }
+  }
+
   /// Waits until `done(state)` or a failure; flush failures count only if
   /// `flush_errors`. Returns the state lock.
   fn wait_for<'a>(
@@ -1028,6 +1230,7 @@ impl Core {
   /// Writes everything applied so far to segments.
   pub(crate) fn flush(&self) -> Result<()> {
     self.check_live()?;
+    self.check_writable()?;
     let mut st = self.lock()?;
     if let Some(m) = &st.poisoned {
       return Err(poisoned_err(m));
@@ -1300,7 +1503,9 @@ impl Core {
       Err(_) => return,
     };
     // Best effort: the files are harmless, and the next open retries.
-    let _ = remove_uncommitted(&self.dir, next);
+    if let Ok(files) = uncommitted(&self.dir, next) {
+      let _ = remove_files(&self.dir, &files);
+    }
   }
 
   /// Writes the oldest frozen memtable as a segment and publishes it.
@@ -1343,7 +1548,9 @@ impl Core {
           &self.opts,
           graph,
         )?;
-        Some(Arc::new(Segment::open(&self.dir, &entry, &self.schema)?))
+        let mut s = Segment::open(&self.dir, &entry, &self.schema)?;
+        s.from_mem = Some(mem.id);
+        Some(Arc::new(s))
       } else {
         None
       }
@@ -1748,7 +1955,11 @@ impl Core {
       .filter_map(View::segment)
       .map(|s| s.bytes)
       .sum();
-    let (wal_bytes, ws) = self.with_wal(|w| Ok((w.disk_bytes(), w.stats())))?;
+    let (wal_bytes, ws) = if self.read_only {
+      (dir_bytes(&self.dir.join(WAL_DIR)), Default::default())
+    } else {
+      self.with_wal(|w| Ok((w.disk_bytes(), w.stats())))?
+    };
     let refusing = self.lock().map(|st| st.poisoned.is_some()).unwrap_or(true);
     let c = &self.counters;
     let get = |n: &AtomicU64| n.load(Ordering::Relaxed);
@@ -1783,7 +1994,11 @@ impl Core {
     let mut s = CollectionStats {
       pending_flushes: pending,
       last_lsn: last,
-      durable_lsn: self.with_wal(|w| Ok(w.durable_lsn())).unwrap_or(0),
+      durable_lsn: if self.read_only {
+        last
+      } else {
+        self.with_wal(|w| Ok(w.durable_lsn())).unwrap_or(0)
+      },
       checkpoint_lsn: cp,
       ..Default::default()
     };
@@ -1834,13 +2049,20 @@ impl Handle {
     lock: Arc<muninn_store::DirLock>,
   ) -> Result<Arc<Handle>> {
     let core = Arc::new(core);
-    let c = core.clone();
-    let t = std::thread::Builder::new()
-      .name(format!("muninn-{}", core.name))
-      .spawn(move || c.run_worker())?;
+    // A read-only collection never flushes or merges: no worker.
+    let worker = if core.read_only {
+      None
+    } else {
+      let c = core.clone();
+      Some(
+        std::thread::Builder::new()
+          .name(format!("muninn-{}", core.name))
+          .spawn(move || c.run_worker())?,
+      )
+    };
     Ok(Arc::new(Handle {
       core,
-      worker: Mutex::new(Some(t)),
+      worker: Mutex::new(worker),
       _lock: lock,
     }))
   }
@@ -1891,6 +2113,30 @@ impl Collection {
     Ok(())
   }
 
+  /// Deletes `deletes` and upserts `upserts` as one atomic batch, like
+  /// [`Collection::upsert`]: after a crash all of it is there or none of
+  /// it, and no search sees part of it. The deletes come first, so an id
+  /// in both lists ends up holding its new document. Unknown ids among
+  /// `deletes` are ignored.
+  ///
+  /// A batch that both deletes and upserts is logged in a record format
+  /// that releases before this method existed cannot read; they refuse a
+  /// collection holding one (as newer data) until it has been flushed.
+  pub fn write(&self, upserts: &[Document], deletes: &[Id]) -> Result<()> {
+    self.h.core.write_batch(upserts, deletes).map(|_| ())
+  }
+
+  /// Like [`Collection::write`], and returns how many of `deletes` named
+  /// a document that existed before the batch (an id listed twice counts
+  /// once), as [`Collection::delete_counted`] does.
+  pub fn write_counted(
+    &self,
+    upserts: &[Document],
+    deletes: &[Id],
+  ) -> Result<usize> {
+    self.h.core.write_batch(upserts, deletes)
+  }
+
   /// Like [`Collection::delete`], and returns how many of `ids` named a
   /// document that existed (an id listed twice counts once). The count
   /// is exact even with concurrent writers: it is taken when the batch is
@@ -1904,6 +2150,83 @@ impl Collection {
   pub fn get(&self, id: &Id) -> Result<Option<Document>> {
     self.h.core.check_live()?;
     crate::search::get(&self.h.core, id)
+  }
+
+  /// Every live document whose payload matches `filter` (every live
+  /// document without one), in the order they were written; a replaced
+  /// document comes at the position of its last write. Filter fields must
+  /// be declared filterable.
+  ///
+  /// The scan reads one consistent snapshot, taken now: no write is seen
+  /// in part, and writes made while it runs are not seen. Documents are
+  /// read as the iterator advances, a few at a time, so the documents
+  /// held in memory stay few however large the collection is. Writers
+  /// are held up at most for copying a few documents, and with a filter
+  /// once per in-memory part for evaluating the filter on it (under the
+  /// same lock a search takes). The snapshot keeps what it needs until
+  /// the `Scan` is dropped (like a running search): the files of its
+  /// segments, and its in-memory parts (recent writes, at most a few
+  /// memtables) even after they were flushed. Drop scans you no longer
+  /// read.
+  ///
+  /// ```no_run
+  /// # fn f(c: &muninn::Collection) -> muninn::Result<()> {
+  /// for doc in c.scan(None)? {
+  ///   let doc = doc?;
+  ///   println!("{:?}", doc.id);
+  /// }
+  /// # Ok(())
+  /// # }
+  /// ```
+  pub fn scan(&self, filter: Option<&crate::Filter>) -> Result<crate::Scan> {
+    crate::Scan::new(self, filter, None)
+  }
+
+  /// Continues a scan where `cursor` (from [`crate::Scan::cursor`] or a
+  /// [`crate::ScanPage`]) left off, on a new snapshot: documents written
+  /// after the cursor's position are returned, those before it are not.
+  /// A document written again (replaced) since the cursor was made is
+  /// returned again at its new position, a deleted one is not returned.
+  /// No document is ever skipped. But after a merge (background merging,
+  /// or [`Collection::compact`]) of the part of the collection the cursor
+  /// points into, or after the collection was reopened for a position
+  /// among unflushed writes, the scan restarts at the beginning of the
+  /// merged part: documents may come again, up to the whole merged part,
+  /// and after `compact()` possibly the whole collection. Callers that
+  /// must not see a document twice deduplicate by id, or hold one
+  /// [`crate::Scan`] (one snapshot) instead of resuming. A cursor only
+  /// makes sense for the collection that made it.
+  pub fn scan_from(
+    &self,
+    filter: Option<&crate::Filter>,
+    cursor: &crate::ScanCursor,
+  ) -> Result<crate::Scan> {
+    crate::Scan::new(self, filter, Some(cursor))
+  }
+
+  /// One page of a scan: up to `limit` documents from `cursor` on (from
+  /// the beginning without one), and the cursor of the next page, `None`
+  /// once the scan reached the end. Each page reads its own snapshot, so
+  /// nothing is held between pages; see [`Collection::scan_from`] for
+  /// what that means when the collection changes in between.
+  pub fn scan_page(
+    &self,
+    filter: Option<&crate::Filter>,
+    cursor: Option<&crate::ScanCursor>,
+    limit: usize,
+  ) -> Result<crate::ScanPage> {
+    let mut s = crate::Scan::new(self, filter, cursor)?;
+    let documents = s.by_ref().take(limit).collect::<Result<Vec<_>>>()?;
+    let next = if s.has_more()? {
+      Some(s.cursor())
+    } else {
+      None
+    };
+    Ok(crate::ScanPage { documents, next })
+  }
+
+  pub(crate) fn core(&self) -> &Core {
+    &self.h.core
   }
 
   /// Searches; see [`crate::Query`].
@@ -1952,6 +2275,8 @@ impl Collection {
     target: impl AsRef<Path>,
     opts: &crate::BackupOptions,
   ) -> Result<crate::BackupReport> {
+    // Before anything is created at the target.
+    self.h.core.check_writable()?;
     crate::backup::backup_collections(
       target.as_ref(),
       &self.h.core.db_dir(),

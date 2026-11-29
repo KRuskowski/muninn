@@ -824,3 +824,84 @@ fn idmap_seeded_writes_are_reproducible() {
   let f = FrozenIdMap::open(Region::copy_from(&a)).unwrap();
   assert_eq!(f.get_u64(1_000_003), Some(1));
 }
+
+#[test]
+fn shared_locks_exclude_the_writer_but_not_each_other() {
+  let d = TestDir::new("lock-shared");
+  // No lock file yet (nothing was ever opened for writing): a reader
+  // creates empty ones and locks them.
+  let first = DirLock::acquire_shared(d.path()).unwrap();
+  assert!(first.is_shared() && first.is_locked());
+  assert_eq!(std::fs::read(d.path().join("LOCK")).unwrap(), b"");
+  assert!(d.path().join("LOCK.turn").exists());
+  assert!(DirLock::acquire(d.path()).is_err());
+  drop(first);
+  // A missing directory is an error naming it.
+  let missing = d.path().join("missing");
+  match DirLock::acquire_shared(&missing).unwrap_err() {
+    Error::Io(e) => {
+      assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+      assert!(e.to_string().contains("missing"), "{e}");
+    }
+    other => panic!("unexpected {other:?}"),
+  }
+  let writer = DirLock::acquire(d.path()).unwrap();
+  assert!(!writer.is_shared());
+  match DirLock::acquire_shared(d.path()).unwrap_err() {
+    Error::Io(e) => assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock),
+    other => panic!("unexpected {other:?}"),
+  }
+  drop(writer);
+  let before = std::fs::read(d.path().join("LOCK")).unwrap();
+  let a = DirLock::acquire_shared(d.path()).unwrap();
+  let b = DirLock::acquire_shared(d.path()).unwrap();
+  match DirLock::acquire(d.path()).unwrap_err() {
+    Error::Io(e) => assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock),
+    other => panic!("unexpected {other:?}"),
+  }
+  // Shared holders never write the lock file.
+  assert_eq!(std::fs::read(d.path().join("LOCK")).unwrap(), before);
+  drop(a);
+  assert!(DirLock::acquire(d.path()).is_err());
+  drop(b);
+  DirLock::acquire(d.path()).unwrap();
+}
+
+/// "Wait as long as it takes": a wait too long to add to the clock means
+/// no deadline. Before, `Instant::now() + Duration::MAX` panicked even on
+/// a free directory.
+#[test]
+fn locks_wait_forever_without_overflowing() {
+  let d = TestDir::new("lock-max");
+  let w = DirLock::acquire_waiting(d.path(), std::time::Duration::MAX).unwrap();
+  drop(w);
+  let r = DirLock::acquire_shared_waiting(d.path(), std::time::Duration::MAX)
+    .unwrap();
+  assert!(r.is_shared());
+  // And it does wait: a writer behind this reader gets in once it closes.
+  let p = d.path().to_path_buf();
+  let t = std::thread::spawn(move || {
+    DirLock::acquire_waiting(&p, std::time::Duration::MAX).map(|_| ())
+  });
+  std::thread::sleep(std::time::Duration::from_millis(200));
+  assert!(!t.is_finished());
+  drop(r);
+  t.join().unwrap().unwrap();
+}
+
+/// `acquire_shared_existing` creates nothing: `None` without a lock file.
+#[test]
+fn existing_shared_locks_create_nothing() {
+  let d = TestDir::new("lock-existing");
+  assert!(
+    DirLock::acquire_shared_existing(d.path())
+      .unwrap()
+      .is_none()
+  );
+  assert!(!d.path().join("LOCK").exists());
+  assert!(!d.path().join("LOCK.turn").exists());
+  drop(DirLock::acquire(d.path()).unwrap());
+  let r = DirLock::acquire_shared_existing(d.path()).unwrap().unwrap();
+  assert!(r.is_shared() && r.is_locked());
+  assert!(DirLock::acquire(d.path()).is_err());
+}

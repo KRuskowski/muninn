@@ -78,6 +78,7 @@ pub(crate) async fn bulk(
   headers: HeaderMap,
   body: RawBody,
 ) -> Result<Response, ApiError> {
+  st.check_writable()?;
   let start = Instant::now();
   guard::check_content_type(
     &headers,

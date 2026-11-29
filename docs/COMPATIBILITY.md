@@ -8,7 +8,7 @@ What muninn promises from 1.0.0 on, and how the project keeps those promises. In
 | HTTP API | `/v1` keeps working; only additions | `crates/muninn-server/tests` |
 | command line | commands, options and exit codes keep working | `crates/muninn-server/tests/cli.rs` |
 | data files | every 1.x version reads data written by any earlier 1.x version | golden files, `crates/muninn/tests/compat.rs` |
-| downgrade | not supported; an older version refuses newer data and leaves it untouched | `crates/muninn/tests/compat.rs` |
+| downgrade | not supported; an older version refuses newer data and leaves it intact (see "Downgrading") | `crates/muninn/tests/compat.rs` |
 | platforms | Linux x86-64, Linux ARM64, Windows x86-64 | CI |
 
 ## Versions
@@ -91,7 +91,9 @@ Back up before upgrading: run `flush` (or stop the server), then copy the data d
 
 ### Downgrading
 
-Going back to an older version is not supported in general. It works as long as the newer version wrote nothing in a newer format; the changelog says when a release starts writing a new format ("older versions cannot open ..."). If the data contains a file in a newer format, every release from 1.0.0 on refuses to open that collection with an `unsupported` error naming the file ("written by a newer muninn"), and changes nothing on disk: open it with the newer version again, or restore the backup. Other collections of the database open normally.
+Going back to an older version is not supported in general. It works as long as the newer version wrote nothing in a newer format; the changelog says when a release starts writing a new format ("older versions cannot open ..."). If the data contains a file or a log record in a newer format, every release from 1.0.0 on refuses to open that collection with an `unsupported` error naming the collection and what is newer ("written by a newer muninn"): open it with the newer version again, or restore the backup. Other collections of the database open normally. Nothing the collection's data consists of is changed: from 1.1 on the refusal comes before anything on disk is touched; 1.0 may first delete files that an interrupted flush or merge left behind uncommitted (files no saved state refers to, which the newer version would delete as well).
+
+Data written by 1.1 that 1.0 cannot open: a collection whose write-ahead log still holds a combined write (`Collection::write` with both deletes and upserts, `POST .../documents:write`). The log only holds what was written since the last flush, and closing a database does not flush: before going back to 1.0, call `flush` (or `compact`) on every collection that received combined writes, then close it. 1.0's `muninn check` reports such a log record as a problem (a record it cannot decode); 1.1's says the record is from a newer format and nothing is damaged. The segment metadata 1.1 adds (`first_lsn`, see `docs/FORMAT.md`) and the turnstile file `LOCK.turn` are ignored by 1.0.
 
 ### Guards
 

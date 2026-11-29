@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import dataclasses
-from typing import Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Union
+
+if TYPE_CHECKING:
+  from ._muninn import Hit
 
 __all__ = ["Options", "Rrf", "Weighted"]
 
@@ -39,6 +42,11 @@ class Options:
       (default 4 000 000).
     wal_segment_size: Size of one write-ahead-log file in bytes, at
       least 65536 (default 64 MiB).
+    lock_timeout: Seconds `Database.open` waits for another process to
+      close the database before it raises `DatabaseLockedError`
+      (default 0: at once). Waiting is fair: a writer that waits goes
+      ahead of readers that arrive after it, and while it waits, new
+      readers wait (and may time out) behind it.
   """
 
   durability: Optional[str] = None
@@ -53,14 +61,27 @@ class Options:
   compact_deleted_ratio: Optional[float] = None
   max_merge_docs: Optional[int] = None
   wal_segment_size: Optional[int] = None
+  lock_timeout: Optional[float] = None
 
   def to_dict(self) -> Dict[str, Any]:
     """The options that are set."""
     return {k: v for k, v in dataclasses.asdict(self).items()
             if v is not None}
 
+Hits = Iterable[Union["Hit", Dict[str, Any]]]
+
+class _Fuse:
+  """`fuse`, shared by the fusion settings."""
+
+  def fuse(self, vector_hits: Hits, text_hits: Hits,
+           k: int = 10) -> List["Hit"]:
+    """Combines the hits of a vector search and a text search the way a
+    hybrid search combines its two sides (see `muninn_db.fuse`)."""
+    from ._muninn import fuse
+    return fuse(vector_hits, text_hits, k=k, fusion=self)
+
 @dataclasses.dataclass(frozen=True)
-class Rrf:
+class Rrf(_Fuse):
   """Reciprocal-rank fusion for hybrid searches (the default).
 
   A document scores `sum 1 / (k + rank)` over the result lists it
@@ -73,7 +94,7 @@ class Rrf:
     return {"rrf": {"k": self.k}}
 
 @dataclasses.dataclass(frozen=True)
-class Weighted:
+class Weighted(_Fuse):
   """Weighted sum of min-max normalised scores for hybrid searches."""
 
   vector: float

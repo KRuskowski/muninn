@@ -69,6 +69,26 @@ pub struct Options {
   /// Size of one write-ahead-log file before a new one is started.
   /// Default 64 MiB.
   pub wal_segment_size: u64,
+  /// How long [`crate::Database::open`] and
+  /// [`crate::Database::open_read_only`] wait for another process to
+  /// close the database before they fail with "already open". Waiting
+  /// openers take turns: a writer that waits goes ahead of readers that
+  /// arrive after it, so a stream of readers cannot keep it out (see
+  /// `DirLock` in `muninn-store`). Default zero: fail at once;
+  /// `Duration::MAX` waits for as long as it takes.
+  ///
+  /// The price of that fairness: while a writer waits, readers that want
+  /// to open the database wait too, even if the writer cannot get in
+  /// before its own timeout (the current readers hold on longer). They
+  /// fail with "about to be opened for writing" once their own wait runs
+  /// out, until the writer got in or gave up. Keep writer timeouts in
+  /// proportion to how long readers keep the database open.
+  ///
+  /// A child process started while this process has a database open
+  /// holds a copy of its lock until it starts its program (moments). A
+  /// program that starts processes and reopens a database right after
+  /// closing it should therefore reopen with a short `lock_timeout`.
+  pub lock_timeout: Duration,
   /// Fault injection for crash tests. Not part of the stable API.
   #[doc(hidden)]
   pub failpoint: Option<Failpoint>,
@@ -88,12 +108,20 @@ impl Default for Options {
       compact_deleted_ratio: 0.3,
       max_merge_docs: 4_000_000,
       wal_segment_size: 64 << 20,
+      lock_timeout: Duration::ZERO,
       failpoint: None,
     }
   }
 }
 
 impl Options {
+  /// Sets how long opening waits for another process to close the
+  /// database (see [`Options::lock_timeout`]).
+  pub fn lock_timeout(mut self, wait: Duration) -> Self {
+    self.lock_timeout = wait;
+    self
+  }
+
   /// Sets the durability mode.
   pub fn durability(mut self, d: Durability) -> Self {
     self.durability = d;

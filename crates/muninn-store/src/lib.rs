@@ -13,7 +13,7 @@
 //! A collection directory managed with this crate looks like:
 //!
 //! ```text
-//! <dir>/LOCK                       DirLock
+//! <dir>/LOCK, <dir>/LOCK.turn      DirLock
 //! <dir>/MANIFEST-<generation>      ManifestStore (newest valid wins)
 //! <dir>/wal/<first_lsn>.wal        Wal segments
 //! <dir>/seg-<id>.<ext>             segment files named by the manifest
@@ -44,7 +44,7 @@ pub mod wal;
 pub use idmap::{
   ExternalId, ExternalIdRef, FrozenIdMap, IDMAP_KIND, IDMAP_VERSION, IdMap,
 };
-pub use lock::{DirLock, LOCK_FILE};
+pub use lock::{DirLock, LOCK_FILE, TURN_FILE};
 pub use manifest::{
   KEEP_MANIFESTS, MANIFEST_KIND, MANIFEST_PREFIX, MANIFEST_VERSION, Manifest,
   ManifestStore, SegmentEntry, manifest_file_name, segment_file_name,

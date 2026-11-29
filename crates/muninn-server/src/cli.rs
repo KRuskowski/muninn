@@ -88,6 +88,11 @@ pub struct DataArgs {
   /// Do not merge on-disk segments in the background.
   #[arg(long)]
   pub no_auto_compact: bool,
+  /// If another process has the database open, wait up to this many
+  /// seconds for it to close it (default: fail at once). A writer that
+  /// waits goes ahead of readers that arrive after it.
+  #[arg(long, value_name = "S", default_value_t = 0.0)]
+  pub lock_timeout: f64,
 }
 
 impl DataArgs {
@@ -102,6 +107,9 @@ impl DataArgs {
     });
     if let Some(n) = self.memtable_max_docs {
       o = o.memtable_max_docs(n);
+    }
+    if self.lock_timeout.is_finite() && self.lock_timeout > 0.0 {
+      o = o.lock_timeout(Duration::from_secs_f64(self.lock_timeout.min(1e9)));
     }
     o.auto_compact(!self.no_auto_compact)
   }
@@ -218,6 +226,12 @@ pub struct ServeArgs {
   /// (created if missing). Without it the endpoint is turned off.
   #[arg(long, value_name = "DIR")]
   pub backup_dir: Option<PathBuf>,
+  /// Serve the database read-only: open it alongside other readers,
+  /// change nothing in it (it may be on read-only storage, a backup or a
+  /// snapshot) and answer every write with 403 read_only. The directory
+  /// must exist.
+  #[arg(long, conflicts_with = "backup_dir")]
+  pub read_only: bool,
 }
 
 impl ServeArgs {
@@ -502,8 +516,14 @@ pub fn serve(a: ServeArgs) -> CliResult {
     rt.worker_threads(n.max(1));
   }
   let rt = rt.build()?;
-  tracing::info!("opening {}", a.data.data.display());
-  let db = Arc::new(a.data.open()?);
+  let db = if a.read_only {
+    tracing::info!("opening {} read-only", a.data.data.display());
+    Database::open_read_only(&a.data.data, a.data.options())?
+  } else {
+    tracing::info!("opening {}", a.data.data.display());
+    a.data.open()?
+  };
+  let db = Arc::new(db);
   for (name, reason) in db.open_failures() {
     tracing::error!("collection {name:?} is unavailable: {reason}");
   }
@@ -517,7 +537,11 @@ pub fn serve(a: ServeArgs) -> CliResult {
     // write-ahead log already holds every acknowledged write).
     let forced = signals.count() >= 2;
     let wait = Duration::from_secs(if forced { 2 } else { 30 });
-    tracing::info!("flushing and closing the database");
+    if db.is_read_only() {
+      tracing::info!("closing the database");
+    } else {
+      tracing::info!("flushing and closing the database");
+    }
     let mut closing = tokio::task::spawn_blocking(move || crate::close(db, wait));
     tokio::select! {
       r = &mut closing => r.map_err(std::io::Error::other)?.map_err(std::io::Error::other),

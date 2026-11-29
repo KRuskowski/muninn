@@ -5,19 +5,26 @@
 //! decoding the very bytes it logged, on the live path and during
 //! recovery alike, so the two cannot disagree.
 //!
-//! # WAL record, format 1
+//! # WAL record, formats 1 and 2
 //!
 //! All integers are LEB128 varints unless noted; ids and floats are
 //! little-endian.
 //!
 //! ```text
 //! record  = format:u8(=1) op:u8 count docs-or-ids
+//!         | format:u8(=2) op:u8(=3) ndel ids ndocs docs
 //! op      = 1 (upsert, followed by `count` docs)
 //!         | 2 (delete, followed by `count` ids)
+//!         | 3 (write: `ndel` ids deleted, then `ndocs` docs upserted)
 //! id      = 0:u8 u64:8 bytes | 1:u8 len bytes(UTF-8)
 //! doc     = id dim f32[dim] stored        (dim 0: no vector)
 //! stored  = nfields { field len bytes(UTF-8) } plen payload(JSON)
 //! ```
+//!
+//! Format 2 exists only for op 3 ([`crate::Collection::write`]); upserts
+//! and deletes on their own are still written as format 1, so a log
+//! without combined writes stays readable by releases that know only
+//! format 1, and one with them is refused there as newer data.
 //!
 //! `field` is the index of the text field in the schema. `stored` is
 //! kept verbatim (behind a one-byte format tag) as the document's stored
@@ -28,13 +35,16 @@ use muninn_core::{Error, Result};
 use crate::schema::Schema;
 use crate::types::{Document, Id};
 
-/// Format byte of every WAL record.
-pub(crate) const WAL_FORMAT: u8 = 1;
+/// Format byte of upsert and delete records.
+pub(crate) const WAL_FORMAT_V1: u8 = 1;
+/// Format byte of combined write records, and the newest format known.
+pub(crate) const WAL_FORMAT: u8 = 2;
 /// Format byte in front of every stored record.
 pub(crate) const STORED_FORMAT: u8 = 1;
 
 const OP_UPSERT: u8 = 1;
 const OP_DELETE: u8 = 2;
+const OP_WRITE: u8 = 3;
 
 const ID_U64: u8 = 0;
 const ID_STR: u8 = 1;
@@ -127,9 +137,34 @@ pub(crate) fn encode_upsert(
   docs: &[Document],
 ) -> Result<Vec<u8>> {
   let mut out = Vec::with_capacity(16 + docs.len() * 64);
-  out.push(WAL_FORMAT);
+  out.push(WAL_FORMAT_V1);
   out.push(OP_UPSERT);
-  put_varint(&mut out, docs.len() as u64);
+  put_docs(&mut out, schema, docs)?;
+  Ok(out)
+}
+
+/// Validates and encodes one combined write record: `deletes` first,
+/// then `docs`. Nothing that passes here can fail to apply.
+pub(crate) fn encode_write(
+  schema: &Schema,
+  docs: &[Document],
+  deletes: &[Id],
+) -> Result<Vec<u8>> {
+  let mut out = Vec::with_capacity(16 + docs.len() * 64 + deletes.len() * 12);
+  out.push(WAL_FORMAT);
+  out.push(OP_WRITE);
+  put_ids(&mut out, deletes)?;
+  put_docs(&mut out, schema, docs)?;
+  Ok(out)
+}
+
+/// `count docs`, validated against `schema`.
+fn put_docs(
+  out: &mut Vec<u8>,
+  schema: &Schema,
+  docs: &[Document],
+) -> Result<()> {
+  put_varint(out, docs.len() as u64);
   let mut payload = Vec::new();
   for d in docs {
     check_id(&d.id)?;
@@ -158,15 +193,15 @@ pub(crate) fn encode_upsert(
       }
       (None, None) => {}
     }
-    put_id(&mut out, &d.id);
+    put_id(out, &d.id);
     match &d.vector {
       Some(v) => {
-        put_varint(&mut out, v.len() as u64);
+        put_varint(out, v.len() as u64);
         out.extend_from_slice(muninn_core::as_bytes(v.as_slice()));
       }
-      None => put_varint(&mut out, 0),
+      None => put_varint(out, 0),
     }
-    put_varint(&mut out, d.text.len() as u64);
+    put_varint(out, d.text.len() as u64);
     for (name, text) in &d.text {
       let f = schema.text_field(name).ok_or_else(|| {
         Error::invalid(format!(
@@ -175,8 +210,8 @@ pub(crate) fn encode_upsert(
           d.id
         ))
       })?;
-      put_varint(&mut out, f as u64);
-      put_varint(&mut out, text.len() as u64);
+      put_varint(out, f as u64);
+      put_varint(out, text.len() as u64);
       out.extend_from_slice(text.as_bytes());
     }
     payload.clear();
@@ -191,23 +226,29 @@ pub(crate) fn encode_upsert(
       serde_json::to_writer(&mut payload, &d.payload)
         .map_err(|e| Error::invalid(format!("payload JSON: {e}")))?;
     }
-    put_varint(&mut out, payload.len() as u64);
+    put_varint(out, payload.len() as u64);
     out.extend_from_slice(&payload);
   }
-  Ok(out)
+  Ok(())
 }
 
 /// Encodes a delete record.
 pub(crate) fn encode_delete(ids: &[Id]) -> Result<Vec<u8>> {
   let mut out = Vec::with_capacity(8 + ids.len() * 12);
-  out.push(WAL_FORMAT);
+  out.push(WAL_FORMAT_V1);
   out.push(OP_DELETE);
-  put_varint(&mut out, ids.len() as u64);
+  put_ids(&mut out, ids)?;
+  Ok(out)
+}
+
+/// `count ids`, checked.
+fn put_ids(out: &mut Vec<u8>, ids: &[Id]) -> Result<()> {
+  put_varint(out, ids.len() as u64);
   for id in ids {
     check_id(id)?;
-    put_id(&mut out, id);
+    put_id(out, id);
   }
-  Ok(out)
+  Ok(())
 }
 
 /// A cursor over encoded bytes. Every read is bounds-checked.
@@ -313,82 +354,114 @@ impl DocRef<'_> {
 pub(crate) enum Op<'a> {
   Upsert(Vec<DocRef<'a>>),
   Delete(Vec<Id>),
+  /// Deletes, then upserts, as one batch.
+  Write(Vec<Id>, Vec<DocRef<'a>>),
 }
 
 /// Decodes a WAL record, checking it against `schema` so that applying
 /// it cannot fail on bad input.
 pub(crate) fn decode<'a>(rec: &'a [u8], schema: &Schema) -> Result<Op<'a>> {
+  check_format(rec)?;
   let mut r = Reader::new(rec);
   let format = r.u8()?;
-  if format > WAL_FORMAT {
-    return Err(Error::newer_format(
-      "WAL record",
-      u32::from(format),
-      u32::from(WAL_FORMAT),
-    ));
-  }
-  if format != WAL_FORMAT {
+  if format != WAL_FORMAT_V1 && format != WAL_FORMAT {
     return Err(Error::corrupt(format!(
       "unsupported WAL record format {format}"
     )));
   }
   let op = r.u8()?;
-  let count = r.varint()?;
-  // Every entry takes at least 2 bytes; refuses absurd counts before
-  // allocating.
-  if count > rec.len() as u64 {
-    return Err(short());
-  }
-  let dim = schema.vector.as_ref().map_or(0, |v| v.dim);
-  let mut seen = vec![u64::MAX; schema.text_fields.len()];
-  let out = match op {
-    OP_UPSERT => {
-      let mut docs = Vec::with_capacity(count as usize);
-      for doc in 0..count {
-        let id = r.id()?;
-        let d = r.varint()?;
-        if d as usize != dim {
-          return Err(Error::corrupt(format!(
-            "WAL vector has {d} dimensions, schema has {dim}"
-          )));
-        }
-        let vector = r.bytes(dim * 4)?;
-        let start = r.pos;
-        let nfields = r.varint()?;
-        for _ in 0..nfields {
-          let f = r.varint()?;
-          let slot = seen
-            .get_mut(f as usize)
-            .ok_or_else(|| Error::corrupt(format!("unknown text field {f}")))?;
-          if *slot == doc {
-            return Err(Error::corrupt(format!("text field {f} repeated")));
-          }
-          *slot = doc;
-          r.str()?;
-        }
-        let plen = r.len()?;
-        r.bytes(plen)?;
-        docs.push(DocRef {
-          id,
-          vector,
-          stored: &rec[start..r.pos],
-        });
-      }
-      Op::Upsert(docs)
+  let out = match (format, op) {
+    (WAL_FORMAT_V1, OP_UPSERT) => Op::Upsert(read_docs(&mut r, rec, schema)?),
+    (WAL_FORMAT_V1, OP_DELETE) => Op::Delete(read_ids(&mut r, rec)?),
+    (WAL_FORMAT, OP_WRITE) => {
+      let ids = read_ids(&mut r, rec)?;
+      Op::Write(ids, read_docs(&mut r, rec, schema)?)
     }
-    OP_DELETE => {
-      let mut ids = Vec::with_capacity(count as usize);
-      for _ in 0..count {
-        ids.push(r.id()?);
-      }
-      Op::Delete(ids)
+    (f, op) => {
+      return Err(Error::corrupt(format!(
+        "unknown WAL op {op} in record format {f}"
+      )));
     }
-    op => return Err(Error::corrupt(format!("unknown WAL op {op}"))),
   };
   if !r.is_empty() {
     return Err(Error::corrupt("trailing bytes after WAL record"));
   }
   Ok(out)
+}
+
+/// [`Error::Unsupported`] if `rec` is a record of a newer format than
+/// this version knows (written by a newer muninn); anything else passes,
+/// damage included, for [`decode`] to judge.
+pub(crate) fn check_format(rec: &[u8]) -> Result<()> {
+  match rec.first() {
+    Some(&format) if format > WAL_FORMAT => Err(Error::newer_format(
+      "WAL record",
+      u32::from(format),
+      u32::from(WAL_FORMAT),
+    )),
+    _ => Ok(()),
+  }
+}
+
+/// A count, refused when absurd before anything is allocated: every
+/// entry takes at least 2 bytes.
+fn read_count(r: &mut Reader<'_>, rec: &[u8]) -> Result<usize> {
+  let count = r.varint()?;
+  if count > rec.len() as u64 {
+    return Err(short());
+  }
+  Ok(count as usize)
+}
+
+fn read_ids(r: &mut Reader<'_>, rec: &[u8]) -> Result<Vec<Id>> {
+  let count = read_count(r, rec)?;
+  let mut ids = Vec::with_capacity(count);
+  for _ in 0..count {
+    ids.push(r.id()?);
+  }
+  Ok(ids)
+}
+
+fn read_docs<'a>(
+  r: &mut Reader<'a>,
+  rec: &'a [u8],
+  schema: &Schema,
+) -> Result<Vec<DocRef<'a>>> {
+  let count = read_count(r, rec)?;
+  let dim = schema.vector.as_ref().map_or(0, |v| v.dim);
+  let mut seen = vec![u64::MAX; schema.text_fields.len()];
+  let mut docs = Vec::with_capacity(count);
+  for doc in 0..count as u64 {
+    let id = r.id()?;
+    let d = r.varint()?;
+    if d as usize != dim {
+      return Err(Error::corrupt(format!(
+        "WAL vector has {d} dimensions, schema has {dim}"
+      )));
+    }
+    let vector = r.bytes(dim * 4)?;
+    let start = r.pos;
+    let nfields = r.varint()?;
+    for _ in 0..nfields {
+      let f = r.varint()?;
+      let slot = seen
+        .get_mut(f as usize)
+        .ok_or_else(|| Error::corrupt(format!("unknown text field {f}")))?;
+      if *slot == doc {
+        return Err(Error::corrupt(format!("text field {f} repeated")));
+      }
+      *slot = doc;
+      r.str()?;
+    }
+    let plen = r.len()?;
+    r.bytes(plen)?;
+    docs.push(DocRef {
+      id,
+      vector,
+      stored: &rec[start..r.pos],
+    });
+  }
+  Ok(docs)
 }
 
 /// A stored record: text fields and payload of one document.
@@ -487,6 +560,81 @@ mod tests {
     let mut extra = rec.clone();
     extra.push(0);
     assert!(decode(&extra, &s).is_err());
+  }
+
+  #[test]
+  fn write_round_trip_and_rejects_damage() {
+    let s = schema();
+    let docs = [Document::new("new").vector(vec![1.0, 0.0, 0.0])];
+    let rec =
+      encode_write(&s, &docs, &[Id::U64(3), Id::Str("old".into())]).unwrap();
+    assert_eq!(&rec[..2], &[WAL_FORMAT, OP_WRITE]);
+    let Op::Write(ids, out) = decode(&rec, &s).unwrap() else {
+      panic!("not a write")
+    };
+    assert_eq!(ids, vec![Id::U64(3), Id::Str("old".into())]);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].id, Id::Str("new".into()));
+    for cut in 0..rec.len() {
+      assert!(decode(&rec[..cut], &s).is_err(), "cut at {cut}");
+    }
+    // Upserts and deletes on their own stay format 1, so logs without
+    // combined writes still open in releases that only know format 1.
+    assert_eq!(encode_upsert(&s, &docs).unwrap()[0], WAL_FORMAT_V1);
+    assert_eq!(encode_delete(&[Id::U64(1)]).unwrap()[0], WAL_FORMAT_V1);
+    // A combined write is validated like an upsert.
+    let bad = [Document::new(1u64)];
+    assert!(encode_write(&s, &bad, &[]).is_err());
+    // Op 3 belongs to format 2 only, and ops 1 and 2 to format 1.
+    let mut wrong = rec.clone();
+    wrong[0] = WAL_FORMAT_V1;
+    assert!(matches!(decode(&wrong, &s), Err(Error::Corrupt(_))));
+    let mut wrong = encode_delete(&[Id::U64(1)]).unwrap();
+    wrong[0] = WAL_FORMAT;
+    assert!(matches!(decode(&wrong, &s), Err(Error::Corrupt(_))));
+  }
+
+  /// The bytes of a format 2 record are part of the file format: a
+  /// change here must come with a new format byte (docs/FORMAT.md).
+  #[test]
+  fn write_record_bytes_are_frozen() {
+    let s = Schema::text(["t"]);
+    let docs = [Document::new(5u64).text("t", "hi").payload(json!(1))];
+    let rec = encode_write(&s, &docs, &[Id::Str("x".into())]).unwrap();
+    assert_eq!(
+      rec,
+      [
+        2, 3, // format 2, op 3
+        1, 1, 1, b'x', // one delete: string id "x"
+        1, 0, 5, 0, 0, 0, 0, 0, 0, 0, // one doc: u64 id 5
+        0, // no vector
+        1, 0, 2, b'h', b'i', // text field 0 = "hi"
+        1, b'1', // payload `1`
+      ]
+    );
+    // With a vector: dimension, then little-endian f32s.
+    let s = Schema::vector(VectorField::flat(2, Metric::L2));
+    let docs = [Document::new("v").vector(vec![1.0, -2.0])];
+    let rec = encode_write(&s, &docs, &[Id::U64(7)]).unwrap();
+    assert_eq!(
+      rec,
+      [
+        2, 3, // format 2, op 3
+        1, 0, 7, 0, 0, 0, 0, 0, 0, 0, // one delete: u64 id 7
+        1, 1, 1, b'v', // one doc: string id "v"
+        2, 0, 0, 0x80, 0x3f, 0, 0, 0, 0xc0, // 2 dims: 1.0, -2.0
+        0,    // no text
+        0,    // no payload
+      ]
+    );
+  }
+
+  #[test]
+  fn newer_record_format_is_unsupported() {
+    let s = schema();
+    let mut rec = encode_delete(&[Id::U64(1)]).unwrap();
+    rec[0] = WAL_FORMAT + 1;
+    assert!(matches!(decode(&rec, &s), Err(Error::Unsupported(_))));
   }
 
   #[test]

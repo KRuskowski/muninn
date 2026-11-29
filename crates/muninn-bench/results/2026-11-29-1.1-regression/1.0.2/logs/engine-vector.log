@@ -1,0 +1,16 @@
+sift-128-euclidean: engine ingest of 1000000 vectors in batches of 1000 (durability each), HNSW M=16 efC=200
+  upserted 1000000 docs in 41.6 s (24056 docs/s)
+  flush 14.3 s (2 segments), compact 5.7 s (1 segments); 718.1 MB on disk after compact, 718.1 MB after reopening (0.00 s), 718.1 MB live
+  ef   10: recall 0.7234  1t     45979 q/s  4t    182814 q/s  p50    21.2 us  p99    34.9 us
+  ef   16: recall 0.8149  1t     34966 q/s  4t    136331 q/s  p50    28.2 us  p99    44.5 us
+  ef   24: recall 0.8792  1t     26639 q/s  4t    103132 q/s  p50    37.5 us  p99    55.7 us
+  ef   32: recall 0.9143  1t     21863 q/s  4t     85629 q/s  p50    46.0 us  p99    65.0 us
+  ef   48: recall 0.9516  1t     16034 q/s  4t     60834 q/s  p50    63.4 us  p99    84.4 us
+  ef   64: recall 0.9693  1t     12632 q/s  4t     48472 q/s  p50    80.8 us  p99   106.0 us
+  ef   96: recall 0.9852  1t      8860 q/s  4t     34092 q/s  p50   115.6 us  p99   150.7 us
+  ef  128: recall 0.9915  1t      7020 q/s  4t     26535 q/s  p50   146.1 us  p99   189.3 us
+  ef  192: recall 0.9962  1t      4897 q/s  4t     18799 q/s  p50   209.7 us  p99   273.1 us
+  ef  256: recall 0.9979  1t      3810 q/s  4t     14531 q/s  p50   269.1 us  p99   353.4 us
+  ef  384: recall 0.9989  1t      2628 q/s  4t     10169 q/s  p50   389.7 us  p99   518.1 us
+  ef  512: recall 0.9992  1t      2050 q/s  4t      7921 q/s  p50   499.8 us  p99   666.7 us
+/home/karl/bench-results/1.1-regression/1.0.2/sift-128-euclidean__muninn-engine__M16_efc200.json

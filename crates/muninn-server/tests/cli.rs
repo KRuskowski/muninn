@@ -591,3 +591,114 @@ fn serve_needs_an_api_key_on_a_public_address() {
   let (started, _, log) = serve(&[("MUNINN_INSECURE_NO_AUTH", "false")], &[]);
   assert!(!started, "{log}");
 }
+
+/// `muninn serve --read-only`: several servers share one database, each
+/// answers reads and refuses writes with 403 `read_only`, a writer is told
+/// that readers have the database, `muninn check` runs beside them, and
+/// on SIGTERM they close without flushing (there is nothing to flush).
+#[cfg(unix)]
+#[test]
+fn read_only_servers_share_a_database() {
+  use std::io::{BufRead, BufReader};
+  use std::net::SocketAddr;
+
+  let dir = TestDir::new("serve-ro");
+  let data = dir.path().join("data");
+  {
+    let db = muninn::Database::open(&data, muninn::Options::default()).unwrap();
+    let c = db
+      .create_collection("s", muninn::Schema::text(["t"]))
+      .unwrap();
+    c.upsert(&[muninn::Document::new(1u64).text("t", "hello")])
+      .unwrap();
+  }
+  let data = data.to_str().unwrap();
+  /// Kills the server if the test fails before it is stopped.
+  struct Server(Option<std::process::Child>);
+  impl Drop for Server {
+    fn drop(&mut self) {
+      if let Some(c) = &mut self.0 {
+        let _ = c.kill();
+        let _ = c.wait();
+      }
+    }
+  }
+  let start = || {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_muninn"))
+      .args([
+        "serve",
+        "--read-only",
+        "--data",
+        data,
+        "--addr",
+        "127.0.0.1:0",
+        // The database was just closed in this process; a child another
+        // test forks meanwhile may hold a copy of its lock for moments.
+        "--lock-timeout",
+        "5",
+      ])
+      .stderr(Stdio::piped())
+      .spawn()
+      .unwrap();
+    let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+    let mut opening = false;
+    let addr: SocketAddr = loop {
+      let line = lines.next().expect("server exited early").unwrap();
+      opening |= line.contains("read-only");
+      if let Some((_, a)) = line.split_once("listening on http://") {
+        break a.trim().parse().unwrap();
+      }
+    };
+    assert!(opening, "the server did not say it opens read-only");
+    let log = std::thread::spawn(move || {
+      lines.map(|l| l.unwrap()).collect::<Vec<_>>().join("\n")
+    });
+    (Server(Some(child)), addr, log)
+  };
+  let servers = [start(), start()];
+  for (_, addr, _) in &servers {
+    let r = common::http(*addr, "GET", "/v1/collections/s/documents", None);
+    assert_eq!(r.0, 200, "{}", r.1);
+    assert_eq!(r.1["documents"][0]["id"], 1);
+    let r = common::http(
+      *addr,
+      "POST",
+      "/v1/collections/s/documents",
+      Some(r#"{"documents": [{"id": 2, "text": {"t": "x"}}]}"#),
+    );
+    assert_eq!(r.0, 403, "{}", r.1);
+    assert_eq!(r.1["error"]["code"], "read_only", "{}", r.1);
+  }
+  let e = fails(&["stats", "--data", data]);
+  assert!(e.contains("read-only by another process"), "{e}");
+  let o = Command::new(env!("CARGO_BIN_EXE_muninn"))
+    .args(["check", "--data", data])
+    .output()
+    .unwrap();
+  assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+  for (mut server, _, log) in servers {
+    let mut child = server.0.take().unwrap();
+    let status = Command::new("kill")
+      .args(["-TERM", &child.id().to_string()])
+      .status()
+      .unwrap();
+    assert!(status.success());
+    let exit = child.wait().unwrap();
+    let log = log.join().unwrap();
+    assert!(exit.success(), "{exit:?}\n{log}");
+    assert!(log.contains("closing the database"), "{log}");
+    assert!(log.contains("database closed"), "{log}");
+    assert!(!log.contains("flushed collection"), "{log}");
+  }
+  // A read-only server needs an existing database.
+  let missing = dir.path().join("missing");
+  let o = Command::new(env!("CARGO_BIN_EXE_muninn"))
+    .args(["serve", "--read-only", "--data", missing.to_str().unwrap()])
+    .output()
+    .unwrap();
+  assert!(!o.status.success());
+  assert!(
+    String::from_utf8_lossy(&o.stderr).contains("holds no muninn database")
+  );
+  assert!(!missing.exists());
+}

@@ -34,6 +34,10 @@ pub enum ErrorCode {
   Internal,
   /// 503: too many requests or too much request data in flight; retry.
   Unavailable,
+  /// 403: a write to a server that serves its database read-only
+  /// (`muninn serve --read-only`). Added in 1.1, after the others, so
+  /// existing variants keep their discriminants.
+  ReadOnly,
 }
 
 impl ErrorCode {
@@ -43,6 +47,7 @@ impl ErrorCode {
       Self::InvalidArgument => "invalid_argument",
       Self::Unauthenticated => "unauthenticated",
       Self::Forbidden => "forbidden",
+      Self::ReadOnly => "read_only",
       Self::NotFound => "not_found",
       Self::MethodNotAllowed => "method_not_allowed",
       Self::RequestTimeout => "request_timeout",
@@ -59,7 +64,7 @@ impl ErrorCode {
     match self {
       Self::InvalidArgument => StatusCode::BAD_REQUEST,
       Self::Unauthenticated => StatusCode::UNAUTHORIZED,
-      Self::Forbidden => StatusCode::FORBIDDEN,
+      Self::Forbidden | Self::ReadOnly => StatusCode::FORBIDDEN,
       Self::NotFound => StatusCode::NOT_FOUND,
       Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
       Self::RequestTimeout => StatusCode::REQUEST_TIMEOUT,

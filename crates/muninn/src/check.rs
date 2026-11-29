@@ -14,14 +14,12 @@
 //! up, such as the partly written last log record a crash leaves).
 
 use std::collections::HashSet;
-use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 
 use muninn_core::container::Container;
 use muninn_core::{Error, Result};
 use muninn_store::{
-  KEEP_MANIFESTS, LOCK_FILE, MANIFEST_PREFIX, Manifest, map_file,
-  read_tombstones,
+  DirLock, KEEP_MANIFESTS, MANIFEST_PREFIX, Manifest, map_file, read_tombstones,
 };
 
 use crate::backup::{BACKUP_INFO, INCOMPLETE_MARKER};
@@ -99,8 +97,10 @@ pub struct CollectionCheck {
 
 /// Verifies the database in `dir` without changing anything; see the
 /// module docs. Fails (rather than reporting) only if `dir` cannot be
-/// read at all, or if a running muninn has it open: files change under a
-/// running database, so stop it first, or check a backup instead.
+/// read at all, or if a running muninn has it open for writing: files
+/// change under a writer, so stop it first, or check a backup instead.
+/// Read-only openers ([`crate::Database::open_read_only`]) may keep it
+/// open meanwhile.
 pub fn check(dir: impl AsRef<Path>) -> Result<CheckReport> {
   let dir = dir.as_ref();
   if !std::fs::metadata(dir)?.is_dir() {
@@ -158,26 +158,25 @@ pub fn check(dir: impl AsRef<Path>) -> Result<CheckReport> {
   Ok(r)
 }
 
-/// Takes the database lock without writing to the lock file, so nothing
-/// can open the database while it is checked. `None` if there is no lock
-/// file (a backup, say).
-pub(crate) fn lock(dir: &Path) -> Result<Option<File>> {
-  let f = match File::open(dir.join(LOCK_FILE)) {
-    Ok(f) => f,
-    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-    Err(e) => return Err(e.into()),
-  };
-  match f.try_lock() {
-    Ok(()) => Ok(Some(f)),
-    Err(TryLockError::WouldBlock) => Err(Error::Io(std::io::Error::new(
-      std::io::ErrorKind::WouldBlock,
-      format!(
-        "{} is open in a running muninn (server or command); stop it \
-         first, or check a backup of it",
-        dir.display()
-      ),
-    ))),
-    Err(TryLockError::Error(e)) => Err(e.into()),
+/// Takes the database lock shared, without creating or writing anything,
+/// passing the turnstile like a reader (so it does not cut in front of a
+/// writer waiting for its turn): readers
+/// ([`crate::Database::open_read_only`]) may keep the database open
+/// meanwhile, but nothing can open it for writing while it is checked.
+/// `None` if there is no lock file (a backup, say).
+pub(crate) fn lock(dir: &Path) -> Result<Option<DirLock>> {
+  match DirLock::acquire_shared_existing(dir) {
+    Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {
+      Err(Error::Io(std::io::Error::new(
+        std::io::ErrorKind::WouldBlock,
+        format!(
+          "{e}. It is open (or about to be opened) for writing in a \
+           running muninn (server or command); stop it first, open it \
+           read-only, or check a backup of it"
+        ),
+      )))
+    }
+    r => r,
   }
 }
 
@@ -408,11 +407,19 @@ fn check_log(
   let cp = m.wal_checkpoint_lsn;
   let mut undecodable = 0u64;
   let mut first_bad = None;
+  // A record of a newer format is not damage (as `Core::open` judges it).
+  let mut newer = None;
   let res =
     muninn_store::wal::inspect(&dir.join(WAL_DIR), cp + 1, |lsn, rec| {
-      if let Err(e) = crate::codec::decode(rec, schema) {
-        undecodable += 1;
-        first_bad.get_or_insert(format!("LSN {lsn}: {e}"));
+      match crate::codec::decode(rec, schema) {
+        Ok(_) => {}
+        Err(Error::Unsupported(m)) => {
+          newer.get_or_insert(format!("LSN {lsn}: {m}"));
+        }
+        Err(e) => {
+          undecodable += 1;
+          first_bad.get_or_insert(format!("LSN {lsn}: {e}"));
+        }
       }
       Ok(())
     });
@@ -438,6 +445,13 @@ fn check_log(
     }
   };
   c.log_records = ins.records_visited;
+  if let Some(m) = newer {
+    c.problems.push(format!(
+      "the write-ahead log holds a record of a newer format ({m}); this \
+       version refuses to open the collection (nothing is damaged: open it \
+       with the newer muninn)"
+    ));
+  }
   if let Some(first) = first_bad {
     c.problems.push(format!(
       "{undecodable} log record(s) cannot be decoded, so opening fails; the \
@@ -460,7 +474,10 @@ fn check_log(
       scan_start - 1
     ));
   }
-  let below_checkpoint = ins.cut.is_some() && last < cp;
+  // As `Core::open`, judged by where the records found end (`end_lsn`
+  // there, `last_lsn` here), not by `last`, which never falls below the
+  // checkpoint.
+  let below_checkpoint = ins.cut.is_some() && ins.last_lsn < cp;
   let file = |p: &Path| {
     p.file_name()
       .map_or_else(String::new, |n| n.to_string_lossy().into_owned())

@@ -27,6 +27,9 @@ fn muninn_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
   m.add_class::<database::Database>()?;
   m.add_class::<collection::Collection>()?;
   m.add_class::<collection::Hit>()?;
+  m.add_class::<collection::Scan>()?;
+  m.add_function(wrap_pyfunction!(collection::fuse, m)?)?;
+  m.add_function(wrap_pyfunction!(collection::hybrid_candidates, m)?)?;
   m.add("__version__", env!("CARGO_PKG_VERSION"))?;
   Ok(())
 }

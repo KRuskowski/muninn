@@ -9,6 +9,7 @@ Every interface reports the same kinds of error, with a message that says exactl
 | `invalid_argument` | 400 | `InvalidArgument`, `DimensionMismatch` | `InvalidArgumentError` | malformed JSON, unknown keys, a vector of the wrong dimension, an invalid schema or filter, an undeclared text or filterable field |
 | `unauthenticated` | 401 | | | an API key is set and the request lacks it or has a wrong one |
 | `forbidden` | 403 | | | the `Host` or `Origin` header names a host that is not allowed; a backup while backups through the server are off, or into a path outside `--backup-dir` |
+| `read_only` | 403 | `InvalidArgument` | `ReadOnlyError` (an `InvalidArgumentError`) | a write to a database opened read-only (`open_read_only`, `read_only=True`, `muninn serve --read-only`) |
 | `not_found` | 404 | `NotFound` | `NotFoundError` | unknown collection, document or route |
 | `method_not_allowed` | 405 | | | the route exists, but not with this method |
 | `request_timeout` | 408 | | | the body did not arrive within `--body-timeout`, or a bulk import paused longer than `--bulk-idle-timeout` |

@@ -171,26 +171,52 @@ fn select<'s>(
   Ok(Selection::and(parts))
 }
 
-/// Validated text fields of a query.
+/// Validated text fields of a query, and its boosts checked against
+/// them.
 fn text_fields(core: &Core, q: &Query) -> Result<Vec<usize>> {
-  if q.text.is_none() {
-    return Ok(Vec::new());
-  }
-  if core.schema.text_fields.is_empty() {
+  let fields = if q.text.is_none() {
+    Vec::new()
+  } else if core.schema.text_fields.is_empty() {
     return Err(Error::invalid("the collection has no text fields"));
+  } else {
+    match &q.text_fields {
+      None => (0..core.schema.text_fields.len()).collect(),
+      Some(names) => names
+        .iter()
+        .map(|n| {
+          core
+            .schema
+            .text_field(n)
+            .ok_or_else(|| Error::invalid(format!("unknown text field {n:?}")))
+        })
+        .collect::<Result<_>>()?,
+    }
+  };
+  for (name, w) in &q.boosts {
+    if !(w.is_finite() && *w > 0.0 && *w <= Query::MAX_BOOST) {
+      return Err(Error::invalid(format!(
+        "boost of {name:?} must be a number above 0 and at most {}, got {w}",
+        Query::MAX_BOOST
+      )));
+    }
+    let Some(f) = core.schema.text_field(name) else {
+      return Err(Error::invalid(format!(
+        "boost names unknown text field {name:?}"
+      )));
+    };
+    if q.text.is_none() {
+      return Err(Error::invalid(format!(
+        "boost of {name:?} needs a text query"
+      )));
+    }
+    if !fields.contains(&f) {
+      return Err(Error::invalid(format!(
+        "boost names text field {name:?}, which the query does not search \
+         (see its fields)"
+      )));
+    }
   }
-  match &q.text_fields {
-    None => Ok((0..core.schema.text_fields.len()).collect()),
-    Some(names) => names
-      .iter()
-      .map(|n| {
-        core
-          .schema
-          .text_field(n)
-          .ok_or_else(|| Error::invalid(format!("unknown text field {n:?}")))
-      })
-      .collect(),
-  }
+  Ok(fields)
 }
 
 /// Runs `f` with a snapshot whose memtables are read-locked and agree with
@@ -371,6 +397,7 @@ pub(crate) fn search(core: &Core, q: &Query) -> Result<Vec<SearchHit>> {
     };
     let mut best: HashMap<(u32, DocId), f32> = HashMap::new();
     for (f, stats, mem_hits) in &text_parts {
+      let boost = q.boost_of(&core.schema.text_fields[*f]);
       let segs: Vec<usize> = (0..v.nseg).collect();
       let per: Vec<Result<Vec<Cand>>> = fan_out(&segs, |i| {
         let seg = v.views[i].segment().expect("segment");
@@ -386,6 +413,11 @@ pub(crate) fn search(core: &Core, q: &Query) -> Result<Vec<SearchHit>> {
       }
       sort_cands(&mut all);
       all.truncate(side_k);
+      if boost != 1.0 {
+        for c in &mut all {
+          c.score *= boost;
+        }
+      }
       if text_parts.len() == 1 {
         return Ok(all);
       }
@@ -414,7 +446,7 @@ pub(crate) fn search(core: &Core, q: &Query) -> Result<Vec<SearchHit>> {
     (true, false) => (vector_part()?, Vec::new()),
     _ => (Vec::new(), text_part()?),
   };
-  let fused = fuse(q, &vc, &tc);
+  let fused = fuse_cands(q, &vc, &tc);
   resolve(&v, &fused, q.with_payload)
 }
 
@@ -444,7 +476,7 @@ type Rank = Option<(usize, f32)>;
 
 /// Combines the vector and text candidate lists (each best first) into
 /// the final top `q.k`.
-pub(crate) fn fuse(q: &Query, vc: &[Cand], tc: &[Cand]) -> Vec<Fused> {
+pub(crate) fn fuse_cands(q: &Query, vc: &[Cand], tc: &[Cand]) -> Vec<Fused> {
   let k = q.k;
   match (q.vector.is_some(), q.text.is_some()) {
     (true, false) | (false, true) => {
@@ -516,6 +548,61 @@ pub(crate) fn fuse(q: &Query, vc: &[Cand], tc: &[Cand]) -> Vec<Fused> {
   out
 }
 
+/// [`Fusion::fuse`]: each document becomes a candidate numbered by its
+/// first appearance, so [`fuse_cands`]' tie rule (write order) becomes
+/// order of first appearance.
+pub(crate) fn fuse_hits(
+  vector: &[SearchHit],
+  text: &[SearchHit],
+  fusion: Fusion,
+  k: usize,
+) -> Vec<SearchHit> {
+  let mut keys: HashMap<&Id, u32> = HashMap::new();
+  let mut first: Vec<&SearchHit> = Vec::new();
+  let mut lists: [Vec<Cand>; 2] = [Vec::new(), Vec::new()];
+  for (list, hits) in lists.iter_mut().zip([vector, text]) {
+    let mut seen = std::collections::HashSet::new();
+    for h in hits {
+      if !seen.insert(&h.id) {
+        continue;
+      }
+      let doc = *keys.entry(&h.id).or_insert_with(|| {
+        first.push(h);
+        first.len() as u32 - 1
+      });
+      list.push(Cand {
+        score: h.score,
+        view: 0,
+        doc,
+      });
+    }
+  }
+  let [vc, tc] = lists;
+  let q = Query::hybrid(Vec::<f32>::new(), String::new())
+    .k(k)
+    .fusion(fusion);
+  let payload_of = |id: &Id| {
+    vector
+      .iter()
+      .chain(text)
+      .filter(|h| &h.id == id)
+      .find_map(|h| h.payload.clone())
+  };
+  fuse_cands(&q, &vc, &tc)
+    .into_iter()
+    .map(|f| {
+      let id = first[f.cand.doc as usize].id.clone();
+      SearchHit {
+        payload: payload_of(&id),
+        id,
+        score: f.cand.score,
+        vector_score: f.vector,
+        text_score: f.text,
+      }
+    })
+    .collect()
+}
+
 /// Maps candidates to external ids (and payloads).
 fn resolve(
   v: &Version,
@@ -578,7 +665,7 @@ fn resolve(
 }
 
 /// Builds a document from its stored record and vector.
-fn build_doc(
+pub(crate) fn build_doc(
   core: &Core,
   id: &Id,
   vector: Option<&[f32]>,
@@ -652,7 +739,7 @@ mod tests {
     // a: vector rank 1, text rank 3; b: vector rank 2 only; c: text 1,2.
     let vc = [c(0.9, 0, 1), c(0.8, 0, 2)];
     let tc = [c(5.0, 0, 3), c(4.0, 1, 0), c(3.0, 0, 1)];
-    let f = fuse(&q, &vc, &tc);
+    let f = fuse_cands(&q, &vc, &tc);
     let s = |key: (u32, DocId)| f.iter().find(|x| x.cand.key() == key).unwrap();
     let a = s((0, 1));
     assert!((a.cand.score - (1.0 / 61.0 + 1.0 / 63.0) as f32).abs() < 1e-7);
@@ -671,7 +758,7 @@ mod tests {
     // Same ranks on opposite sides: equal fused scores.
     let vc = [c(1.0, 2, 5), c(0.5, 0, 9)];
     let tc = [c(9.0, 1, 7), c(8.0, 0, 3)];
-    let f = fuse(&q, &vc, &tc);
+    let f = fuse_cands(&q, &vc, &tc);
     assert_eq!(ids(&f), vec![(1, 7), (2, 5), (0, 3), (0, 9)]);
   }
 
@@ -683,26 +770,26 @@ mod tests {
     });
     let vc = [c(10.0, 0, 1), c(0.0, 0, 2)];
     let tc = [c(2.0, 0, 2), c(1.0, 0, 3)];
-    let f = fuse(&q, &vc, &tc);
+    let f = fuse_cands(&q, &vc, &tc);
     let s = |d: DocId| f.iter().find(|x| x.cand.doc == d).unwrap().cand.score;
     assert_eq!(s(1), 0.25); // vector max, absent from text
     assert_eq!(s(2), 0.75); // vector min, text max
     assert_eq!(s(3), 0.0); // text min only
     assert_eq!(ids(&f), vec![(0, 2), (0, 1), (0, 3)]);
     // A single candidate normalises to 1.
-    let f = fuse(&q, &[c(3.0, 0, 1)], &[]);
+    let f = fuse_cands(&q, &[c(3.0, 0, 1)], &[]);
     assert_eq!(f[0].cand.score, 0.25);
   }
 
   #[test]
   fn single_mode_passes_through_and_truncates() {
     let q = Query::vector(vec![0.0]).k(1);
-    let f = fuse(&q, &[c(2.0, 0, 1), c(1.0, 0, 2)], &[]);
+    let f = fuse_cands(&q, &[c(2.0, 0, 1), c(1.0, 0, 2)], &[]);
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].vector, Some(2.0));
     assert_eq!(f[0].text, None);
     let q = Query::text("x").k(5);
-    let f = fuse(&q, &[], &[c(2.0, 0, 1)]);
+    let f = fuse_cands(&q, &[], &[c(2.0, 0, 1)]);
     assert_eq!(f[0].text, Some(2.0));
   }
 

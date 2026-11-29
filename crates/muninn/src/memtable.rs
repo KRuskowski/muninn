@@ -49,6 +49,11 @@ pub(crate) fn write<T>(l: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
 pub(crate) struct Memtable {
   /// Unique within the collection, for identity checks.
   pub id: u64,
+  /// LSN of the first log record this memtable may hold: every record
+  /// applied before it went to earlier sources. With the next source's
+  /// `first_lsn` it bounds the records the memtable's documents came
+  /// from (see `scan.rs`).
+  pub first_lsn: u64,
   pub vectors: Option<VecArena>,
   pub metric: Metric,
   pub inner: RwLock<MemInner>,
@@ -75,8 +80,13 @@ pub(crate) struct MemInner {
 }
 
 impl Memtable {
-  /// An empty memtable for `schema`.
-  pub(crate) fn new(id: u64, schema: &Schema) -> Result<Memtable> {
+  /// An empty memtable for `schema` that takes records from LSN
+  /// `first_lsn` on.
+  pub(crate) fn new(
+    id: u64,
+    schema: &Schema,
+    first_lsn: u64,
+  ) -> Result<Memtable> {
     let analyzer = Analyzer::new(schema.analyzer.clone())?;
     let (vectors, writer, metric) = match &schema.vector {
       Some(v) => {
@@ -97,6 +107,7 @@ impl Memtable {
     };
     Ok(Memtable {
       id,
+      first_lsn,
       vectors,
       metric,
       inner: RwLock::new(MemInner {

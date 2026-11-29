@@ -6,7 +6,7 @@
 //! ```text
 //! <dir>/db/                  a database (collections of every index kind,
 //!                            flushed segments, tombstones, an unflushed
-//!                            write-ahead-log tail), without its LOCK file
+//!                            write-ahead-log tail), without its lock files
 //! <dir>/docs/<coll>.jsonl    every id ever written and what `get` returns
 //! <dir>/expected.json        schemas, statistics, queries and their hits
 //! <dir>/files.json           every file: size, kind, format version and
@@ -186,6 +186,9 @@ enum Step {
   /// Writes these documents again with different contents.
   Replace(std::ops::Range<u64>),
   Delete(Vec<u64>),
+  /// Deletes some documents and writes others again, in one combined
+  /// write (a WAL record of format 2).
+  Write(std::ops::Range<u64>, Vec<u64>),
   Flush,
 }
 
@@ -241,6 +244,9 @@ fn specs() -> Vec<Spec> {
         Upsert(350..400),
         Delete(vec![201, 203, 360]),
         Replace(250..255),
+        // Deletes a document of each segment and one of the log tail,
+        // which the same write adds again.
+        Write(398..403, vec![21, 260, 399]),
       ],
     },
     Spec {
@@ -257,6 +263,7 @@ fn specs() -> Vec<Spec> {
         Flush,
         Upsert(190..230),
         Delete(vec![3, 151, 200]),
+        Write(225..232, vec![5, 152, 226]),
       ],
     },
     Spec {
@@ -323,6 +330,7 @@ fn specs() -> Vec<Spec> {
         Delete(vec![0, 1, 2, 50]),
         Flush,
         Upsert(150..170),
+        Write(160..165, vec![3, 151, 152, 160]),
       ],
     },
   ]
@@ -789,7 +797,7 @@ pub fn list_files(dir: &Path) -> Vec<String> {
       let p = e.path();
       if e.file_type().unwrap().is_dir() {
         walk(base, &p, out);
-      } else if e.file_name() != "LOCK" {
+      } else if e.file_name() != "LOCK" && e.file_name() != "LOCK.turn" {
         let rel = p.strip_prefix(base).unwrap();
         let parts: Vec<String> = rel
           .components()
@@ -850,6 +858,19 @@ pub fn generate(out: &Path) -> Result<()> {
             let ids: Vec<Id> =
               ids.iter().map(|&i| id_of(spec.shape, i)).collect();
             c.delete(&ids)?;
+          }
+          Step::Write(r, ids) => {
+            let docs: Vec<Document> = r
+              .clone()
+              .map(|i| {
+                let v = rev.entry(i).or_insert(0u64);
+                *v += 1;
+                doc(spec, i, *v)
+              })
+              .collect();
+            let ids: Vec<Id> =
+              ids.iter().map(|&i| id_of(spec.shape, i)).collect();
+            c.write(&docs, &ids)?;
           }
           Step::Flush => c.flush()?,
         }
@@ -916,6 +937,7 @@ pub fn generate(out: &Path) -> Result<()> {
     }
   }
   let _ = std::fs::remove_file(db_dir.join("LOCK"));
+  let _ = std::fs::remove_file(db_dir.join("LOCK.turn"));
   let expected = json!({
     "written_by": format!("muninn-db {}", env!("CARGO_PKG_VERSION")),
     "collections": collections,

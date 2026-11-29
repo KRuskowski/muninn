@@ -229,6 +229,39 @@ fn log_damage_is_judged_as_opening_would() {
   assert!(problems(&r).contains("lacks records"), "{r:?}");
   assert!(open_refuses(&db, dir.path()));
 
+  // Damage below the checkpoint: the log after the last flush is put
+  // back as it was before the flush, with its last record damaged. That
+  // record was synced before the manifest named its checkpoint, so no
+  // crash tears it: opening refuses. Before, check called it a partly
+  // written record (a note), judging by the log's end raised to the
+  // checkpoint.
+  let dir = TestDir::new("check-wal-below-cp");
+  let db = dir.path().join("db");
+  {
+    let d = Database::open(&db, opts()).unwrap();
+    let c = d
+      .create_collection(
+        "c",
+        Schema::vector(VectorField::hnsw(DIM, Metric::L2))
+          .text_fields(["body"])
+          .filterable(FieldSpec::integer("n")),
+      )
+      .unwrap();
+    for i in 0..20 {
+      c.upsert(&[doc(i)]).unwrap();
+    }
+    copy_dir(&coll(&db).join("wal"), &dir.path().join("saved-wal"));
+    c.flush().unwrap();
+  }
+  std::fs::remove_dir_all(coll(&db).join("wal")).unwrap();
+  copy_dir(&dir.path().join("saved-wal"), &coll(&db).join("wal"));
+  let last = wal_files(&db).pop().unwrap();
+  let len = std::fs::metadata(&last).unwrap().len() as usize;
+  flip(&last, len - 3);
+  let r = muninn::check(&db).unwrap();
+  assert!(problems(&r).contains("damaged before its end"), "{r:?}");
+  assert!(open_refuses(&db, dir.path()));
+
   // The whole log missing.
   let dir = TestDir::new("check-wal-dir");
   let db = build(dir.path());
@@ -248,7 +281,9 @@ fn undecodable_log_records_are_found() {
     muninn::store::WalOptions::default(),
   )
   .unwrap();
-  wal.append(b"\x07 not a muninn record").unwrap();
+  // Format byte 0 is no format at all (a byte above the newest format
+  // would be a record from a newer muninn instead).
+  wal.append(b"\x00 not a muninn record").unwrap();
   wal.close().unwrap();
   let r = muninn::check(&db).unwrap();
   assert!(problems(&r).contains("cannot be decoded"), "{r:?}");
@@ -344,6 +379,22 @@ fn data_from_a_newer_muninn_is_refused_like_opening() {
   let db = build(dir.path());
   set_wal_version(&wal_files(&db)[1], 2);
   newer(&muninn::check(&db).unwrap());
+  assert!(open_refuses(&db, dir.path()));
+
+  // A log record of a newer format (crafted: format 3): not damage.
+  let dir = TestDir::new("check-newer-record");
+  let db = build(dir.path());
+  let wal = muninn::store::Wal::open(
+    &coll(&db).join("wal"),
+    muninn::store::WalOptions::default(),
+  )
+  .unwrap();
+  wal.append(&[3, 1, 0]).unwrap();
+  wal.close().unwrap();
+  let r = muninn::check(&db).unwrap();
+  newer(&r);
+  assert!(problems(&r).contains("nothing is damaged"), "{r:?}");
+  assert!(!problems(&r).contains("cannot be decoded"), "{r:?}");
   assert!(open_refuses(&db, dir.path()));
 
   let dir = TestDir::new("check-newer-manifest");

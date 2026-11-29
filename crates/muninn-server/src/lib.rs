@@ -207,14 +207,21 @@ impl Signals {
   }
 }
 
-/// Flushes every collection to segments, then closes the database once
-/// no other handle to it is left, waiting up to `wait` for requests still
+/// Flushes every collection to segments (unless the database is open
+/// read-only), then closes the database once no other handle to it is
+/// left, waiting up to `wait` for requests still
 /// finishing. Returns the first flush error; the flushes of the other
 /// collections are still attempted. Blocking: call it from a thread that
 /// may block (not an async worker).
 pub fn close(db: Arc<Database>, wait: Duration) -> muninn::Result<()> {
   let mut first_err = None;
-  for name in db.list_collections()? {
+  // A read-only database has nothing to flush.
+  let names = if db.is_read_only() {
+    Vec::new()
+  } else {
+    db.list_collections()?
+  };
+  for name in names {
     let r = db.collection(&name).and_then(|c| c.flush());
     match r {
       Ok(()) => tracing::info!("flushed collection {name:?}"),
