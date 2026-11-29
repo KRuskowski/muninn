@@ -10,7 +10,7 @@ Not by opening the same directory: only one program at a time can have it open. 
 No. muninn is a single-node database on local disk. Run one per machine (or per tenant) if that fits your application, and take [backups](operations/backups.md).
 
 **Is it safe to expose the server to the internet?**
-Not directly: it has no TLS and no user accounts. Put a reverse proxy with TLS and authentication in front of it, or at least set an API key and restrict the port. See [Running the server](operations/server.md).
+It has no user accounts, so treat it as a service for your own applications, not for the public. Encrypt the traffic (built-in HTTPS, or a reverse proxy with TLS), authenticate every client with an API key or client certificates, and restrict the port to the machines that need it. See [Running the server](operations/server.md) and [HTTPS and client certificates](operations/tls.md).
 
 **Why does a search return fewer than `k` results?**
 Because fewer documents match: the collection is smaller than `k`, the filter matches fewer documents, or (for keyword search) fewer documents contain any of the words. Filters are applied during the search, so a filtered search never comes back short when enough documents match.

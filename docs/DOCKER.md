@@ -48,6 +48,8 @@ The server keeps its data in the volume `muninn-data`, so it survives removing a
 | `MUNINN_API_KEY` | required by the default command: every request except `GET /v1/health` must carry `Authorization: Bearer <key>`. |
 | `MUNINN_INSECURE_NO_AUTH` | `1` starts the server without an API key. Anyone who can reach the port can then read and change all data, so only use it when something else (a private network, a reverse proxy with authentication) protects the port. |
 | `MUNINN_ALLOWED_HOSTS` | comma-separated host names clients may use to reach the server, in addition to `localhost`, `127.0.0.1` and `::1` (see below); IPv6 addresses in brackets, e.g. `[fd00::1]`. `--allowed-host` on the command line replaces it. `*` accepts any name; only use it together with an API key. |
+| `MUNINN_TLS_CERT`, `MUNINN_TLS_KEY` | serve HTTPS with this certificate (full chain) and private key, PEM files mounted into the container (see [HTTPS](#https)). |
+| `MUNINN_TLS_CLIENT_CA` | require client certificates signed by a CA in this PEM file (mutual TLS). Then the server also starts without an API key. |
 | `MUNINN_ISA` | limits which processor features vector comparisons use (`scalar`, `avx2`, `avx512`, `neon`), for troubleshooting. |
 
 Any other option of `muninn serve` (see `muninn serve --help` or [API.md](API.md)) is set by giving the whole command after the image name:
@@ -63,7 +65,7 @@ docker run -d -p 127.0.0.1:7700:7700 -v muninn-data:/data -e MUNINN_API_KEY \
 To protect against malicious web pages, the server only answers requests addressed to a host name it knows (the `Host` header); others get `403 forbidden`. `localhost`, `127.0.0.1` and `::1` always work, so with the port published as above, `curl http://localhost:7700` from the same machine needs no setting. Add every other name clients use with `MUNINN_ALLOWED_HOSTS`:
 
 - **Other containers** reach the server under its container or service name: with Docker Compose, a service called `muninn` needs `MUNINN_ALLOWED_HOSTS=muninn`.
-- **Other machines** use the machine's name or IP address, e.g. `MUNINN_ALLOWED_HOSTS=search.example.com,10.0.0.5`. Also set an API key, and preferably put a reverse proxy with TLS in front (muninn does not encrypt traffic itself).
+- **Other machines** use the machine's name or IP address, e.g. `MUNINN_ALLOWED_HOSTS=search.example.com,10.0.0.5`. Also set an API key, and encrypt the traffic: serve [HTTPS](#https), or put a reverse proxy with TLS in front.
 - **A reverse proxy** passes on the name the client used (or its own upstream name, depending on its configuration); allow that name.
 - **Kubernetes** health checks address the pod IP. Send a known name instead:
 
@@ -78,6 +80,30 @@ To protect against malicious web pages, the server only answers requests address
   ```
 
   and add the Service name (e.g. `muninn`, `muninn.default.svc`) to `MUNINN_ALLOWED_HOSTS`.
+
+## HTTPS
+
+From version 1.2 on, the server encrypts its traffic itself when it gets a certificate and key. Mount them read-only and name them in the environment:
+
+```sh
+docker run -d --name muninn \
+  -p 7700:7700 \
+  -v muninn-data:/data \
+  -v /etc/muninn/tls:/tls:ro \
+  -e MUNINN_TLS_CERT=/tls/cert.pem -e MUNINN_TLS_KEY=/tls/key.pem \
+  -e MUNINN_API_KEY -e MUNINN_ALLOWED_HOSTS=search.example.com \
+  ghcr.io/kruskowski/muninn:1.2
+
+curl https://search.example.com:7700/v1/health
+```
+
+- The server runs as user 65532, which must be able to read both files (for example: owner root, group 65532, mode `0640`).
+- The certificate file holds the full chain (server certificate first, then intermediates); the key must not have a passphrase.
+- Renewed certificates are picked up within 5 seconds of the files changing, without a restart; `docker kill --signal HUP muninn` applies them at once. A broken renewal is logged and the previous certificate stays in use.
+- With `MUNINN_TLS_CLIENT_CA=/tls/clients-ca.pem` the server only accepts clients that present a certificate signed by that CA.
+- In Kubernetes, mount the certificate's Secret (for example one made by cert-manager) as a volume and set `MUNINN_TLS_CERT=/tls/tls.crt`, `MUNINN_TLS_KEY=/tls/tls.key`; updates of the Secret are picked up the same way. Set `scheme: HTTPS` on HTTP probes (the kubelet does not verify the certificate); with client certificates required, use a `tcpSocket` probe instead.
+
+Everything else (making certificates, ACME, client certificates, reverse proxies) is in [HTTPS and client certificates](https://kruskowski.github.io/muninn/operations/tls.html).
 
 ## Docker Compose
 

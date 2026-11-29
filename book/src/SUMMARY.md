@@ -22,6 +22,7 @@
 - [Tuning](tuning.md)
 - [Operations](operations/index.md)
   - [Running the server](operations/server.md)
+  - [HTTPS and client certificates](operations/tls.md)
   - [The data directory](operations/data-directory.md)
   - [Backups and restore](operations/backups.md)
   - [Monitoring](operations/monitoring.md)

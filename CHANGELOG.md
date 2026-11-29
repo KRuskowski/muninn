@@ -4,6 +4,12 @@ All notable changes to muninn are recorded here, written for people who use muni
 
 ## Unreleased
 
+- The server can now encrypt its traffic itself: `muninn serve --tls-cert cert.pem --tls-key key.pem` (or `MUNINN_TLS_CERT` and `MUNINN_TLS_KEY`) serves HTTPS, so muninn can run on a network without a separate proxy in front of it. It needs no OpenSSL. Everything else stays as it was over HTTPS: the host name checks, the API key and all limits. A client that sends plain HTTP to the HTTPS port gets an error telling it to use `https://`.
+- Certificates are renewed without a restart: the server notices within seconds when the certificate files change (and, on Linux, when it receives SIGHUP) and uses the new certificate for new connections. A renewal that went wrong (a broken or half-written file, a key that does not fit) is logged and the previous certificate stays in use, so the server keeps running. This makes short-lived certificates from Let's Encrypt, cert-manager in Kubernetes or a company certificate authority practical.
+- Machines can be required to prove who they are with a certificate: with `--tls-client-ca ca.pem` the server only accepts connections from clients presenting a certificate signed by that certificate authority (mutual TLS). Such a server may listen on a network address without an API key.
+- `muninn backup --server https://...` talks to HTTPS servers. It trusts the certificate authorities installed on the machine; `--tls-ca` adds another one, and `--tls-client-cert` with `--tls-client-key` presents a client certificate.
+- For programs that embed the server: `ServerConfig::tls` with `TlsConfig` turns on HTTPS in `muninn_server::serve`.
+
 ## 1.1.0 - 2026-11-29
 
 - Several programs can now read the same database at once: `Database::open_read_only` opens it for reading only, alongside any number of other readers, and changes nothing on disk, so it also works on read-only folders, on backups and restored copies, and inside sandboxes that forbid writing. While any reader has the database open, opening it for writing fails with "already open" (the message says that readers have it), and the other way round.

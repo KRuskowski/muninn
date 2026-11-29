@@ -46,10 +46,11 @@ Set an API key, and every request except `GET /v1/health` must carry it in an `A
 
 ## Access from other machines
 
-The server does not encrypt traffic (no TLS). To reach it from other machines:
+Without further settings the server speaks plain HTTP, which anyone on the network path can read, API key included. To reach it from other machines:
 
-- **Preferably**, keep it on `127.0.0.1` and put a reverse proxy (nginx, Caddy, Traefik and the like) in front of it that provides TLS and authentication. Add the host name clients use with `--allowed-host NAME`, or make the proxy send `Host: localhost`.
-- **At least**, set an API key, open the port only to trusted hosts with a firewall, listen on the right interface (`--addr 0.0.0.0:7700` for all; the server refuses to listen on anything but a loopback address without an API key, unless you pass `--insecure-no-auth`, or `MUNINN_INSECURE_NO_AUTH=1`, for a port protected in another way), and allow the host names clients use with `--allowed-host` (repeatable, or comma-separated in the environment variable `MUNINN_ALLOWED_HOSTS`, which the flag replaces; IPv6 addresses in brackets, e.g. `[fd00::1]`). `--allowed-host '*'` turns the host check off; only do that together with an API key, as the server warns at startup.
+- **Encrypt the traffic**: either let the server do it (`--tls-cert` and `--tls-key`, see [HTTPS and client certificates](tls.md)), or keep it on `127.0.0.1` and put a reverse proxy (nginx, Caddy, Traefik and the like) in front of it that provides TLS and authentication. With a proxy, add the host name clients use with `--allowed-host NAME`, or make the proxy send `Host: localhost`.
+- **Authenticate clients**: with an API key, or with client certificates (`--tls-client-ca`), which only lets machines holding a certificate from your own CA connect at all.
+- **And in any case**, open the port only to trusted hosts with a firewall, listen on the right interface (`--addr 0.0.0.0:7700` for all; the server refuses to listen on anything but a loopback address without an API key or client certificates, unless you pass `--insecure-no-auth`, or `MUNINN_INSECURE_NO_AUTH=1`, for a port protected in another way), and allow the host names clients use with `--allowed-host` (repeatable, or comma-separated in the environment variable `MUNINN_ALLOWED_HOSTS`, which the flag replaces; IPv6 addresses in brackets, e.g. `[fd00::1]`). `--allowed-host '*'` turns the host check off; only do that together with an API key, as the server warns at startup.
 
 ## Limits
 
@@ -63,7 +64,7 @@ The server protects itself from clients that hold resources or send too much. Re
 | `--max-connections` | 512 | open connections; more are closed at once |
 | `--max-requests` | 256 | requests being processed at once |
 | `--max-bulk` | 2 | bulk imports at once |
-| `--header-timeout` | 10 s | time to send request headers; also how long an idle connection stays open |
+| `--header-timeout` | 10 s | time to send request headers; also how long an idle connection stays open, and the time to complete a TLS handshake |
 | `--body-timeout` | 60 s | time to send a request body |
 | `--bulk-idle-timeout` | 30 s | longest pause within a bulk import |
 

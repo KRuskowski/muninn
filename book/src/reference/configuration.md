@@ -43,12 +43,17 @@ Everything else is per collection and fixed in its [schema](../concepts/schema.m
 
 ## Server options
 
-`muninn serve` adds the address, the API key, the allowed host names, request limits, timeouts, the number of network threads, the log level and the directory backups through the server may be written to (`--backup-dir`); see [the command-line reference](cli.md#muninn-serve) for the full list with defaults, and [Running the server](../operations/server.md) for what they protect against.
+`muninn serve` adds the address, the API key, the allowed host names, HTTPS (`--tls-cert`, `--tls-key`, `--tls-client-ca`, `--tls-reload-interval`), request limits, timeouts, the number of network threads, the log level and the directory backups through the server may be written to (`--backup-dir`); see [the command-line reference](cli.md#muninn-serve) for the full list with defaults, and [Running the server](../operations/server.md) for what they protect against.
 
 ## Environment variables
 
 | variable | used by | meaning |
 |---|---|---|
 | `MUNINN_API_KEY` | `muninn serve`, `muninn backup` | the API key every request must send (`Authorization: Bearer <key>`), and the key `muninn backup` sends to a running server; same as `--api-key`, but not visible in the process list |
+| `MUNINN_TLS_CERT`, `MUNINN_TLS_KEY` | `muninn serve` | serve HTTPS with this certificate (chain) and private key, PEM files; same as `--tls-cert` and `--tls-key` (see [HTTPS](../operations/tls.md)) |
+| `MUNINN_TLS_CLIENT_CA` | `muninn serve` | require client certificates signed by a CA in this PEM file; same as `--tls-client-ca` |
+| `MUNINN_TLS_CA` | `muninn backup` | trust the CAs in this PEM file for an `https://` server, in addition to the system's; same as `--tls-ca` |
+| `MUNINN_TLS_CLIENT_CERT`, `MUNINN_TLS_CLIENT_KEY` | `muninn backup` | the client certificate and key to present to a server that requires one; same as `--tls-client-cert` and `--tls-client-key` |
+| `SSL_CERT_FILE`, `SSL_CERT_DIR` | `muninn backup` | when set, the CA certificates trusted for `https://` servers are read from this file or these directories instead of the system's store |
 | `MUNINN_ISA` | everything | limits the processor instructions used for vector comparisons to `scalar`, `avx2`, `avx512` or `neon`, for troubleshooting and comparisons; by default the fastest available is used |
 | `RAYON_NUM_THREADS` | everything | threads used for searches and index builds; default one per CPU core |
