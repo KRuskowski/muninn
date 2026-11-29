@@ -106,6 +106,9 @@ pub(crate) struct Principal {
   /// The key's name, the token's principal claim or the proxy's user.
   pub name: String,
   pub grants: Vec<Grant>,
+  /// For tokens: the issuer and subject (`iss`, `sub`), which identify
+  /// the account even where the name claim can be changed by its user.
+  pub token: Option<(String, String)>,
 }
 
 impl Principal {
@@ -115,6 +118,7 @@ impl Principal {
       kind: Kind::Anonymous,
       name: "-".into(),
       grants: vec![Grant::admin()],
+      token: None,
     }
   }
 
@@ -124,6 +128,7 @@ impl Principal {
       kind: Kind::Anonymous,
       name: "-".into(),
       grants: Vec::new(),
+      token: None,
     }
   }
 
@@ -294,6 +299,9 @@ pub(crate) struct Issuer {
   pub refresh: Duration,
   /// Least time between two fetches (unknown key ids, failures).
   pub min_refetch: Duration,
+  /// Keys not fetched successfully for this long are not used any more:
+  /// tokens are refused until the provider answers again.
+  pub max_key_age: Duration,
   pub rules: Vec<Rule>,
 }
 
@@ -316,6 +324,9 @@ pub(crate) struct Proxy {
   pub user_header: HeaderName,
   pub groups_header: HeaderName,
   pub separator: String,
+  /// A header the proxy must send with this SHA-256, besides coming from
+  /// a trusted address.
+  pub secret: Option<(HeaderName, [u8; 32])>,
   pub rules: Vec<Rule>,
 }
 
@@ -458,6 +469,7 @@ struct OidcToml {
   jwks_uri: Option<String>,
   jwks: Option<String>,
   refresh_seconds: Option<u64>,
+  max_key_age_seconds: Option<u64>,
   #[serde(default)]
   rule: Vec<RuleToml>,
 }
@@ -478,6 +490,8 @@ struct ProxyToml {
   user_header: Option<String>,
   groups_header: Option<String>,
   groups_separator: Option<String>,
+  secret_header: Option<String>,
+  secret_sha256: Option<String>,
   #[serde(default)]
   rule: Vec<RuleToml>,
 }
@@ -505,6 +519,9 @@ pub(crate) const DEFAULT_GROUPS_SEPARATOR: &str = "|";
 pub(crate) const DEFAULT_LEEWAY: Duration = Duration::from_secs(60);
 /// Default interval of key refreshes.
 pub(crate) const DEFAULT_REFRESH: Duration = Duration::from_secs(3600);
+/// Default age after which keys that could not be refreshed are dropped,
+/// in refresh intervals.
+pub(crate) const DEFAULT_MAX_KEY_AGE_REFRESHES: u32 = 4;
 /// Least time between two key fetches of one provider.
 pub(crate) const MIN_REFETCH: Duration = Duration::from_secs(30);
 
@@ -553,10 +570,13 @@ fn collections(
 fn parse_hash(s: &str, at: &str) -> Result<[u8; 32], String> {
   let s = s.trim();
   let s = s.strip_prefix("sha256:").unwrap_or(s);
-  if s.len() != 64 {
+  // Checked byte by byte before slicing: a pasted invisible character
+  // (a zero-width space) must be an error, not a split inside it.
+  if s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
     return Err(format!(
-      "{at}: sha256 must be 64 hexadecimal digits (make one with `muninn \
-       auth new-key` or `muninn auth hash-key`)"
+      "{at}: sha256 must be 64 hexadecimal digits, without other \
+       characters (make one with `muninn auth new-key` or `muninn auth \
+       hash-key`)"
     ));
   }
   let mut out = [0u8; 32];
@@ -568,15 +588,27 @@ fn parse_hash(s: &str, at: &str) -> Result<[u8; 32], String> {
 }
 
 /// Whether `url` may be fetched: `https://`, or `http://` to this machine
-/// (tests and a provider on the same host).
+/// (tests and a provider on the same host). URLs with a user part
+/// (`https://user@host/`), spaces, control characters or backslashes are
+/// refused: parsers disagree about them, which can make
+/// `http://[::1]@evil.example/` look local.
 pub(crate) fn fetchable_url(url: &str) -> bool {
-  if url.starts_with("https://") {
-    return url.len() > "https://".len();
-  }
-  let Some(rest) = url.strip_prefix("http://") else {
+  if url.bytes().any(|b| b <= b' ' || b == 0x7f || b == b'\\') {
     return false;
-  };
+  }
+  let (https, rest) =
+    match (url.strip_prefix("https://"), url.strip_prefix("http://")) {
+      (Some(r), _) => (true, r),
+      (None, Some(r)) => (false, r),
+      _ => return false,
+    };
   let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+  if authority.is_empty() || authority.contains('@') {
+    return false;
+  }
+  if https {
+    return true;
+  }
   let host = crate::guard::host_of(authority);
   host == "localhost"
     || host
@@ -645,6 +677,7 @@ pub(crate) fn parse(text: &str) -> Result<Policy, String> {
         role: k.role,
         collections: collections(k.collections, &at)?,
       }],
+      token: None,
     };
     let dup = |e: &KeyEntry| e.principal.name == principal.name;
     if keys.iter().any(dup) {
@@ -686,6 +719,15 @@ pub(crate) fn parse(text: &str) -> Result<Policy, String> {
       return Err(format!(
         "{at}: refresh_seconds is at least {}",
         MIN_REFETCH.as_secs()
+      ));
+    }
+    let max_key_age = o
+      .max_key_age_seconds
+      .map_or(refresh * DEFAULT_MAX_KEY_AGE_REFRESHES, Duration::from_secs);
+    if max_key_age < refresh {
+      return Err(format!(
+        "{at}: max_key_age_seconds is at least refresh_seconds ({})",
+        refresh.as_secs()
       ));
     }
     let source = match (o.discovery_url, o.jwks_uri, o.jwks) {
@@ -731,6 +773,7 @@ pub(crate) fn parse(text: &str) -> Result<Policy, String> {
       source,
       refresh,
       min_refetch: MIN_REFETCH,
+      max_key_age,
       rules,
     }));
   }
@@ -766,6 +809,18 @@ pub(crate) fn parse(text: &str) -> Result<Policy, String> {
       if separator.is_empty() {
         return Err("proxy: groups_separator is empty".into());
       }
+      let secret = match (p.secret_header, p.secret_sha256) {
+        (None, None) => None,
+        (Some(h), Some(d)) => Some((
+          header_name(Some(h), "", at)?,
+          parse_hash(&d, "proxy: secret_sha256")?,
+        )),
+        _ => {
+          return Err(
+            "proxy: give secret_header and secret_sha256 together".into(),
+          );
+        }
+      };
       let rules = p
         .rule
         .into_iter()
@@ -794,6 +849,7 @@ pub(crate) fn parse(text: &str) -> Result<Policy, String> {
         user_header,
         groups_header,
         separator,
+        secret,
         rules,
       })
     }
@@ -853,6 +909,7 @@ mod tests {
           collections: Collections::Only(vec!["docs".into()]),
         },
       ],
+      token: None,
     };
     assert!(p.allows(Role::Read, Some("any")));
     assert!(p.allows(Role::Read, None));
@@ -1032,6 +1089,12 @@ mod tests {
       (key("").replace("read", "reader"), "unknown variant"),
       (key("").replace(HASH, "abc"), "64 hexadecimal"),
       (key("").replace(&HASH[..2], "zz"), "64 hexadecimal"),
+      // 64 bytes, but a zero-width space (3 bytes) among them.
+      (key("").replace(&HASH[61..], "\u{200b}"), "64 hexadecimal"),
+      (
+        key("").replace(HASH, &format!("\u{e9}\u{e9}{}", &HASH[4..])),
+        "64 hexadecimal",
+      ),
       (format!("{}\n{}", key(""), key("")), "same name"),
       (
         format!("{}\n{}", key(""), key("").replace("\"k\"", "\"j\"")),
@@ -1067,6 +1130,24 @@ mod tests {
         "listed twice",
       ),
       ("[proxy]\ntrusted = []".to_string(), "trusted must list"),
+      (
+        "[proxy]\ntrusted = [\"10.0.0.0/8\"]\nsecret_header = \"X-S\""
+          .to_string(),
+        "together",
+      ),
+      (
+        format!(
+          "[proxy]\ntrusted = [\"10.0.0.0/8\"]\nsecret_header = \"a b\"\n\
+           secret_sha256 = \"{HASH}\""
+        ),
+        "not a valid header name",
+      ),
+      (
+        oidc(
+          "audience = \"a\"\nrefresh_seconds = 600\nmax_key_age_seconds = 60",
+        ),
+        "max_key_age_seconds is at least",
+      ),
       (
         "[proxy]\ntrusted = [\"10.0.0.1/8\"]".to_string(),
         "bits set",
@@ -1137,6 +1218,14 @@ mod tests {
       "ftp://x",
       "https://",
       "http://localhost.evil.example/",
+      "http://[::1]@evil.example/",
+      "http://127.0.0.1:80@evil.example/",
+      "https://user@idp.example/",
+      "https://user:pw@idp.example/jwks",
+      "https://idp.example/a b",
+      "https://idp.example/\u{7f}",
+      "http://127.0.0.1\\@evil.example/",
+      "https:///path",
     ] {
       assert!(!fetchable_url(bad), "{bad}");
     }

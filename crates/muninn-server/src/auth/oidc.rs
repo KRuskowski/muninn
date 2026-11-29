@@ -58,6 +58,8 @@ struct Times {
   last_error: Option<String>,
   /// A background refresh is running.
   refreshing: bool,
+  /// The keys were dropped for age (logged once until a fetch succeeds).
+  expired: bool,
 }
 
 /// The cached keys of one provider.
@@ -141,6 +143,27 @@ impl IssuerKeys {
     self.keys.read().unwrap_or_else(|e| e.into_inner()).clone()
   }
 
+  /// The keys, unless the last successful fetch is older than
+  /// `max_key_age` (then they are not trusted any more: the provider may
+  /// have withdrawn a key long ago).
+  fn usable(&self, iss: &Issuer) -> Option<Arc<Vec<Jwk>>> {
+    let keys = self.current()?;
+    let mut t = self.times();
+    if t.fetched.is_some_and(|f| f.elapsed() < iss.max_key_age) {
+      return Some(keys);
+    }
+    if !t.expired {
+      t.expired = true;
+      tracing::error!(
+        "the keys of {} could not be refreshed for {:?} (max_key_age_seconds): \
+         its tokens are refused until it answers again",
+        iss.issuer,
+        iss.max_key_age
+      );
+    }
+    None
+  }
+
   fn times(&self) -> std::sync::MutexGuard<'_, Times> {
     self.times.lock().unwrap_or_else(|e| e.into_inner())
   }
@@ -160,6 +183,7 @@ impl IssuerKeys {
         *self.keys.write().unwrap_or_else(|e| e.into_inner()) =
           Some(Arc::new(keys));
         t.fetched = Some(Instant::now());
+        t.expired = false;
         if t.last_error.take().is_some() {
           tracing::info!("keys of {} available again ({n} keys)", iss.issuer);
         } else {
@@ -186,7 +210,7 @@ impl IssuerKeys {
       return Ok(k.clone());
     }
     let now = Instant::now();
-    let keys = self.current();
+    let keys = self.usable(iss);
     let (fresh, may_try, refreshing) = {
       let t = self.times();
       (
@@ -218,7 +242,7 @@ impl IssuerKeys {
       )),
       (_, _) => {
         self.refresh(iss, &**fetch, now).await;
-        self.current().ok_or_else(|| {
+        self.usable(iss).ok_or_else(|| {
           TokenError::Keys(
             self
               .times()
@@ -295,6 +319,7 @@ pub(crate) mod tests {
       source: KeySource::Discovery(crate::auth::policy::discovery_url(iss)),
       refresh: Duration::from_secs(3600),
       min_refetch,
+      max_key_age: Duration::from_secs(4 * 3600),
       rules: Vec::new(),
     })
   }
@@ -361,6 +386,30 @@ pub(crate) mod tests {
     );
     let k = keys.get(&iss, &fetch, Want::Newer).await.unwrap();
     assert_eq!(k.len(), 1);
+  }
+
+  /// Keys that could not be refreshed for `max_key_age` are not used:
+  /// tokens are refused (fail closed) until the provider answers again.
+  #[tokio::test]
+  async fn keys_too_old_to_trust_are_dropped() {
+    let fake = Arc::new(FakeFetch::default());
+    let a = Signer::eddsa("a");
+    fake.provider("https://idp.example/app/", &[&a]);
+    let fetch: Arc<dyn Fetch> = fake.clone();
+    let mut iss = issuer(Duration::ZERO);
+    Arc::get_mut(&mut iss).unwrap().max_key_age = Duration::from_millis(300);
+    let keys = Arc::new(IssuerKeys::default());
+    keys.get(&iss, &fetch, Want::Current).await.unwrap();
+    fake.set("https://idp.example/app/jwks/", Err("unreachable".into()));
+    // Younger than the maximum age: a failed refetch keeps them.
+    let k = keys.get(&iss, &fetch, Want::Newer).await.unwrap();
+    assert_eq!(k.len(), 1);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let e = keys.get(&iss, &fetch, Want::Current).await.unwrap_err();
+    assert!(matches!(e, TokenError::Keys(_)), "{e}");
+    // The provider is back: keys again.
+    fake.provider("https://idp.example/app/", &[&a]);
+    keys.get(&iss, &fetch, Want::Current).await.unwrap();
   }
 
   #[tokio::test]

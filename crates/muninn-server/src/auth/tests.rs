@@ -300,6 +300,10 @@ async fn provider_outage_refuses_then_recovers() {
   assert_eq!(r.0, StatusCode::UNAUTHORIZED);
   let msg = r.1["error"]["message"].as_str().unwrap();
   assert!(msg.contains("keys are not available"), "{msg}");
+  // The reason (URLs, network errors) is in the log, not the answer.
+  for detail in ["404", "https://", "idp.example", "jwks", "well-known"] {
+    assert!(!msg.contains(detail), "{msg} shows {detail}");
+  }
   fake.provider(ISS, &[&s]);
   let r = with_token(&app, &t, "/v1/collections").await;
   assert_eq!(r.0, StatusCode::OK, "{}", r.1);
@@ -541,4 +545,145 @@ fn settings_keep_their_auto_traits() {
   check::<AppState>();
   check::<Access>();
   check::<AccessError>();
+}
+
+fn reload_counts(access: &Access) -> (bool, u64) {
+  let r = access.reload_state();
+  (r.last_error.is_some(), r.errors_logged)
+}
+
+/// A file that cannot be read in (a pasted invisible character in a
+/// hash) is refused cleanly, reported in /metrics and in the log again
+/// on later polls (here every poll), and a fixed file is loaded.
+#[tokio::test]
+async fn broken_versions_are_reported_until_fixed() {
+  let env = Env::new("reload-report");
+  let path = env.dir.join("access.toml");
+  let good = key_file(&[("a", KEY_A, "admin")]);
+  std::fs::write(&path, &good).unwrap();
+  let access = Access::load(&path).unwrap().reload_interval(Duration::ZERO);
+  access.reload_state().repeat = Duration::ZERO;
+  let app = env.app(ServerConfig::default().access(Some(access.clone())));
+  assert_eq!(reload_counts(&access), (false, 0));
+  // A zero-width space inside the hash (64 bytes long, but not hex).
+  let digest = hex(&sha256(KEY_A.as_bytes()));
+  let broken = good.replace(&digest, &format!("{}\u{200b}", &digest[..61]));
+  assert_eq!(broken.len(), good.len());
+  std::fs::write(&path, &broken).unwrap();
+  assert_eq!(
+    with_token(&app, KEY_A, "/v1/collections").await.0,
+    StatusCode::OK
+  );
+  with_token(&app, KEY_A, "/v1/collections").await;
+  with_token(&app, KEY_A, "/v1/collections").await;
+  let (failed, logged) = reload_counts(&access);
+  assert!(failed);
+  assert!(logged >= 2, "logged {logged} times");
+  let (failed, _) = access.reload_status().unwrap();
+  assert!(failed);
+  std::fs::write(&path, key_file(&[("b", KEY_B, "admin")])).unwrap();
+  assert_eq!(
+    with_token(&app, KEY_B, "/v1/collections").await.0,
+    StatusCode::OK
+  );
+  assert!(!reload_counts(&access).0);
+  assert!(!access.reload_status().unwrap().0);
+}
+
+/// The gauges in /metrics.
+#[tokio::test]
+async fn metrics_show_the_access_file_state() {
+  let env = Env::new("reload-metrics");
+  let path = env.dir.join("access.toml");
+  std::fs::write(&path, key_file(&[("a", KEY_A, "admin")])).unwrap();
+  let access = Access::load(&path).unwrap().reload_interval(Duration::ZERO);
+  let app = env.app(ServerConfig::default().access(Some(access)));
+  let scrape = || async {
+    let req = Request::builder()
+      .uri("/metrics")
+      .header("host", "127.0.0.1")
+      .header("authorization", format!("Bearer {KEY_A}"))
+      .body(Body::empty())
+      .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let b = axum::body::to_bytes(resp.into_body(), usize::MAX)
+      .await
+      .unwrap();
+    String::from_utf8(b.to_vec()).unwrap()
+  };
+  let text = scrape().await;
+  assert!(text.contains("\nmuninn_access_reload_failed 0\n"), "{text}");
+  assert!(text.contains("\nmuninn_access_last_load_timestamp_seconds "));
+  std::fs::write(&path, "[[key]]\n").unwrap();
+  let text = scrape().await;
+  assert!(text.contains("\nmuninn_access_reload_failed 1\n"), "{text}");
+}
+
+/// A check of the file whose request goes away while it waits for the
+/// read (a dropped future) does not stop later checks.
+#[tokio::test]
+async fn an_abandoned_reload_does_not_stop_reloads() {
+  let env = Env::new("reload-cancel");
+  let path = env.dir.join("access.toml");
+  std::fs::write(&path, key_file(&[("a", KEY_A, "read")])).unwrap();
+  let access = Access::load(&path).unwrap().reload_interval(Duration::ZERO);
+  access.reload_state().pause = Duration::from_secs(5);
+  // Polled once (it waits inside the check), then dropped.
+  let r =
+    tokio::time::timeout(Duration::from_millis(50), access.policy()).await;
+  assert!(r.is_err(), "the check finished without waiting");
+  access.reload_state().pause = Duration::ZERO;
+  std::fs::write(&path, key_file(&[("b", KEY_B, "read")])).unwrap();
+  let app = env.app(ServerConfig::default().access(Some(access)));
+  assert_eq!(
+    with_token(&app, KEY_B, "/v1/collections").await.0,
+    StatusCode::OK
+  );
+}
+
+/// Tokens without the name claim are named by `sub`, then the client.
+#[test]
+fn token_names_fall_back_to_the_subject() {
+  let c = |v: Value| v.as_object().unwrap().clone();
+  let full = c(json!({"preferred_username": "ann", "sub": "8a5f"}));
+  assert_eq!(principal_name(&full, "preferred_username"), "ann");
+  let no_name = c(json!({"sub": "8a5f", "azp": "app"}));
+  assert_eq!(principal_name(&no_name, "preferred_username"), "8a5f");
+  let client = c(json!({"azp": "app"}));
+  assert_eq!(principal_name(&client, "preferred_username"), "app");
+  assert_eq!(principal_name(&c(json!({})), "x"), "(no subject)");
+  assert_eq!(claim_text(&full, "sub"), "8a5f");
+  assert_eq!(claim_text(&client, "sub"), "-");
+}
+
+/// A key limited to one collection is refused on every collection route
+/// for any other collection, and for the same name in other case (the
+/// engine's names are case-sensitive on every platform).
+#[tokio::test]
+async fn a_key_for_one_collection_reaches_no_other() {
+  use routes::{ROUTES, Target};
+  let env = Env::new("routes-other");
+  let text = format!(
+    "{}[[key]]\nname = \"other\"\nrole = \"admin\"\ncollections = \
+     [\"other\"]\nsha256 = \"{}\"\n",
+    key_file(&[("admin", "k-admin", "admin")]),
+    hex(&sha256(b"k-other"))
+  );
+  let access = Access::from_toml(&text).unwrap();
+  let app = env.app(ServerConfig::default().access(Some(access)));
+  let h = [("authorization", "Bearer k-other")];
+  let mut n = 0;
+  for r in ROUTES.iter().filter(|r| r.target == Target::Collection) {
+    for name in ["docs", "Other", "OTHER"] {
+      let uri = r.path.replace("{name}", name).replace("{id}", "1");
+      let (s, v, _) = send(&app, r.method, &uri, &h, "{}").await;
+      assert_eq!(s, StatusCode::FORBIDDEN, "{} {uri}: {v}", r.method);
+      n += 1;
+    }
+  }
+  // 13 collection routes, three names each.
+  assert_eq!(n, 3 * 13);
+  // The key does work on its own collection.
+  let (s, v, _) = send(&app, "GET", "/v1/collections/other", &h, "").await;
+  assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
 }

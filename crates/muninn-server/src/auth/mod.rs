@@ -120,7 +120,32 @@ struct ReloadState {
   last_check: Option<Instant>,
   checking: bool,
   digest: [u8; 32],
+  /// Why the newest version of the file is not in force, if it is not.
   last_error: Option<String>,
+  /// When that was last logged, and how often it was.
+  last_logged: Option<Instant>,
+  errors_logged: u64,
+  /// How often a file that still does not load is logged again.
+  repeat: Duration,
+  /// Tests: a wait inside each check, so that one can be abandoned.
+  #[cfg(test)]
+  pause: Duration,
+  /// When rules were last loaded (Unix time).
+  loaded_unix: f64,
+}
+
+/// How often the error of a file that still does not load is logged
+/// again.
+const RELOAD_ERROR_REPEAT: Duration = Duration::from_secs(60);
+
+/// Ends a check of the access file however the check ends: normally, by a
+/// panic, or because the request waiting for it went away.
+struct Checking<'a>(&'a Access);
+
+impl Drop for Checking<'_> {
+  fn drop(&mut self) {
+    self.0.reload_state().checking = false;
+  }
 }
 
 struct AccessInner {
@@ -179,6 +204,12 @@ impl Access {
           checking: false,
           digest: sha256(text),
           last_error: None,
+          last_logged: None,
+          errors_logged: 0,
+          repeat: RELOAD_ERROR_REPEAT,
+          #[cfg(test)]
+          pause: Duration::ZERO,
+          loaded_unix: unix_now(),
         }),
         issuers: Mutex::new(HashMap::new()),
         fetch,
@@ -277,48 +308,60 @@ impl Access {
         due
       };
       if due {
+        let _done = Checking(self);
+        #[cfg(test)]
+        {
+          let pause = self.reload_state().pause;
+          if !pause.is_zero() {
+            tokio::time::sleep(pause).await;
+          }
+        }
         let p = path.clone();
         let read = crate::server::blocking(move || Ok(std::fs::read(&p)))
           .await
           .unwrap_or_else(|e| Err(std::io::Error::other(e.message)));
         self.apply(read);
-        self.reload_state().checking = false;
       }
     }
     self.generation_and_policy()
   }
 
-  /// Installs a new version of the file, or logs why it cannot.
+  /// Installs a new version of the file, or logs why it cannot (again
+  /// every minute while it still cannot).
   fn apply(&self, read: std::io::Result<Vec<u8>>) {
     let path = self.inner.path.as_deref().unwrap_or(Path::new("-"));
-    let fail = |r: &mut ReloadState, e: String| {
-      if r.last_error.as_ref() != Some(&e) {
-        tracing::error!(
-          "{}: {e}; the access rules loaded before stay in force",
-          path.display()
-        );
-        r.last_error = Some(e);
-      }
-    };
-    let text = match read {
-      Ok(t) => t,
-      Err(e) => {
-        fail(&mut self.reload_state(), format!("cannot read it: {e}"));
-        return;
-      }
-    };
-    let digest = sha256(&text);
     let mut r = self.reload_state();
-    if digest == r.digest {
-      return;
-    }
-    r.digest = digest;
-    let parsed = std::str::from_utf8(&text)
-      .map_err(|_| "the access file is not UTF-8 text".to_string())
-      .and_then(policy::parse);
-    match parsed {
+    let outcome = match read {
+      Err(e) => Err(format!("cannot read it: {e}")),
+      Ok(text) => {
+        let digest = sha256(&text);
+        if digest == r.digest {
+          match &r.last_error {
+            None => return,
+            Some(e) => Err(e.clone()),
+          }
+        } else {
+          r.digest = digest;
+          match std::str::from_utf8(&text) {
+            Err(_) => Err("the access file is not UTF-8 text".to_string()),
+            // A bug in the parser must not stop reloads for good.
+            Ok(s) => std::panic::catch_unwind(|| policy::parse(s))
+              .unwrap_or_else(|_| {
+                Err(
+                  "muninn failed while reading it (a bug; please report \
+                   it)"
+                    .into(),
+                )
+              }),
+          }
+        }
+      }
+    };
+    match outcome {
       Ok(p) => {
         r.last_error = None;
+        r.last_logged = None;
+        r.loaded_unix = unix_now();
         drop(r);
         tracing::info!(
           "access rules reloaded from {}: {}",
@@ -336,8 +379,30 @@ impl Access {
           .unwrap_or_else(|e| e.into_inner()) = (g, Arc::new(p));
         self.tokens().clear();
       }
-      Err(e) => fail(&mut r, e),
+      Err(e) => {
+        let again = r.last_error.as_ref() == Some(&e)
+          && r.last_logged.is_some_and(|t| t.elapsed() < r.repeat);
+        if !again {
+          tracing::error!(
+            "{}: {e}; the access rules loaded before stay in force until \
+             it is fixed",
+            path.display()
+          );
+          r.last_logged = Some(Instant::now());
+          r.errors_logged += 1;
+        }
+        r.last_error = Some(e);
+      }
     }
+  }
+
+  /// For `/metrics`: whether the newest version of the file failed to
+  /// load, and when rules were last loaded (Unix time). `None` for rules
+  /// not loaded from a file.
+  pub(crate) fn reload_status(&self) -> Option<(bool, f64)> {
+    self.inner.path.as_ref()?;
+    let r = self.reload_state();
+    Some((r.last_error.is_some(), r.loaded_unix))
   }
 
   fn tokens(
@@ -405,6 +470,7 @@ impl Access {
       kind: Kind::Token,
       name: principal_name(&t.claims, &iss.principal_claim),
       grants: policy::grants(&iss.rules, &t.claims),
+      token: Some((iss.issuer.clone(), claim_text(&t.claims, "sub"))),
     });
     let exp = t.claims.get("exp").and_then(Value::as_f64).unwrap_or(now);
     let mut cache = self.tokens();
@@ -429,18 +495,29 @@ fn default_fetch() -> Arc<dyn Fetch> {
   Arc::new(oidc::NoFetch)
 }
 
-/// The text of claim `name` (strings as they are, numbers as written),
-/// falling back to `sub`.
-fn principal_name(claims: &Map<String, Value>, name: &str) -> String {
-  let text = |v: &Value| match v {
+/// The text of a claim value (strings as they are, numbers as written).
+fn value_text(v: &Value) -> Option<String> {
+  match v {
     Value::String(s) if !s.is_empty() => Some(s.clone()),
     Value::Number(n) => Some(n.to_string()),
     _ => None,
-  };
+  }
+}
+
+/// The text of claim `name`, or `-`.
+fn claim_text(claims: &Map<String, Value>, name: &str) -> String {
   policy::claim(claims, name)
-    .and_then(text)
-    .or_else(|| claims.get("sub").and_then(text))
-    .unwrap_or_else(|| "?".into())
+    .and_then(value_text)
+    .unwrap_or_else(|| "-".into())
+}
+
+/// The token's name for logs and metrics: claim `name`, else `sub`, else
+/// the client (`azp`, `client_id`), else `(no subject)`.
+fn principal_name(claims: &Map<String, Value>, name: &str) -> String {
+  [name, "sub", "azp", "client_id"]
+    .iter()
+    .find_map(|n| policy::claim(claims, n).and_then(value_text))
+    .unwrap_or_else(|| "(no subject)".into())
 }
 
 // ---------------------------------------------------------------------
@@ -457,6 +534,7 @@ static LEGACY_KEY: LazyLock<Arc<Principal>> = LazyLock::new(|| {
     kind: Kind::Key,
     name: "api-key".into(),
     grants: vec![policy::Grant::admin()],
+    token: None,
   })
 });
 
@@ -489,14 +567,32 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
     .filter(|t| !t.is_empty())
 }
 
-/// A header's text: UTF-8 without control characters.
+/// A header's text: UTF-8 without control characters. `Err` if the
+/// header appears more than once: a proxy that appends its value instead
+/// of replacing it would leave a client's copy first.
 fn header_text(
   headers: &HeaderMap,
   name: &axum::http::HeaderName,
-) -> Option<String> {
-  let v = headers.get(name)?;
-  let s = std::str::from_utf8(v.as_bytes()).ok()?.trim();
-  (!s.is_empty() && !s.chars().any(char::is_control)).then(|| s.to_string())
+) -> Result<Option<String>, ApiError> {
+  let mut all = headers.get_all(name).iter();
+  let Some(v) = all.next() else {
+    return Ok(None);
+  };
+  if all.next().is_some() {
+    tracing::warn!(
+      "a request from the trusted proxy has the {name} header more than \
+       once; refused (the proxy must replace it, not append to it)"
+    );
+    return Err(unauthenticated(format!(
+      "the {name} header appears more than once; the proxy must replace \
+       it, not add to it"
+    )));
+  }
+  let Ok(s) = std::str::from_utf8(v.as_bytes()) else {
+    return Ok(None);
+  };
+  let s = s.trim();
+  Ok((!s.is_empty() && !s.chars().any(char::is_control)).then(|| s.to_string()))
 }
 
 /// The peer's address (set by [`crate::serve`], or by
@@ -509,20 +605,38 @@ fn peer_ip(parts: &Parts) -> Option<IpAddr> {
     .map(|c| c.0.ip())
 }
 
-/// The principal of a request from a trusted proxy.
-fn proxy_principal(proxy: &policy::Proxy, parts: &Parts) -> Option<Principal> {
-  let ip = peer_ip(parts)?;
+/// The principal of a request from a trusted proxy: from one of its
+/// addresses and, if configured, with its secret header.
+fn proxy_principal(
+  proxy: &policy::Proxy,
+  parts: &Parts,
+) -> Result<Option<Principal>, ApiError> {
+  let Some(ip) = peer_ip(parts) else {
+    return Ok(None);
+  };
   if !proxy.trusted.iter().any(|c| c.contains(ip)) {
-    return None;
+    return Ok(None);
   }
-  let Some(user) = header_text(&parts.headers, &proxy.user_header) else {
+  if let Some((name, digest)) = &proxy.secret {
+    let given = header_text(&parts.headers, name)?;
+    let ok =
+      given.is_some_and(|g| constant_time_eq(&sha256(g.as_bytes()), digest));
+    if !ok {
+      tracing::debug!(
+        "a request from {ip} lacks the proxy's secret header {name}; its \
+         identity headers are ignored"
+      );
+      return Ok(None);
+    }
+  }
+  let Some(user) = header_text(&parts.headers, &proxy.user_header)? else {
     tracing::debug!(
       "a request from the trusted proxy {ip} has no {} header",
       proxy.user_header
     );
-    return None;
+    return Ok(None);
   };
-  let groups: Vec<Value> = header_text(&parts.headers, &proxy.groups_header)
+  let groups: Vec<Value> = header_text(&parts.headers, &proxy.groups_header)?
     .map(|g| {
       g.split(proxy.separator.as_str())
         .map(str::trim)
@@ -532,12 +646,15 @@ fn proxy_principal(proxy: &policy::Proxy, parts: &Parts) -> Option<Principal> {
     })
     .unwrap_or_default();
   let claims = json!({"username": user, "groups": groups});
-  let claims = claims.as_object()?;
-  Some(Principal {
+  let Some(claims) = claims.as_object() else {
+    return Ok(None);
+  };
+  Ok(Some(Principal {
     kind: Kind::Proxy,
     grants: policy::grants(&proxy.rules, claims),
     name: user,
-  })
+    token: None,
+  }))
 }
 
 /// Who sent the request.
@@ -569,8 +686,18 @@ async fn identify(
         Ok(p) => Ok((p, per)),
         Err(e) => {
           tracing::debug!("refused a token: {e}");
+          // Why the keys are missing (URLs, network errors) is for the
+          // log, which has it, not for clients.
+          let why = match e {
+            TokenError::Keys(_) => {
+              "the identity provider's keys are not available right now \
+               (the server log says why)"
+                .to_string()
+            }
+            e => e.to_string(),
+          };
           Err(
-            unauthenticated(format!("the token is not accepted: {e}"))
+            unauthenticated(format!("the token is not accepted: {why}"))
               .with_challenge("Bearer error=\"invalid_token\""),
           )
         }
@@ -593,7 +720,7 @@ async fn identify(
     };
   }
   if let Some(proxy) = &policy.proxy
-    && let Some(p) = proxy_principal(proxy, parts)
+    && let Some(p) = proxy_principal(proxy, parts)?
   {
     return Ok((Arc::new(p), per));
   }
@@ -782,7 +909,8 @@ pub(crate) async fn audit(
   let start = Instant::now();
   let resp = next.run(req).await;
   let took = crate::server::micros(start.elapsed());
-  let (kind, name, collection) = match resp.extensions().get::<AuditInfo>() {
+  let info = resp.extensions().get::<AuditInfo>();
+  let (kind, name, collection) = match info {
     Some(i) => (
       i.principal.kind.name(),
       i.principal.name.as_str(),
@@ -790,10 +918,15 @@ pub(crate) async fn audit(
     ),
     None => ("anonymous", "-", "-"),
   };
+  let (issuer, subject) = info
+    .and_then(|i| i.principal.token.as_ref())
+    .map_or(("-", "-"), |(i, s)| (i.as_str(), s.as_str()));
   tracing::info!(
     target: AUDIT_TARGET,
     kind,
     principal = ?name,
+    subject = ?subject,
+    issuer = ?issuer,
     method = %method,
     route = ?route,
     collection = ?collection,

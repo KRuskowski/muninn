@@ -734,3 +734,85 @@ async fn proxy_changes_must_not_come_from_other_sites() {
     .await;
   assert_eq!(r.0, StatusCode::OK, "{}", r.1);
 }
+
+/// A proxy that appends its identity header instead of replacing it
+/// would leave the client's copy first: two copies are refused.
+#[tokio::test]
+async fn repeated_identity_headers_are_refused() {
+  let dir = TestDir::new("auth-proxy-twice");
+  let text = format!("{}{PROXY}", key("admin", "k-admin", "admin", "[\"*\"]"));
+  let a = setup(&dir, &text).await;
+  let r = get("/metrics")
+    .from("10.0.0.5:1")
+    .header("x-authentik-username", "root")
+    .header("x-authentik-username", "ann")
+    .send(&a)
+    .await;
+  assert_eq!(r.0, StatusCode::UNAUTHORIZED, "{}", r.1);
+  assert!(
+    r.1["error"]["message"]
+      .as_str()
+      .unwrap()
+      .contains("more than once")
+  );
+  let r = get("/v1/collections")
+    .from("10.0.0.5:1")
+    .header("x-authentik-username", "ann")
+    .header("x-authentik-groups", "muninn-writers")
+    .header("x-authentik-groups", "staff")
+    .send(&a)
+    .await;
+  assert_eq!(r.0, StatusCode::UNAUTHORIZED, "{}", r.1);
+  // One copy each: fine.
+  let r = get("/v1/collections")
+    .from("10.0.0.5:1")
+    .header("x-authentik-username", "ann")
+    .header("x-authentik-groups", "muninn-writers")
+    .send(&a)
+    .await;
+  assert_eq!(r.0, StatusCode::OK, "{}", r.1);
+}
+
+/// With a shared secret, identity headers count only from a trusted
+/// address and with the secret header: an address alone (a container
+/// gateway or a node address everyone's traffic comes from) is not
+/// enough.
+#[tokio::test]
+async fn the_proxy_secret_is_required_when_configured() {
+  let dir = TestDir::new("auth-proxy-secret");
+  let text = format!(
+    "{}[proxy]\ntrusted = [\"172.17.0.1\"]\nsecret_header = \
+     \"X-Muninn-Proxy-Secret\"\nsecret_sha256 = \"{}\"\n[[proxy.rule]]\n\
+     claim = \"username\"\nvalue = \"ann\"\nrole = \"read\"\n",
+    key("admin", "k-admin", "admin", "[\"*\"]"),
+    sha256_hex("proxy-secret-4c1d9e")
+  );
+  let a = setup(&dir, &text).await;
+  let call = |secret: Option<&'static str>| {
+    let a = a.clone();
+    async move {
+      let mut c = get("/v1/collections")
+        .from("172.17.0.1:1")
+        .header("x-authentik-username", "ann");
+      if let Some(s) = secret {
+        c = c.header("x-muninn-proxy-secret", s);
+      }
+      c.send(&a).await.0
+    }
+  };
+  assert_eq!(call(Some("proxy-secret-4c1d9e")).await, StatusCode::OK);
+  assert_eq!(call(None).await, StatusCode::UNAUTHORIZED);
+  assert_eq!(call(Some("wrong")).await, StatusCode::UNAUTHORIZED);
+  assert_eq!(
+    call(Some("proxy-secret-4c1d9")).await,
+    StatusCode::UNAUTHORIZED
+  );
+  // The secret from another address does not help either.
+  let r = get("/v1/collections")
+    .from("172.17.0.2:1")
+    .header("x-authentik-username", "ann")
+    .header("x-muninn-proxy-secret", "proxy-secret-4c1d9e")
+    .send(&a)
+    .await;
+  assert_eq!(r.0, StatusCode::UNAUTHORIZED);
+}

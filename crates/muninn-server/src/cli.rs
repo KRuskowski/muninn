@@ -565,6 +565,19 @@ pub fn serve(a: ServeArgs) -> CliResult {
     for w in access.warnings() {
       tracing::warn!("{}: {w}", path.display());
     }
+    tracing::info!(
+      "{} is checked for changes every 2 s; a version that does not load is \
+       logged (again every minute) and the rules in force stay until it \
+       is fixed (metric muninn_access_reload_failed)",
+      path.display()
+    );
+    if cfg.api_key.is_some() {
+      tracing::warn!(
+        "--api-key (MUNINN_API_KEY) is set beside the access file: that key \
+         may do everything, whatever the access file says; move it into \
+         the file with `muninn auth hash-key` to give it a role"
+      );
+    }
     cfg.access = Some(access);
   }
   let auth = cfg.api_key.is_some() || cfg.access.is_some();
@@ -1211,11 +1224,34 @@ fn key_entry(a: &KeyEntryArgs, digest: &[u8; 32]) -> Result<String, String> {
   Ok(entry)
 }
 
+/// Refuses keys that could never be used: with spaces or control
+/// characters (clients cannot send them in one header value as typed), or
+/// in the form of a token (two dots), which the server checks as a token
+/// when the access file has identity providers.
+fn check_key_text(key: &str) -> std::result::Result<(), String> {
+  if key.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    return Err(
+      "the key contains spaces or control characters; such a key cannot \
+       be sent as typed"
+        .into(),
+    );
+  }
+  if crate::auth::jwt::looks_like_jwt(key) {
+    return Err(
+      "the key has exactly two dots, the form of a token: the server would \
+       check it as an identity-provider token; use a key without them"
+        .into(),
+    );
+  }
+  Ok(())
+}
+
 /// `muninn auth`.
 pub fn auth(a: AuthArgs) -> CliResult {
   match a.command {
     AuthCommand::NewKey(k) => {
       let key = crate::auth::new_key()?;
+      check_key_text(&key)?;
       let entry = key_entry(&k, &crate::auth::sha256(key.as_bytes()))?;
       eprintln!(
         "New API key {:?} (shown only now; the access file keeps only its \
@@ -1236,6 +1272,7 @@ pub fn auth(a: AuthArgs) -> CliResult {
       if key.is_empty() {
         return Err("no key on standard input".into());
       }
+      check_key_text(key)?;
       if key.len() < 16 {
         eprintln!(
           "warning: a key of {} characters can be guessed; `muninn auth \

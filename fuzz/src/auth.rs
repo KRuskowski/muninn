@@ -213,7 +213,7 @@ pub fn auth(data: &[u8]) {
     return;
   };
   let e = env();
-  match mode % 5 {
+  match mode % 6 {
     // Any bearer credential.
     0 => {
       let (s, b) = send("/metrics", Some(rest), None, &e.app);
@@ -258,6 +258,21 @@ pub fn auth(data: &[u8]) {
       let (s, b) = send("/v1/collections", None, Some((user, groups)), &e.app);
       check("proxy", s, &b);
     }
+    // The fields a person pastes into: a key's sha256 and a proxy's
+    // address, as any text (quoted as TOML strings).
+    5 => {
+      let Ok(text) = std::str::from_utf8(rest) else {
+        return;
+      };
+      let q = serde_json::to_string(text).unwrap();
+      for file in [
+        format!("[[key]]\nname = \"k\"\nrole = \"read\"\nsha256 = {q}\n"),
+        format!("[proxy]\ntrusted = [{q}]\n"),
+        format!("[[oidc]]\nissuer = {q}\naudience = \"a\"\n"),
+      ] {
+        let _ = Access::from_toml(&file);
+      }
+    }
     // A whole access file; if it loads, a request through it.
     _ => {
       let Ok(text) = std::str::from_utf8(rest) else {
@@ -295,6 +310,13 @@ pub fn seeds() -> Vec<Vec<u8>> {
     [&[2u8][..], br#"{"alg":"EdDSA","kid":"ed","typ":"JWT"}"#].concat(),
     [&[3u8][..], b"ann\0staff|admins"].concat(),
     [&[4u8][..], access_file().as_bytes()].concat(),
+    [
+      &[5u8][..],
+      "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f\u{200b}"
+        .as_bytes(),
+    ]
+    .concat(),
+    [&[5u8][..], b"http://[::1]@evil.example/"].concat(),
   ];
   out.push(
     [

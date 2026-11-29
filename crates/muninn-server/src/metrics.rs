@@ -229,9 +229,13 @@ impl Out {
   }
 }
 
-/// The whole exposition: server counters, then every collection's
-/// figures read from `db`.
-pub(crate) fn render(m: &Metrics, db: &Database) -> String {
+/// The whole exposition: server counters, the access file's state, then
+/// every collection's figures read from `db`.
+pub(crate) fn render(
+  m: &Metrics,
+  db: &Database,
+  access: Option<&crate::auth::Access>,
+) -> String {
   let mut o = Out(String::with_capacity(16 << 10));
   o.head(
     "muninn_build_info",
@@ -355,6 +359,21 @@ pub(crate) fn render(m: &Metrics, db: &Database) -> String {
     );
   }
 
+  if let Some((failed, loaded)) = access.and_then(|a| a.reload_status()) {
+    o.head(
+      "muninn_access_reload_failed",
+      "gauge",
+      "1 if the newest version of the access file could not be loaded (the \
+       rules loaded before stay in force), else 0.",
+    );
+    o.line("muninn_access_reload_failed", "", u8::from(failed));
+    o.head(
+      "muninn_access_last_load_timestamp_seconds",
+      "gauge",
+      "When the access rules in force were loaded (Unix time).",
+    );
+    o.line("muninn_access_last_load_timestamp_seconds", "", num(loaded));
+  }
   render_principals(&mut o, m);
   render_collections(&mut o, db);
   o.0

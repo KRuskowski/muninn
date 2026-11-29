@@ -888,7 +888,10 @@ async fn flush(
 }
 
 async fn prometheus(State(st): State<AppState>) -> Result<Response, ApiError> {
-  let text = blocking(move || Ok(metrics::render(&st.metrics, &st.db))).await?;
+  let text = blocking(move || {
+    Ok(metrics::render(&st.metrics, &st.db, st.cfg.access.as_ref()))
+  })
+  .await?;
   Ok(
     (
       StatusCode::OK,

@@ -63,6 +63,7 @@ fn new_key_hash_key_and_check() {
     .unwrap_or_else(|| panic!("no key in {err}"))
     .to_string();
   assert_eq!(key.len(), 7 + 43, "{key}");
+  assert!(!key.contains('.') && !key.chars().any(char::is_whitespace));
   assert!(!entry.contains(&key), "{entry}");
   assert!(entry.starts_with("[[key]]\nname = \"ingest\"\n"), "{entry}");
   assert!(entry.contains("role = \"write\""), "{entry}");
@@ -122,6 +123,24 @@ fn new_key_hash_key_and_check() {
   );
   assert!(!out.status.success());
   assert!(!text(&out.stderr).contains("muninn_"));
+  // Keys that could never be used are refused.
+  for bad in ["two words", "a.b.c", "tab\there"] {
+    let out = muninn(
+      &["auth", "hash-key", "--name", "x", "--role", "read"],
+      Some(bad),
+    );
+    assert!(!out.status.success(), "{bad}");
+    assert!(out.stdout.is_empty(), "{bad}");
+  }
+  let out = muninn(
+    &["auth", "hash-key", "--name", "x", "--role", "read"],
+    Some("a.b.c"),
+  );
+  assert!(
+    text(&out.stderr).contains("two dots"),
+    "{}",
+    text(&out.stderr)
+  );
   // check
   let file = dir.path().join("access.toml");
   std::fs::write(&file, &entry).unwrap();
@@ -365,4 +384,108 @@ fn a_broken_file_at_startup_is_an_error() {
   assert!(!out.status.success());
   let err = text(&out.stderr);
   assert!(err.contains("bits set after the prefix"), "{err}");
+}
+
+/// A hash with a pasted invisible character is an error with a message,
+/// not a crash, at startup and in `muninn auth check`.
+#[test]
+fn a_non_ascii_hash_is_a_clean_error() {
+  let dir = TestDir::new("auth-cli-nonascii");
+  let file = dir.path().join("access.toml");
+  let good = entry("k", "some-key-0123456789", "read");
+  let line = good.lines().find(|l| l.starts_with("sha256")).unwrap();
+  let digest = &line[10..74];
+  let bad = good.replace(digest, &format!("{}\u{200b}", &digest[..61]));
+  std::fs::write(&file, bad).unwrap();
+  let out = muninn(&["auth", "check", file.to_str().unwrap()], None);
+  assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+  let err = text(&out.stderr);
+  assert!(err.contains("64 hexadecimal"), "{err}");
+  assert!(!err.contains("panicked"), "{err}");
+  let out = muninn(
+    &[
+      "serve",
+      "--data",
+      dir.path().join("data").to_str().unwrap(),
+      "--auth-config",
+      file.to_str().unwrap(),
+    ],
+    None,
+  );
+  assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+  assert!(!text(&out.stderr).contains("panicked"));
+}
+
+/// `--api-key` beside an access file is warned about (that key bypasses
+/// every role); the startup log says how reloads behave.
+#[test]
+fn an_api_key_beside_the_file_is_warned_about() {
+  let dir = TestDir::new("auth-cli-both");
+  let file = dir.path().join("access.toml");
+  std::fs::write(&file, entry("k", "some-key-0123456789", "read")).unwrap();
+  let mut s = Server::start(
+    &dir.path().join("data"),
+    "127.0.0.1",
+    &[
+      "--auth-config",
+      file.to_str().unwrap(),
+      "--api-key",
+      "legacy-0123456789",
+    ],
+  );
+  s.wait_for("beside the access file");
+  s.wait_for("is checked for changes");
+  let dir2 = TestDir::new("auth-cli-file-only");
+  let mut s2 = Server::start(
+    &dir2.path().join("data"),
+    "127.0.0.1",
+    &["--auth-config", file.to_str().unwrap()],
+  );
+  s2.wait_for("is checked for changes");
+  s2.settle();
+  assert!(!s2.log.join("\n").contains("beside the access file"));
+}
+
+/// Token requests are audited with the token's issuer and subject besides
+/// its (perhaps user-editable) name.
+#[test]
+fn audit_lines_name_the_token_subject_and_issuer() {
+  use common::jose::{self, Signer};
+  let dir = TestDir::new("auth-cli-token");
+  let file = dir.path().join("access.toml");
+  let s = Signer::eddsa("k");
+  std::fs::write(
+    &file,
+    format!(
+      "[[oidc]]\nissuer = \"https://idp.example/\"\naudience = \"muninn\"\n\
+       principal_claim = \"preferred_username\"\njwks = '{}'\n[[oidc.rule]]\n\
+       claim = \"groups\"\nvalue = \"r\"\nrole = \"read\"\n",
+      jose::jwks(&[&s])
+    ),
+  )
+  .unwrap();
+  let now = std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .unwrap()
+    .as_secs();
+  let token = s.sign(&serde_json::json!({
+    "iss": "https://idp.example/", "aud": "muninn", "exp": now + 300,
+    "sub": "8a5f02", "preferred_username": "ann", "groups": ["r"],
+  }));
+  let mut srv = Server::start(
+    &dir.path().join("data"),
+    "127.0.0.1",
+    &["--auth-config", file.to_str().unwrap()],
+  );
+  assert_eq!(srv.get("/v1/collections", Some(&token)), 200);
+  let line = srv.wait_for("principal=\"ann\"");
+  for want in [
+    "kind=\"token\"",
+    "subject=\"8a5f02\"",
+    "issuer=\"https://idp.example/\"",
+  ] {
+    assert!(line.contains(want), "{line}: no {want}");
+  }
+  srv.settle();
+  assert!(!srv.log.join("\n").contains(&token[..30]));
 }
