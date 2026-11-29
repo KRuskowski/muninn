@@ -4,6 +4,10 @@ All notable changes to muninn are recorded here, written for people who use muni
 
 ## Unreleased
 
+## 1.0.2 - 2026-11-29
+
+- Every muninn crate on crates.io now has its own description page: it says what the crate is, that `muninn-db` is the one to add for Rust (`muninn-server` for the server and command-line tool, `muninn-vectordb` on PyPI for Python), and how to install muninn every way. Nothing else changes.
+
 - The Docker image is also published on Docker Hub as `kruskowski/muninn` (the same image as `ghcr.io/kruskowski/muninn`), from 1.0.1 on.
 
 ## 1.0.1 - 2026-11-28

@@ -1,6 +1,6 @@
 [package]
 name = "muninn-python"
-description = "Python bindings for muninn, published on PyPI as muninn-db."
+description = "Python bindings for muninn, published on PyPI as muninn-vectordb."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
