@@ -14,7 +14,7 @@ scripts/fuzz.sh -t 60                # every target for a minute each
 scripts/fuzz.sh -t 1800 -j 4 text    # 30 minutes on 4 cores
 ```
 
-`scripts/fuzz.sh` builds the targets, seeds each corpus with valid files on first use (`fuzz/examples/seeds.rs`), runs the targets one after another and exits non-zero if any found a crash. Corpora and crash inputs go to `fuzz/work/` (or `$MUNINN_FUZZ_DIR`): `corpus/<target>/` and `artifacts/<target>/`. To reproduce a crash, run the target binary on the input: `target/fuzz/x86_64-unknown-linux-gnu/release/<target> <crash-file>` (the whole-database and server targets are in `target/fuzz-nosan/`).
+`scripts/fuzz.sh` builds the targets, seeds each corpus with valid files on first use (`fuzz/examples/seeds.rs`), runs the targets one after another and exits non-zero if any found a crash. Corpora and crash inputs go to `fuzz/work/` (or `$MUNINN_FUZZ_DIR`): `corpus/<target>/` and `artifacts/<target>/`. For every crash input the script also replays the input on its own and saves what it prints as `<input>.log` next to it (in `-fork` mode the panic message of the fuzzing process is otherwise lost); an input that replays clean failed only in the context of the run. To reproduce a crash, run the target binary on the input: `target/fuzz/x86_64-unknown-linux-gnu/release/<target> <crash-file>` (the whole-database and server targets are in `target/fuzz-nosan/`).
 
 ### Targets
 
@@ -55,3 +55,7 @@ MUNINN_SOAK_SECS=3600 cargo test -p muninn-db --release --test soak -- --ignored
 ## Scale test
 
 `crates/muninn-bench/examples/scale.rs` builds a collection of many millions of synthetic vectors through the engine and measures ingest, disk, memory, recall and queries per second; its `query` step can run in a memory-limited cgroup to measure a collection that does not fit in memory. Results for 10 million vectors, and for the fuzzing and soak runs before 1.0, are in `crates/muninn-bench/results/2026-11-28-hardening/REPORT.md`.
+
+## Writing harnesses
+
+libFuzzer's timeout alarm (`SIGALRM`) is installed without `SA_RESTART`, so system calls made by a harness can fail with `EINTR` at any time, and some (`std::fs::copy`) are not retried by the standard library. Harness code wraps its own file operations in `util::io` (retries `EINTR`) and setup calls on valid data in `util::ok`; an engine call that fails with an interrupted system call is the environment, not the data under test, and is not treated as a finding (`util::interrupted`).

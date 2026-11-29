@@ -384,11 +384,11 @@ dependencies = [
 
 [[package]]
 name = "muninn-core"
-version = "0.1.0"
+version = "1.0.2"
 
 [[package]]
 name = "muninn-db"
-version = "0.1.0"
+version = "1.0.2"
 dependencies = [
  "muninn-core",
  "muninn-filter",
@@ -402,7 +402,7 @@ dependencies = [
 
 [[package]]
 name = "muninn-filter"
-version = "0.1.0"
+version = "1.0.2"
 dependencies = [
  "muninn-core",
  "serde",
@@ -431,7 +431,7 @@ dependencies = [
 
 [[package]]
 name = "muninn-server"
-version = "0.1.0"
+version = "1.0.2"
 dependencies = [
  "axum",
  "clap",
@@ -449,14 +449,14 @@ dependencies = [
 
 [[package]]
 name = "muninn-simd"
-version = "0.1.0"
+version = "1.0.2"
 dependencies = [
  "muninn-core",
 ]
 
 [[package]]
 name = "muninn-store"
-version = "0.1.0"
+version = "1.0.2"
 dependencies = [
  "libc",
  "memmap2",
@@ -468,14 +468,14 @@ dependencies = [
 
 [[package]]
 name = "muninn-text"
-version = "0.1.0"
+version = "1.0.2"
 dependencies = [
  "muninn-core",
 ]
 
 [[package]]
 name = "muninn-vector"
-version = "0.1.0"
+version = "1.0.2"
 dependencies = [
  "muninn-core",
  "muninn-simd",

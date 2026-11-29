@@ -19,7 +19,9 @@ use muninn_store::{Wal, WalOptions};
 use serde_json::json;
 
 use crate::files::WORDS;
-use crate::util::{Bytes, copy_dir, files_under, fix_crc, scratch_dir};
+use crate::util::{
+  Bytes, copy_dir, files_under, fix_crc, interrupted, io, ok, scratch_dir,
+};
 
 /// Options every harness database is opened with: no background merges,
 /// so a run is deterministic, and small segments get HNSW graphs.
@@ -119,19 +121,19 @@ fn fill(c: &Collection, string_ids: bool) {
     r.map(|i| doc(&s, id_for(string_ids, i), i + salt))
       .collect()
   };
-  c.upsert(&batch(0..24, 0)).unwrap();
-  c.flush().unwrap();
-  c.upsert(&batch(20..40, 100)).unwrap();
+  ok(|| c.upsert(&batch(0..24, 0)));
+  ok(|| c.flush());
+  ok(|| c.upsert(&batch(20..40, 100)));
   let del: Vec<Id> = [1, 5, 9].iter().map(|&i| id_for(string_ids, i)).collect();
-  c.delete(&del).unwrap();
-  c.flush().unwrap();
-  c.upsert(&batch(38..44, 200)).unwrap();
-  c.delete(&[id_for(string_ids, 2)]).unwrap();
+  ok(|| c.delete(&del));
+  ok(|| c.flush());
+  ok(|| c.upsert(&batch(38..44, 200)));
+  ok(|| c.delete(&[id_for(string_ids, 2)]));
   // A combined write (WAL record format 2, op 3): deletes a document of
   // the first segment and one of the log tail, writes one of them again
   // and a new one.
   let del: Vec<Id> = [6, 40].iter().map(|&i| id_for(string_ids, i)).collect();
-  c.write(&batch(40..42, 300), &del).unwrap();
+  ok(|| c.write(&batch(40..42, 300), &del));
 }
 
 /// The template database, built once per process.
@@ -139,9 +141,9 @@ pub fn template() -> &'static Path {
   static T: OnceLock<PathBuf> = OnceLock::new();
   T.get_or_init(|| {
     let dir = scratch_dir("template");
-    let db = Database::open(&dir, options()).unwrap();
+    let db = ok(|| Database::open(&dir, options()));
     for (name, schema, string_ids) in collections() {
-      let c = db.create_collection(name, schema).unwrap();
+      let c = ok(|| db.create_collection(name, schema.clone()));
       fill(&c, string_ids);
     }
     drop(db);
@@ -255,12 +257,21 @@ fn open_and_use(dir: &Path, name: &str, strict: bool) {
       .map(|c| exercise(&c, strict))
       .unwrap_or(false)
   };
-  let db = Database::open(dir, options()).expect("database reopens");
+  // An interrupted system call (libFuzzer's alarm signal) may fail an
+  // open; that is the environment, not the data, so it is not checked.
+  let db = match Database::open(dir, options()) {
+    Ok(db) => db,
+    Err(e) if interrupted(&e) => return,
+    Err(e) => panic!("database does not reopen: {e}"),
+  };
   if compacted {
-    let c = db
-      .collection(name)
-      .unwrap_or_else(|e| panic!("{name} compacted, then failed to open: {e}"));
-    let _ = exercise(&c, strict);
+    match db.collection(name) {
+      Ok(c) => {
+        let _ = exercise(&c, strict);
+      }
+      Err(e) if interrupted(&e) => {}
+      Err(e) => panic!("{name} compacted, then failed to open: {e}"),
+    }
   }
 }
 
@@ -296,7 +307,7 @@ pub fn engine_files(data: &[u8]) {
   let mut b = Bytes(data);
   let file = &files[b.u8() as usize % files.len()];
   let mode = b.u8();
-  let mut bytes = std::fs::read(file).unwrap();
+  let mut bytes = io(|| std::fs::read(file));
   match mode & 3 {
     0 | 1 => {
       if mode & 3 == 1 {
@@ -322,7 +333,7 @@ pub fn engine_files(data: &[u8]) {
   if mode & 0x80 == 0 {
     fix_crc(&mut bytes);
   }
-  std::fs::write(file, &bytes).unwrap();
+  io(|| std::fs::write(file, &bytes));
   open_and_use(&dir, &collection_of(&dir, file), false);
 }
 
@@ -337,12 +348,24 @@ pub fn engine_wal(data: &[u8]) {
   let name = names[b.u8() as usize % names.len()].0;
   let wal_dir = dir.join("collections").join(name).join("wal");
   {
-    let w = Wal::open(&wal_dir, WalOptions::default()).unwrap();
+    // A log write cut by an interrupted system call poisons the log; the
+    // run is skipped then (the environment, not the data).
+    let skip = |e: muninn::Error| {
+      assert!(interrupted(&e), "writing the log failed: {e}");
+    };
+    let w = match Wal::open(&wal_dir, WalOptions::default()) {
+      Ok(w) => w,
+      Err(e) => return skip(e),
+    };
     while !b.is_empty() {
       let n = b.u16() as usize;
-      w.append(b.take(n)).unwrap();
+      if let Err(e) = w.append(b.take(n)) {
+        return skip(e);
+      }
     }
-    w.close().unwrap();
+    if let Err(e) = w.close() {
+      return skip(e);
+    }
   }
   open_and_use(&dir, name, true);
 }

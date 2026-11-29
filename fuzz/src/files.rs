@@ -10,7 +10,7 @@ use muninn_store::{
 use muninn_text::{MergeInput, TextIndex, TextSearcher};
 use muninn_vector::{FlatIndex, HnswIndex, SearchParams, VectorIndex};
 
-use crate::util::{fix_crc, scratch_dir};
+use crate::util::{fix_crc, io, scratch_dir};
 
 /// Words the seed text indexes are built from (see `seeds.rs`), so that
 /// queries find postings to decode.
@@ -82,9 +82,7 @@ fn exercise_vectors(idx: &dyn VectorIndex, seed: &[f32]) {
     for p in [
       SearchParams::new(1),
       SearchParams::new(10).ef(1).rerank(1),
-      SearchParams::new(n + 5)
-        .ef(n + 7)
-        .rerank(usize::MAX),
+      SearchParams::new(n + 5).ef(n + 7).rerank(usize::MAX),
       SearchParams::new(usize::MAX),
     ] {
       if let Ok(hits) = idx.search(&q, &p, None) {
@@ -355,7 +353,7 @@ pub fn tombstone(data: &[u8]) {
   let mut b = data.to_vec();
   fix_crc(&mut b);
   let path = DIR.with(|d| d.join("t.tomb"));
-  std::fs::write(&path, &b).unwrap();
+  io(|| std::fs::write(&path, &b));
   let Ok(t) = read_tombstones(&path) else {
     return;
   };

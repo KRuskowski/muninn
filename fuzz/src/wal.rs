@@ -12,7 +12,7 @@ use arbitrary::Arbitrary;
 use muninn_store::wal::SEGMENT_SUFFIX;
 use muninn_store::{Durability, Lsn, Wal, WalOptions};
 
-use crate::util::scratch_dir;
+use crate::util::{interrupted, io, scratch_dir};
 
 #[derive(Arbitrary, Debug)]
 pub struct Rec {
@@ -44,9 +44,9 @@ fn segment_name(lsn: Lsn) -> String {
 }
 
 fn segments(dir: &Path) -> Vec<PathBuf> {
-  let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
-    .unwrap()
-    .map(|e| e.unwrap().path())
+  let mut v: Vec<PathBuf> = crate::util::entries(dir)
+    .iter()
+    .map(|e| e.path())
     .filter(|p| p.to_string_lossy().ends_with(SEGMENT_SUFFIX))
     .collect();
   v.sort();
@@ -66,34 +66,34 @@ fn apply(dir: &Path, e: &Edit) -> bool {
   match e {
     Edit::Flip { file, offset, xor } => {
       if let Some(p) = pick(&files, *file) {
-        let mut b = std::fs::read(p).unwrap();
+        let mut b = io(|| std::fs::read(p));
         if !b.is_empty() {
           let i = *offset as usize % b.len();
           b[i] ^= xor;
-          std::fs::write(p, b).unwrap();
+          io(|| std::fs::write(p, &b));
         }
       }
       true
     }
     Edit::Truncate { file, len } => {
       if let Some(p) = pick(&files, *file) {
-        let b = std::fs::read(p).unwrap();
+        let b = io(|| std::fs::read(p));
         let n = *len as usize % (b.len() + 1);
-        std::fs::write(p, &b[..n]).unwrap();
+        io(|| std::fs::write(p, &b[..n]));
       }
       true
     }
     Edit::Delete { file } => {
       if let Some(p) = pick(&files, *file) {
-        std::fs::remove_file(p).unwrap();
+        io(|| std::fs::remove_file(p));
       }
       true
     }
     Edit::Append { file, bytes } => {
       if let Some(p) = pick(&files, *file) {
-        let mut b = std::fs::read(p).unwrap();
+        let mut b = io(|| std::fs::read(p));
         b.extend_from_slice(bytes);
-        std::fs::write(p, b).unwrap();
+        io(|| std::fs::write(p, &b));
       }
       false
     }
@@ -104,7 +104,7 @@ fn apply(dir: &Path, e: &Edit) -> bool {
       false
     }
     Edit::Raw { first_lsn, bytes } => {
-      std::fs::write(dir.join(segment_name(*first_lsn as Lsn)), bytes).unwrap();
+      io(|| std::fs::write(dir.join(segment_name(*first_lsn as Lsn)), bytes));
       false
     }
   }
@@ -127,16 +127,28 @@ pub fn wal(case: &WalCase) {
   let o = opts(case);
   let mut written: Vec<(Lsn, Vec<u8>)> = Vec::new();
   {
-    let w = Wal::open(&dir, o.clone()).expect("a fresh log opens");
+    // Writing a fresh log can only fail by an interrupted system call
+    // (libFuzzer's alarm signal); such a run is skipped.
+    let w = match Wal::open(&dir, o.clone()) {
+      Ok(w) => w,
+      Err(e) => return env_failure(e),
+    };
     for r in case.records.iter().take(64) {
       let p = &r.payload[..r.payload.len().min(300)];
-      let lsn = w.append(p).expect("append to a fresh log");
+      let lsn = match w.append(p) {
+        Ok(l) => l,
+        Err(e) => return env_failure(e),
+      };
       written.push((lsn, p.to_vec()));
-      if r.rotate_after {
-        w.rotate().unwrap();
+      if r.rotate_after
+        && let Err(e) = w.rotate()
+      {
+        return env_failure(e);
       }
     }
-    w.close().unwrap();
+    if let Err(e) = w.close() {
+      return env_failure(e);
+    }
   }
   // Records keep their contents and LSNs unless an edit can legitimately
   // produce other valid records (extra bytes or files, renamed files).
@@ -172,18 +184,29 @@ pub fn wal(case: &WalCase) {
     return;
   };
   assert!(lsn > rec.last_lsn, "append reused LSN {lsn}");
-  w.close().unwrap();
+  if let Err(e) = w.close() {
+    return env_failure(e);
+  }
   if lsn >= from {
     seen.push((lsn, b"after recovery".to_vec()));
   }
   let mut again: Vec<(Lsn, Vec<u8>)> = Vec::new();
-  let (w, rec2) = Wal::recover(&dir, o, from, |lsn, p| {
+  let (w, rec2) = match Wal::recover(&dir, o, from, |lsn, p| {
     again.push((lsn, p.to_vec()));
     Ok(())
-  })
-  .expect("a repaired log reopens");
+  }) {
+    Ok(r) => r,
+    Err(e) => return env_failure(e),
+  };
   assert!(rec2.truncated.is_none(), "second recovery cut: {rec2:?}");
   assert!(rec2.discarded.is_empty(), "second recovery discarded files");
   assert_eq!(again, seen, "second recovery differs");
-  w.close().unwrap();
+  if let Err(e) = w.close() {
+    env_failure(e);
+  }
+}
+
+/// Accepts a failure only if it is an interrupted system call.
+fn env_failure(e: muninn_core::Error) {
+  assert!(interrupted(&e), "log operation failed: {e}");
 }
