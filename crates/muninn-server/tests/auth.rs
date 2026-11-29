@@ -91,8 +91,10 @@ impl<'a> Call<'a> {
     let mut req = Request::builder()
       .method(self.method)
       .uri(self.uri)
-      .header("host", "127.0.0.1:7700")
-      .header("content-type", "application/json");
+      .header("host", "127.0.0.1:7700");
+    if !self.headers.iter().any(|(k, _)| *k == "content-type") {
+      req = req.header("content-type", "application/json");
+    }
     for (k, v) in &self.headers {
       req = req.header(*k, v);
     }
@@ -631,4 +633,104 @@ async fn per_principal_metrics_are_opt_in() {
       on
     );
   }
+}
+
+/// Proxy identities come from a browser session at the proxy, which a
+/// page of another site could make the browser use: changes signed in
+/// that way must come from the same origin with a JSON content type. Any
+/// Host is accepted here, so the Host and Origin check of every request
+/// does not stand in for it. Keys and tokens are not sent by browsers on
+/// their own, so they are not affected.
+#[tokio::test]
+async fn proxy_changes_must_not_come_from_other_sites() {
+  let dir = TestDir::new("auth-csrf");
+  let text = format!(
+    "{}{}",
+    key("admin", "k-admin", "admin", "[\"*\"]"),
+    "[proxy]\ntrusted = [\"10.0.0.5\"]\n[[proxy.rule]]\nclaim = \
+     \"groups\"\nvalue = \"w\"\nrole = \"admin\"\n"
+  );
+  let access = Access::from_toml(&text).unwrap();
+  let cfg = ServerConfig::default()
+    .access(Some(access))
+    .allowed_hosts(vec!["*".into()]);
+  let a = app(&dir, cfg);
+  let r = get("/v1/collections/docs")
+    .method("PUT")
+    .key("k-admin")
+    .body(serde_json::from_str(SCHEMA).unwrap())
+    .send(&a)
+    .await;
+  assert_eq!(r.0, StatusCode::CREATED, "{}", r.1);
+  let doc = json!({"documents": [{"id": 1, "text": {"t": "x"}}]});
+  let up = "/v1/collections/docs/documents";
+  let proxy = |c: Call<'static>| {
+    c.from("10.0.0.5:1")
+      .header("x-authentik-username", "ann")
+      .header("x-authentik-groups", "w")
+  };
+  // A form on another site: its Origin, or the browser's Sec-Fetch-Site.
+  let r = proxy(get(up).method("POST"))
+    .header("origin", "https://evil.example")
+    .body(doc.clone())
+    .send(&a)
+    .await;
+  assert_eq!(r.0, StatusCode::FORBIDDEN, "{}", r.1);
+  assert!(
+    r.1["error"]["message"]
+      .as_str()
+      .unwrap()
+      .contains("another site")
+  );
+  let r = proxy(get(up).method("POST"))
+    .header("sec-fetch-site", "cross-site")
+    .body(doc.clone())
+    .send(&a)
+    .await;
+  assert_eq!(r.0, StatusCode::FORBIDDEN, "{}", r.1);
+  let r = proxy(get(up).method("POST"))
+    .header("sec-fetch-site", "same-site")
+    .body(doc.clone())
+    .send(&a)
+    .await;
+  assert_eq!(r.0, StatusCode::FORBIDDEN, "{}", r.1);
+  // A body-less change without a JSON content type (what a form sends).
+  let r = proxy(get("/v1/collections/docs/compact").method("POST"))
+    .header("content-type", "text/plain")
+    .send(&a)
+    .await;
+  assert_eq!(r.0, StatusCode::FORBIDDEN, "{}", r.1);
+  assert!(
+    r.1["error"]["message"]
+      .as_str()
+      .unwrap()
+      .contains("Content-Type")
+  );
+  // The server's own pages and programs get through.
+  let r = proxy(get(up).method("POST"))
+    .header("origin", "http://127.0.0.1:7700")
+    .header("sec-fetch-site", "same-origin")
+    .body(doc.clone())
+    .send(&a)
+    .await;
+  assert_eq!(r.0, StatusCode::OK, "{}", r.1);
+  let r = proxy(get("/v1/collections/docs/compact").method("POST"))
+    .send(&a)
+    .await;
+  assert_eq!(r.0, StatusCode::OK, "{}", r.1);
+  // Reads are not affected.
+  let r = proxy(get("/v1/collections"))
+    .header("sec-fetch-site", "cross-site")
+    .send(&a)
+    .await;
+  assert_eq!(r.0, StatusCode::OK, "{}", r.1);
+  // Nor are keys: a browser does not send them by itself.
+  let r = get(up)
+    .method("POST")
+    .key("k-admin")
+    .header("origin", "https://evil.example")
+    .body(doc)
+    .send(&a)
+    .await;
+  assert_eq!(r.0, StatusCode::OK, "{}", r.1);
 }

@@ -123,6 +123,9 @@ role = "read"
 # from these addresses; from anyone else the headers are ignored. Make
 # sure clients cannot reach muninn around the proxy, and that the proxy
 # replaces these headers instead of passing on what clients send.
+# Because proxy users sign in with a browser session, their changes (any
+# method but GET and HEAD) must send Content-Type: application/json and
+# must not come from another site (Origin, Sec-Fetch-Site); see the guide.
 [proxy]
 trusted = ["10.0.0.7", "fd00:1::/64"]   # addresses or CIDR ranges
 

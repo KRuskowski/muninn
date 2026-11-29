@@ -167,6 +167,8 @@ Here the samples stand in for the proxy (the access file trusts `127.0.0.1`):
 
 Clients must not be able to reach muninn around the proxy (listen on an internal address or firewall the port), and the proxy must set these headers itself rather than pass on what clients send. An `Authorization: Bearer` header always takes precedence over proxy headers.
 
+**Protection against other web sites.** A user's sign-in at the proxy is a browser session: the browser presents it with every request to the proxy, also when a page of another site makes it send one (cross-site request forgery). So for users signed in through the proxy, muninn refuses every change (anything but `GET` and `HEAD`) with `403 forbidden` unless the request declares `Content-Type: application/json` (or `application/x-ndjson`), which another site's page cannot send without the browser asking muninn first (and muninn never agrees); unless its `Origin` header, when present, names muninn's own host; and unless the browser's `Sec-Fetch-Site` header, when present, says `same-origin` (or `none`). This holds whatever `--allowed-host` accepts. Programs send the content type anyway, also on requests without a body such as `POST .../flush`; API keys and tokens are not affected, since browsers do not send them on their own.
+
 ### Worked example: Authentik proxy outpost
 
 1. Create an application with a **Proxy Provider** in mode *Proxy*: *External host* `https://muninn.example.com` (what users and programs call), *Internal host* `http://10.0.0.20:7700` (where muninn listens). Assign the provider to an outpost, for example the embedded one.

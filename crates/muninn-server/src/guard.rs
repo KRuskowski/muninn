@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
-use axum::http::HeaderMap;
 use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE, HOST};
+use axum::http::{HeaderMap, Method};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
@@ -101,6 +101,58 @@ pub(crate) async fn check_host(
     }
   }
   next.run(req).await
+}
+
+/// Refuses a request that changes something (any method but `GET`,
+/// `HEAD` and `OPTIONS`) unless it can only have come from the server's
+/// own pages or from a program, never from another web site: used for
+/// credentials a browser attaches by itself (a signing-in proxy's session
+/// cookie), which a cross-site form would otherwise carry along.
+///
+/// Such a request must declare `Content-Type: application/json` (or
+/// `application/x-ndjson`), which a page of another site can only send
+/// after a CORS preflight this server never approves; its
+/// `Sec-Fetch-Site`, if present, must be `same-origin` or `none`; and its
+/// `Origin`, if present, must name the host of the request itself,
+/// whatever `--allowed-host` accepts.
+pub(crate) fn check_same_origin_write(
+  method: &Method,
+  headers: &HeaderMap,
+) -> Result<(), ApiError> {
+  if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+    return Ok(());
+  }
+  let refuse = |why: &str| {
+    Err(ApiError::new(
+      ErrorCode::Forbidden,
+      format!(
+        "refused a change signed in through the proxy: {why} (protection \
+         against cross-site requests; programs should send \
+         Content-Type: application/json, or use an API key or token)"
+      ),
+    ))
+  };
+  let text = |name| headers.get(name).and_then(|v| v.to_str().ok());
+  let site = text("sec-fetch-site").map(str::to_ascii_lowercase);
+  if site
+    .as_deref()
+    .is_some_and(|s| s != "same-origin" && s != "none")
+  {
+    return refuse("the browser says it comes from another site");
+  }
+  if let Some(origin) = headers.get("origin") {
+    let host = headers.get(HOST).and_then(|h| h.to_str().ok()).map(host_of);
+    let origin = origin.to_str().ok().and_then(origin_host);
+    if origin.is_none() || origin != host {
+      return refuse("its Origin is another site");
+    }
+  }
+  if check_content_type(headers, &["application/json", "application/x-ndjson"])
+    .is_err()
+  {
+    return refuse("it has no Content-Type: application/json");
+  }
+  Ok(())
 }
 
 /// Refuses requests beyond [`crate::ServerConfig::max_requests`] in

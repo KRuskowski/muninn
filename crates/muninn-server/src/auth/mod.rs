@@ -699,6 +699,19 @@ pub(crate) async fn authenticate(
       return with_info(e.into_response(), info);
     }
   };
+  // Proxy identities ride on a browser session: no changes from other
+  // sites.
+  if principal.kind == Kind::Proxy
+    && let Err(e) =
+      crate::guard::check_same_origin_write(&parts.method, &parts.headers)
+  {
+    let info = AuditInfo {
+      principal,
+      collection,
+      per_principal,
+    };
+    return with_info(e.into_response(), info);
+  }
   if let Need::Role(role) = route.need {
     let ok = match route.target {
       Target::Server => principal.allows(role, None),
