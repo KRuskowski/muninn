@@ -17,7 +17,7 @@ use std::path::Path;
 use common::TestDir;
 use muninn_core::Region;
 use muninn_store::{
-  Advice, MemoryLock, locked_bytes, map_file_with, page_size, preload,
+  Advice, MemoryLock, advise, locked_bytes, map_file_with, page_size, preload,
   resident_bytes,
 };
 
@@ -81,6 +81,29 @@ fn preload_reads_a_cold_file_into_ram() {
       .step_by(4093)
       .all(|i| b[i] == (i * 7 % 251) as u8)
   );
+}
+
+/// `Advice::WillNeed` (which `preload` starts with) reads the whole range
+/// ahead, without anything touching it. Linux reads only the first
+/// read-ahead window (128 to 256 KiB) of each `madvise` call, so one call
+/// for the whole map left the rest to be read a page at a time.
+#[cfg(target_os = "linux")]
+#[test]
+fn will_need_reads_a_whole_cold_file_ahead() {
+  let dir = TestDir::new("willneed");
+  let r = cold_map(&dir, "f", 8 << 20);
+  assert!(resident_bytes(&r).unwrap() < r.len() as u64 / 4);
+  advise(&r, Advice::WillNeed).unwrap();
+  let start = std::time::Instant::now();
+  let mut got = 0;
+  while start.elapsed() < std::time::Duration::from_secs(20) {
+    got = resident_bytes(&r).unwrap();
+    if got == r.len() as u64 {
+      return;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(20));
+  }
+  panic!("only {got} of {} bytes were read ahead", r.len());
 }
 
 #[test]

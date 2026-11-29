@@ -196,6 +196,9 @@ pub fn human_bytes(n: u64) -> String {
 }
 
 #[cfg(unix)]
+pub(crate) use imp::willneed;
+
+#[cfg(unix)]
 mod imp {
   use super::{Error, LOCKED, Ordering, Result, human_bytes, span};
 
@@ -205,14 +208,43 @@ mod imp {
     if p > 0 { p as usize } else { 4096 }
   }
 
+  /// Bytes per `madvise(MADV_WILLNEED)` call. Linux starts reading only
+  /// the first read-ahead window of each call (at most the larger of the
+  /// device's largest request and its read-ahead size, 128 KiB by
+  /// default) and drops the rest, so a single call for a whole map reads
+  /// almost nothing ahead and touching the pages then reads them one at
+  /// a time (the vector file is advised `MADV_RANDOM`). Pieces of this
+  /// size get all of the range read asynchronously, many requests in
+  /// flight; measured on a cloud disk: 17 MB/s with one call per 8 MiB,
+  /// see `crates/muninn-bench/results/2026-11-29-preload/`.
+  const WILLNEED_PIECE: usize = 128 << 10;
+
   pub(super) fn prefetch(bytes: &[u8]) {
+    // A failure only means no read-ahead.
+    let _ = willneed(bytes);
+  }
+
+  /// `madvise(MADV_WILLNEED)` over the pages holding `bytes`, in pieces
+  /// of [`WILLNEED_PIECE`]. Returns the first error.
+  pub(crate) fn willneed(bytes: &[u8]) -> std::io::Result<()> {
     let (addr, len) = span(bytes);
-    // SAFETY: [addr, addr + len) is exactly the pages holding `bytes`, all
-    // mapped because `bytes` is a live slice. MADV_WILLNEED never changes
-    // page contents. A failure only means no read-ahead.
-    let _ = unsafe {
-      libc::madvise(addr as *mut libc::c_void, len, libc::MADV_WILLNEED)
-    };
+    let mut at = 0;
+    let mut first_error = None;
+    while at < len {
+      let n = WILLNEED_PIECE.min(len - at);
+      // SAFETY: [addr + at, addr + at + n) lies inside the pages holding
+      // `bytes`, all mapped because `bytes` is a live slice (piece and
+      // page sizes are powers of two, so pieces start on page bounds).
+      // MADV_WILLNEED never changes page contents.
+      let rc = unsafe {
+        libc::madvise((addr + at) as *mut libc::c_void, n, libc::MADV_WILLNEED)
+      };
+      if rc != 0 && first_error.is_none() {
+        first_error = Some(std::io::Error::last_os_error());
+      }
+      at += n;
+    }
+    first_error.map_or(Ok(()), Err)
   }
 
   pub(super) fn resident_pages(

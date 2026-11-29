@@ -46,7 +46,9 @@ pub enum Advice {
   Random,
   /// Sequential scan: aggressive read-ahead, pages freed sooner.
   Sequential,
-  /// Will be needed soon: starts asynchronous read-in of the range.
+  /// Will be needed soon: starts asynchronous read-in of the whole range
+  /// (advised in pieces of 128 KiB, since Linux reads only the first
+  /// read-ahead window of each call).
   WillNeed,
 }
 
@@ -126,6 +128,10 @@ pub fn advise(region: &Region, advice: Advice) -> Result<()> {
   let bytes = region.bytes();
   if bytes.is_empty() {
     return Ok(());
+  }
+  if advice == Advice::WillNeed {
+    // In read-ahead-sized pieces, or Linux reads only the first one.
+    return crate::memory::willneed(bytes).map_err(Into::into);
   }
   let page = crate::memory::page_size();
   let start = bytes.as_ptr() as usize;
