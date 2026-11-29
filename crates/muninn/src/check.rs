@@ -99,8 +99,10 @@ pub struct CollectionCheck {
 
 /// Verifies the database in `dir` without changing anything; see the
 /// module docs. Fails (rather than reporting) only if `dir` cannot be
-/// read at all, or if a running muninn has it open: files change under a
-/// running database, so stop it first, or check a backup instead.
+/// read at all, or if a running muninn has it open for writing: files
+/// change under a writer, so stop it first, or check a backup instead.
+/// Read-only openers ([`crate::Database::open_read_only`]) may keep it
+/// open meanwhile.
 pub fn check(dir: impl AsRef<Path>) -> Result<CheckReport> {
   let dir = dir.as_ref();
   if !std::fs::metadata(dir)?.is_dir() {
@@ -158,22 +160,23 @@ pub fn check(dir: impl AsRef<Path>) -> Result<CheckReport> {
   Ok(r)
 }
 
-/// Takes the database lock without writing to the lock file, so nothing
-/// can open the database while it is checked. `None` if there is no lock
-/// file (a backup, say).
+/// Takes the database lock shared, without creating or writing the lock
+/// file: readers ([`crate::Database::open_read_only`]) may keep the
+/// database open meanwhile, but nothing can open it for writing while it
+/// is checked. `None` if there is no lock file (a backup, say).
 pub(crate) fn lock(dir: &Path) -> Result<Option<File>> {
   let f = match File::open(dir.join(LOCK_FILE)) {
     Ok(f) => f,
     Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
     Err(e) => return Err(e.into()),
   };
-  match f.try_lock() {
+  match f.try_lock_shared() {
     Ok(()) => Ok(Some(f)),
     Err(TryLockError::WouldBlock) => Err(Error::Io(std::io::Error::new(
       std::io::ErrorKind::WouldBlock,
       format!(
-        "{} is open in a running muninn (server or command); stop it \
-         first, or check a backup of it",
+        "{} is open for writing in a running muninn (server or command); \
+         stop it first, open it read-only, or check a backup of it",
         dir.display()
       ),
     ))),

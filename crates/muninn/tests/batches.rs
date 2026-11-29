@@ -14,6 +14,14 @@ fn notes() -> Schema {
   Schema::text(["name", "body"]).filterable(FieldSpec::keyword("t"))
 }
 
+/// Every document a scan returns.
+fn scan(c: &muninn::Collection, f: Option<&Filter>) -> Vec<Document> {
+  c.scan(f)
+    .unwrap()
+    .collect::<muninn::Result<Vec<_>>>()
+    .unwrap()
+}
+
 fn ids(docs: &[Document]) -> Vec<Id> {
   docs.iter().map(|d| d.id.clone()).collect()
 }
@@ -38,7 +46,7 @@ fn a_write_deletes_and_upserts_atomically_and_survives_reopen() {
       &[Id::from("a"), Id::from("b"), Id::from("nope")],
     )
     .unwrap();
-    let all = c.scan(None).unwrap();
+    let all = scan(&c, None);
     assert_eq!(ids(&all), [Id::from("a"), Id::from("c")]);
     assert_eq!(all[0].text["body"], "alpha two");
     // Empty parts are fine.
@@ -48,12 +56,12 @@ fn a_write_deletes_and_upserts_atomically_and_survives_reopen() {
     // A bad document refuses the whole batch, deletes included.
     let bad = Document::new("e").text("nope", "x");
     assert!(c.write(&[bad], &[Id::from("a")]).is_err());
-    assert_eq!(c.scan(None).unwrap().len(), 2);
+    assert_eq!(scan(&c, None).len(), 2);
   }
   // Replayed from the log.
   let db = Database::open(dir.path(), Options::default()).unwrap();
   let c = db.collection("c").unwrap();
-  assert_eq!(ids(&c.scan(None).unwrap()), [Id::from("a"), Id::from("c")]);
+  assert_eq!(ids(&scan(&c, None)), [Id::from("a"), Id::from("c")]);
   let hits = c.search(&Query::text("beta alpha")).unwrap();
   assert_eq!(hits.len(), 1);
   assert_eq!(hits[0].id, Id::from("a"));
@@ -63,7 +71,7 @@ fn a_write_deletes_and_upserts_atomically_and_survives_reopen() {
   drop(db);
   let db = Database::open(dir.path(), Options::default()).unwrap();
   let c = db.collection("c").unwrap();
-  assert_eq!(ids(&c.scan(None).unwrap()), [Id::from("a"), Id::from("c")]);
+  assert_eq!(ids(&scan(&c, None)), [Id::from("a"), Id::from("c")]);
 }
 
 #[test]
@@ -89,7 +97,7 @@ fn a_torn_write_is_all_or_nothing() {
   drop(f);
   let db = Database::open(dir.path(), Options::default()).unwrap();
   let c = db.collection("c").unwrap();
-  assert_eq!(ids(&c.scan(None).unwrap()), [Id::from("a")]);
+  assert_eq!(ids(&scan(&c, None)), [Id::from("a")]);
 }
 
 #[test]
@@ -109,7 +117,7 @@ fn scan_lists_live_documents_in_write_order_with_filters() {
   // Replaced and deleted documents, in segments and in memory.
   c.upsert(&[note("n2", "fact", "replaced")]).unwrap();
   c.delete(&[Id::from("n4"), Id::from("n5")]).unwrap();
-  let all = c.scan(None).unwrap();
+  let all = scan(&c, None);
   let names: Vec<String> = all
     .iter()
     .map(|d| match &d.id {
@@ -120,7 +128,7 @@ fn scan_lists_live_documents_in_write_order_with_filters() {
   assert_eq!(names, ["n0", "n1", "n3", "n6", "n7", "n8", "n9", "n2"]);
   assert_eq!(all.last().unwrap().text["body"], "replaced");
   assert_eq!(all[0].payload, json!({"t": "fact"}));
-  let facts = c.scan(Some(&Filter::eq("t", "fact"))).unwrap();
+  let facts = scan(&c, Some(&Filter::eq("t", "fact")));
   assert_eq!(facts.len(), 4);
   assert!(c.scan(Some(&Filter::eq("undeclared", "x"))).is_err());
 }

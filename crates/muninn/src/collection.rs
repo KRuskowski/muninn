@@ -230,6 +230,10 @@ pub(crate) struct Core {
   wal: RwLock<Option<Wal>>,
   /// Opened with [`Core::open_read_only`]: nothing on disk is changed.
   read_only: bool,
+  /// Distinguishes this open of the collection from every other, so
+  /// scan cursors naming a memtable (whose ids restart at each open)
+  /// are not resolved against another open's memtables.
+  pub(crate) epoch: u64,
   state: Mutex<State>,
   /// Writers waiting for their turn or for room, and flush/compact
   /// callers waiting for the worker.
@@ -303,6 +307,22 @@ impl Drop for DirRemover {
       let _ = remove_collection_dir(&p);
     }
   }
+}
+
+/// A value unlikely to repeat across opens: the clock, the process id
+/// and a per-process counter, hashed with a random key.
+fn new_epoch() -> u64 {
+  use std::hash::{BuildHasher, Hasher};
+  static N: AtomicU64 = AtomicU64::new(0);
+  let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+  h.write_u128(
+    std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .map_or(0, |d| d.as_nanos()),
+  );
+  h.write_u32(std::process::id());
+  h.write_u64(N.fetch_add(1, Ordering::Relaxed));
+  h.finish()
 }
 
 fn read_only_err(name: &str) -> Error {
@@ -426,7 +446,7 @@ fn freeze(
   current: &RwLock<Arc<Version>>,
   st: &mut State,
 ) -> Result<()> {
-  let m = Memtable::new(st.next_mem_id, schema)?;
+  let m = Memtable::new(st.next_mem_id, schema, st.applied_lsn + 1)?;
   st.next_mem_id += 1;
   let old = st.version.active().id;
   let mut nv = (*st.version).clone();
@@ -790,7 +810,11 @@ impl Core {
       views.push(view);
     }
     let nseg = views.len();
-    views.push(View::mem(Arc::new(Memtable::new(1, &schema)?)));
+    views.push(View::mem(Arc::new(Memtable::new(
+      1,
+      &schema,
+      m.wal_checkpoint_lsn + 1,
+    )?)));
     let version = Arc::new(Version { views, nseg });
     let current = RwLock::new(version.clone());
     let cp = m.wal_checkpoint_lsn;
@@ -931,6 +955,7 @@ impl Core {
       name: name.to_string(),
       filter_schema: schema.filter_schema()?,
       read_only: wal.is_none(),
+      epoch: new_epoch(),
       schema,
       opts: opts.clone(),
       wal: RwLock::new(wal),
@@ -997,7 +1022,7 @@ impl Core {
 
   /// Runs `f` on the open WAL; `NotFound` once the collection is dropped.
   /// Fails for a read-only collection.
-  fn check_writable(&self) -> Result<()> {
+  pub(crate) fn check_writable(&self) -> Result<()> {
     if self.read_only {
       return Err(read_only_err(&self.name));
     }
@@ -1026,7 +1051,7 @@ impl Core {
     if let Some(w) = wal {
       let _ = w.close();
     }
-    if let Ok(m) = Memtable::new(u64::MAX, &self.schema) {
+    if let Ok(m) = Memtable::new(u64::MAX, &self.schema, 0) {
       let empty = Arc::new(Version {
         views: vec![View::mem(Arc::new(m))],
         nseg: 0,
@@ -1493,7 +1518,9 @@ impl Core {
           &self.opts,
           graph,
         )?;
-        Some(Arc::new(Segment::open(&self.dir, &entry, &self.schema)?))
+        let mut s = Segment::open(&self.dir, &entry, &self.schema)?;
+        s.from_mem = Some(mem.id);
+        Some(Arc::new(s))
       } else {
         None
       }
@@ -2086,13 +2113,71 @@ impl Collection {
 
   /// Every live document whose payload matches `filter` (every live
   /// document without one), in the order they were written; a replaced
-  /// document comes at the position of its last write. One consistent
-  /// snapshot: no write is seen in part. Everything is loaded into
-  /// memory at once, so this suits small collections or selective
-  /// filters. Filter fields must be declared filterable.
-  pub fn scan(&self, filter: Option<&crate::Filter>) -> Result<Vec<Document>> {
-    self.h.core.check_live()?;
-    crate::search::scan(&self.h.core, filter)
+  /// document comes at the position of its last write. Filter fields must
+  /// be declared filterable.
+  ///
+  /// The scan reads one consistent snapshot, taken now: no write is seen
+  /// in part, and writes made while it runs are not seen. Documents are
+  /// read as the iterator advances, a few at a time, so memory stays
+  /// small however large the collection is, and writers are never held
+  /// up for longer than it takes to copy a few documents. The snapshot
+  /// keeps the files it needs until the `Scan` is dropped (like a
+  /// running search), so drop scans you no longer read.
+  ///
+  /// ```no_run
+  /// # fn f(c: &muninn::Collection) -> muninn::Result<()> {
+  /// for doc in c.scan(None)? {
+  ///   let doc = doc?;
+  ///   println!("{:?}", doc.id);
+  /// }
+  /// # Ok(())
+  /// # }
+  /// ```
+  pub fn scan(&self, filter: Option<&crate::Filter>) -> Result<crate::Scan> {
+    crate::Scan::new(self, filter, None)
+  }
+
+  /// Continues a scan where `cursor` (from [`crate::Scan::cursor`] or a
+  /// [`crate::ScanPage`]) left off, on a new snapshot: documents written
+  /// after the cursor's position are returned, those before it are not.
+  /// A document written again (replaced) since the cursor was made is
+  /// returned again at its new position, a deleted one is not returned.
+  /// After background merging reorganised the part of the collection the
+  /// cursor points into (or after the collection was reopened, for a
+  /// position among unflushed writes), the scan continues a little
+  /// earlier, so a few documents may come a second time; none is ever
+  /// skipped. A cursor only makes sense for the collection that made it.
+  pub fn scan_from(
+    &self,
+    filter: Option<&crate::Filter>,
+    cursor: &crate::ScanCursor,
+  ) -> Result<crate::Scan> {
+    crate::Scan::new(self, filter, Some(cursor))
+  }
+
+  /// One page of a scan: up to `limit` documents from `cursor` on (from
+  /// the beginning without one), and the cursor of the next page, `None`
+  /// once the scan reached the end. Each page reads its own snapshot, so
+  /// nothing is held between pages; see [`Collection::scan_from`] for
+  /// what that means when the collection changes in between.
+  pub fn scan_page(
+    &self,
+    filter: Option<&crate::Filter>,
+    cursor: Option<&crate::ScanCursor>,
+    limit: usize,
+  ) -> Result<crate::ScanPage> {
+    let mut s = crate::Scan::new(self, filter, cursor)?;
+    let documents = s.by_ref().take(limit).collect::<Result<Vec<_>>>()?;
+    let next = if s.has_more()? {
+      Some(s.cursor())
+    } else {
+      None
+    };
+    Ok(crate::ScanPage { documents, next })
+  }
+
+  pub(crate) fn core(&self) -> &Core {
+    &self.h.core
   }
 
   /// Searches; see [`crate::Query`].
@@ -2141,6 +2226,8 @@ impl Collection {
     target: impl AsRef<Path>,
     opts: &crate::BackupOptions,
   ) -> Result<crate::BackupReport> {
+    // Before anything is created at the target.
+    self.h.core.check_writable()?;
     crate::backup::backup_collections(
       target.as_ref(),
       &self.h.core.db_dir(),

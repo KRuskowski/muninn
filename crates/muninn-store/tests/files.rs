@@ -828,12 +828,25 @@ fn idmap_seeded_writes_are_reproducible() {
 #[test]
 fn shared_locks_exclude_the_writer_but_not_each_other() {
   let d = TestDir::new("lock-shared");
-  // No lock file yet: nothing was ever opened for writing.
-  match DirLock::acquire_shared(d.path()).unwrap_err() {
-    Error::Io(e) => assert_eq!(e.kind(), std::io::ErrorKind::NotFound),
+  // No lock file yet (nothing was ever opened for writing): a reader
+  // creates empty ones and locks them.
+  let first = DirLock::acquire_shared(d.path()).unwrap();
+  assert!(first.is_shared() && first.is_locked());
+  assert_eq!(std::fs::read(d.path().join("LOCK")).unwrap(), b"");
+  assert!(d.path().join("LOCK.turn").exists());
+  assert!(DirLock::acquire(d.path()).is_err());
+  drop(first);
+  // A missing directory is an error naming it.
+  let missing = d.path().join("missing");
+  match DirLock::acquire_shared(&missing).unwrap_err() {
+    Error::Io(e) => {
+      assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+      assert!(e.to_string().contains("missing"), "{e}");
+    }
     other => panic!("unexpected {other:?}"),
   }
   let writer = DirLock::acquire(d.path()).unwrap();
+  assert!(!writer.is_shared());
   match DirLock::acquire_shared(d.path()).unwrap_err() {
     Error::Io(e) => assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock),
     other => panic!("unexpected {other:?}"),

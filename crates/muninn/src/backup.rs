@@ -461,6 +461,9 @@ pub(crate) fn backup_collections(
       }
     }
     sync_dir(&cdir)?;
+    // Empty lock files, so that read-only openers can lock the backup
+    // even where it is read-only later (see `DirLock::acquire_shared`).
+    muninn_store::DirLock::create_files(&t.path)?;
     report.elapsed = start.elapsed();
     write_atomic(&t.path.join(BACKUP_INFO), &info_json(&report))?;
     Ok(report)
@@ -494,9 +497,9 @@ pub(crate) fn backup_collections(
 /// log, no readable manifest, a log record that cannot be decoded) are
 /// not backed up; they are listed in [`BackupReport::skipped`]; run
 /// [`crate::check`] on the source for details. Fails with an I/O error of
-/// kind `WouldBlock` if a muninn process has `source` open: back up
-/// through it instead ([`crate::Database::backup_to`], or the server's
-/// backup endpoint).
+/// kind `WouldBlock` if a muninn process has `source` open for writing:
+/// back up through it instead ([`crate::Database::backup_to`], or the
+/// server's backup endpoint). Read-only openers may keep it open.
 pub fn backup_offline(
   source: impl AsRef<Path>,
   target: impl AsRef<Path>,
@@ -693,8 +696,9 @@ pub fn restore(
     collections: check.collections.len(),
     ..RestoreReport::default()
   };
-  let res =
-    copy_tree(backup, data, true, &mut report).and_then(|()| t.finish());
+  let res = copy_tree(backup, data, true, &mut report)
+    .and_then(|()| muninn_store::DirLock::create_files(data))
+    .and_then(|()| t.finish());
   match res {
     Ok(()) => {
       report.elapsed = start.elapsed();
@@ -708,7 +712,7 @@ pub fn restore(
 }
 
 /// Copies the directory tree `from` into the existing directory `to`,
-/// fsyncing every file and directory. At the top level, the lock file,
+/// fsyncing every file and directory. At the top level, the lock files,
 /// the marker and the backup description are left out.
 fn copy_tree(
   from: &Path,
@@ -722,9 +726,14 @@ fn copy_tree(
   for e in entries {
     let name = e.file_name();
     if top
-      && [muninn_store::LOCK_FILE, INCOMPLETE_MARKER, BACKUP_INFO]
-        .iter()
-        .any(|n| name == *n)
+      && [
+        muninn_store::LOCK_FILE,
+        muninn_store::TURN_FILE,
+        INCOMPLETE_MARKER,
+        BACKUP_INFO,
+      ]
+      .iter()
+      .any(|n| name == *n)
     {
       continue;
     }

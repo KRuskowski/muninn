@@ -37,7 +37,9 @@ A document has:
 
 ## Listing
 
-`scan(filter)` returns every live document, or every one whose payload matches a [filter](filters.md), in the order they were written (a replaced document at the place of its last write). It reads one consistent state and loads all matches into memory at once, so use it for small collections or selective filters.
+`scan(filter)` goes through every live document, or every one whose payload matches a [filter](filters.md), in the order they were written (a replaced document at the place of its last write). It reads one consistent state, taken when the scan starts, and hands documents out one at a time as you iterate, so it needs little memory however large the collection is, and writes go on undisturbed while it runs.
+
+**Paging.** `scan_page(filter, cursor, limit)` returns up to `limit` documents and a cursor for the next page (none at the end). Each page reads the collection as it is at that moment, nothing is held in between: documents written after the cursor's position come on later pages, including documents replaced in the meantime (which then come a second time, with their new content), and deleted ones do not come any more. When background merging reorganised the part of the collection a cursor points into, or the database was reopened, a page may repeat a few documents of the previous pages; it never skips one. A cursor can be kept as text (`cursor.to_string()`, `str.parse()`).
 
 A deleted or replaced document stops being found at once. Its space is reclaimed later, when background merging rewrites the part of the collection that held it; see [Segments, flushes and compaction](storage.md).
 

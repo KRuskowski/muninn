@@ -6,7 +6,7 @@
 //! ```text
 //! <dir>/db/                  a database (collections of every index kind,
 //!                            flushed segments, tombstones, an unflushed
-//!                            write-ahead-log tail), without its LOCK file
+//!                            write-ahead-log tail), without its lock files
 //! <dir>/docs/<coll>.jsonl    every id ever written and what `get` returns
 //! <dir>/expected.json        schemas, statistics, queries and their hits
 //! <dir>/files.json           every file: size, kind, format version and
@@ -793,7 +793,7 @@ pub fn list_files(dir: &Path) -> Vec<String> {
       let p = e.path();
       if e.file_type().unwrap().is_dir() {
         walk(base, &p, out);
-      } else if e.file_name() != "LOCK" {
+      } else if e.file_name() != "LOCK" && e.file_name() != "LOCK.turn" {
         let rel = p.strip_prefix(base).unwrap();
         let parts: Vec<String> = rel
           .components()
@@ -933,6 +933,7 @@ pub fn generate(out: &Path) -> Result<()> {
     }
   }
   let _ = std::fs::remove_file(db_dir.join("LOCK"));
+  let _ = std::fs::remove_file(db_dir.join("LOCK.turn"));
   let expected = json!({
     "written_by": format!("muninn-db {}", env!("CARGO_PKG_VERSION")),
     "collections": collections,

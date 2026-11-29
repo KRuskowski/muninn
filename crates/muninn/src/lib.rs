@@ -120,6 +120,7 @@ mod idfilter;
 mod memtable;
 mod options;
 mod query;
+mod scan;
 mod schema;
 mod search;
 mod segment;
@@ -149,6 +150,7 @@ pub use muninn_filter::Filter;
 pub use options::Failpoint;
 pub use options::{Durability, Options};
 pub use query::{Fusion, Query};
+pub use scan::{Scan, ScanCursor, ScanPage};
 pub use schema::{FieldKind, FieldSpec, IndexKind, Schema, VectorField};
 pub use search::fuse;
 pub use types::{

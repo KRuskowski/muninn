@@ -120,7 +120,8 @@ Arrays inside sections are read in place. A section viewed as `[T]` must have a 
 `crates/muninn/src/database.rs`:
 
 ```text
-<db>/LOCK                                exclusive lock (see LOCK below)
+<db>/LOCK                                the lock: one writer or any number of readers (see LOCK below)
+<db>/LOCK.turn                           turnstile for waiting openers (see LOCK below)
 <db>/collections/<name>/                 one collection
 <db>/collections/<name>.<pid>.<n>.creating/   collection being created
 <db>/collections/.dropped-<name>-<pid>-<n>/   dropped collection set aside
@@ -176,7 +177,9 @@ Garbage collection (`ManifestStore::gc`) deletes, in the collection directory on
 
 ### LOCK
 
-`<db>/LOCK` (`crates/muninn-store/src/lock.rs`). The lock is the OS file lock on this file (`File::try_lock`: `flock` on Unix, `LockFileEx` on Windows), not the file's existence. The holder truncates it and writes its process id in decimal followed by `\n`; the content is diagnostic only and may be stale or empty. A reader must not treat an existing `LOCK` file as a held lock.
+`<db>/LOCK` (`crates/muninn-store/src/lock.rs`). The lock is the OS file lock on this file (`File::try_lock` / `try_lock_shared`: `flock` on Unix, `LockFileEx` on Windows), not the file's existence. A writer takes it exclusively, truncates it and writes its process id in decimal followed by `\n`; the content is diagnostic only and may be stale or empty. A read-only opener takes it shared and never writes it. A reader must not treat an existing `LOCK` file as a held lock.
+
+`<db>/LOCK.turn` is the turnstile: always empty, only its OS lock matters. A writer that waits for the database (`Options::lock_timeout`) holds it exclusively while it retries `LOCK`; a read-only opener takes it shared only for the moment it takes `LOCK`, so readers that arrive while a writer waits queue behind the writer. Writers create it when it is missing; backups and restores (1.1 on) write both files empty into the copy. A read-only opener creates a missing `LOCK` or `LOCK.turn` empty if the directory can be written; if it cannot (read-only file system, permissions, sandbox), it goes without that file's lock, which is safe because no writer can open a read-only directory. Releases before 1.1 ignore `LOCK.turn`.
 
 ### WAL-DAMAGED and DROPPED
 
@@ -303,7 +306,7 @@ Segment entry:
 | `doc_count` | u64 | number of documents (live or deleted) in the segment; must be below `u32::MAX` |
 | `files` | object role → file name | see the role table in section 2; names are plain file names relative to the collection directory |
 | `tombstones` | string or null, optional | current tombstone file name |
-| `meta` | any JSON, optional | engine metadata; currently `{"vector_index": "flat" \| "hnsw" \| "none"}`, informational only |
+| `meta` | any JSON, optional | engine metadata: `"vector_index"`: `"flat" \| "hnsw" \| "none"`, informational only; from 1.1 also `"first_lsn"` (u64): the first LSN of the memtable the segment was flushed from (for a merge, of its first input); every document of the segments before it in the manifest was written by a record below this LSN. Scan cursors use it (`crates/muninn/src/scan.rs`); it is absent from segments written by 1.0 (and from merges whose first input lacks it), and readers ignore keys they do not know |
 
 Validation (`Manifest::validate`): unique segment ids, each below `next_segment_id`, and every referenced file name non-empty, not `.` or `..`, and free of `/`, `\` and NUL.
 

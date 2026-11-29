@@ -90,18 +90,28 @@ pub(crate) fn check_name(name: &str) -> Result<()> {
 
 impl Database {
   /// Opens (creating if needed) the database in `dir`. Fails if another
-  /// process (or another `Database` in this one) has it open, and for an
-  /// unfinished backup or restore (see [`Database::backup_to`]).
+  /// process (or another `Database` in this one) has it open, for
+  /// writing or read-only, and for an unfinished backup or restore (see
+  /// [`Database::backup_to`]). By default it fails at once; with
+  /// [`Options::lock_timeout`] it waits up to that long, and readers that
+  /// arrive while it waits wait behind it.
   pub fn open(dir: impl AsRef<Path>, opts: Options) -> Result<Database> {
     Database::open_with(dir.as_ref(), opts, false)
   }
 
   /// Opens the database in `dir` for reading only, while no process has
   /// it open for writing; any number of read-only openers may have it at
-  /// once, and [`Database::open`] fails while one does (both fail at
-  /// once rather than wait). Nothing in `dir` is created, written,
-  /// deleted or repaired, so this works where the directory is
-  /// read-only (a sandbox, a mounted snapshot).
+  /// once, and [`Database::open`] fails while one does. Both fail at once
+  /// by default; with [`Options::lock_timeout`] they wait their turn.
+  /// Nothing in `dir` is written, deleted or repaired, so this works
+  /// where the directory is read-only (a sandbox, a mounted snapshot, a
+  /// backup on read-only media).
+  ///
+  /// The only file this may create is an empty lock file in a database
+  /// directory that has none yet (a backup or a restored copy that no
+  /// writer has opened). Where the directory is read-only and the lock
+  /// file is missing, the database is opened without a lock: no writer
+  /// can open a read-only directory, so there is nothing to exclude.
   ///
   /// The database reflects what was on disk when it was opened: every
   /// acknowledged write of earlier writers, replayed from their logs.
@@ -122,15 +132,24 @@ impl Database {
     let dir = dir.to_path_buf();
     if dir.join(INCOMPLETE_MARKER).exists() {
       return Err(Error::corrupt(format!(
-        "{} is an unfinished backup or restore ({INCOMPLETE_MARKER}          exists) and cannot be opened; delete it and make it again",
+        "{} is an unfinished backup or restore ({INCOMPLETE_MARKER} \
+         exists) and cannot be opened; delete it and make it again",
         dir.display()
       )));
     }
     let lock = if read_only {
-      Arc::new(DirLock::acquire_shared(&dir)?)
+      if !dir.join(COLLECTIONS_DIR).is_dir()
+        && !dir.join(muninn_store::LOCK_FILE).exists()
+      {
+        return Err(Error::Io(std::io::Error::new(
+          std::io::ErrorKind::NotFound,
+          format!("{} holds no muninn database", dir.display()),
+        )));
+      }
+      Arc::new(DirLock::acquire_shared_waiting(&dir, opts.lock_timeout)?)
     } else {
       std::fs::create_dir_all(&dir)?;
-      Arc::new(DirLock::acquire(&dir)?)
+      Arc::new(DirLock::acquire_waiting(&dir, opts.lock_timeout)?)
     };
     let cdir = dir.join(COLLECTIONS_DIR);
     if !cdir.exists() && !read_only {

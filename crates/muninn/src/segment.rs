@@ -97,6 +97,14 @@ pub(crate) struct Segment {
   pub bytes: u64,
   /// The manifest entry, without tombstones (tracked by the engine).
   pub entry: SegmentEntry,
+  /// LSN of the first log record whose documents the segment may hold
+  /// (the `first_lsn` of the memtable it was flushed from, or of the
+  /// first input of a merge), from the entry's `meta`. `None` for
+  /// segments written before muninn 1.1. Used by `scan.rs`.
+  pub first_lsn: Option<u64>,
+  /// The id of the memtable this segment was flushed from in this
+  /// process (same doc ids); `None` after a reopen or a merge.
+  pub from_mem: Option<u64>,
 }
 
 impl std::fmt::Debug for Segment {
@@ -141,6 +149,9 @@ fn build_vectors(
   };
   Ok(Some(idx))
 }
+
+/// Key of [`Segment::first_lsn`] in a segment's manifest `meta`.
+const META_FIRST_LSN: &str = "first_lsn";
 
 fn text_role(field: &str) -> String {
   format!("text:{field}")
@@ -195,12 +206,20 @@ impl<'a> FileSet<'a> {
     p
   }
 
-  fn finish(self, doc_count: u32, vectors: Option<&VecIndex>) -> SegmentEntry {
+  fn finish(
+    self,
+    doc_count: u32,
+    vectors: Option<&VecIndex>,
+    first_lsn: Option<u64>,
+  ) -> SegmentEntry {
     let mut e = SegmentEntry::new(self.id, u64::from(doc_count));
     e.files = self.files;
     e.meta = json!({
       "vector_index": vectors.map_or("none", VecIndex::kind_name),
     });
+    if let Some(l) = first_lsn {
+      e.meta[META_FIRST_LSN] = json!(l);
+    }
     e
   }
 }
@@ -260,7 +279,7 @@ pub(crate) fn write_from_memtable(
       Ok(())
     })?;
   }
-  Ok(fs.finish(n, vectors.as_ref()))
+  Ok(fs.finish(n, vectors.as_ref(), Some(mem.first_lsn)))
 }
 
 /// The HNSW graph of `seg` if a merge whose output starts with all of
@@ -417,7 +436,8 @@ pub(crate) fn write_merged(
       Ok(())
     })?;
   }
-  Ok(Some((fs.finish(n, vectors.as_ref()), maps)))
+  let first_lsn = inputs[0].0.first_lsn;
+  Ok(Some((fs.finish(n, vectors.as_ref(), first_lsn), maps)))
 }
 
 impl Segment {
@@ -504,7 +524,10 @@ impl Segment {
     }
     let mut entry = entry.clone();
     entry.tombstones = None;
+    let first_lsn = entry.meta.get(META_FIRST_LSN).and_then(|v| v.as_u64());
     Ok(Segment {
+      first_lsn,
+      from_mem: None,
       id: entry.id,
       len,
       vectors,

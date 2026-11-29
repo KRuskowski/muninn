@@ -659,7 +659,7 @@ fn resolve(
 }
 
 /// Builds a document from its stored record and vector.
-fn build_doc(
+pub(crate) fn build_doc(
   core: &Core,
   id: &Id,
   vector: Option<&[f32]>,
@@ -677,71 +677,6 @@ fn build_doc(
   }
   doc.payload = codec::parse_payload(st.payload)?;
   Ok(doc)
-}
-
-/// Every live document passing `filter`, in write order (see
-/// [`crate::Collection::scan`]).
-pub(crate) fn scan(
-  core: &Core,
-  filter: Option<&muninn_filter::Filter>,
-) -> Result<Vec<Document>> {
-  if let Some(f) = filter {
-    core.filter_schema.check(f)?;
-  }
-  let mut q = Query::text(String::new());
-  q.filter = filter.cloned();
-  let (_, docs) = with_locked(core, |v, guards| {
-    let mut out = Vec::new();
-    for (i, w) in v.views.iter().enumerate() {
-      match (&w.src, &guards[i]) {
-        (Source::Mem(m), Some(g)) => {
-          let sel = select(&q, &SourceRef::Mem(g, w.len), None)?;
-          let sf = SourceFilter {
-            sel: &sel,
-            tomb: &w.tomb,
-            deleted: w.deleted,
-            len: w.len,
-          };
-          for d in 0..w.len {
-            if !sf.matches(d) {
-              continue;
-            }
-            let id = g
-              .ids
-              .external_id(d)
-              .ok_or_else(|| Error::corrupt("memtable doc without id"))?
-              .into_owned();
-            let vec = m.vectors.as_ref().map(|a| a.row(d as usize));
-            let rec = g
-              .stored
-              .get(d)
-              .ok_or_else(|| Error::corrupt("memtable doc without record"))?;
-            out.push(build_doc(core, &id, vec, rec)?);
-          }
-        }
-        (Source::Seg(seg), _) => {
-          let sel = select(&q, &SourceRef::Seg(seg), Some(seg))?;
-          let sf = SourceFilter {
-            sel: &sel,
-            tomb: &w.tomb,
-            deleted: w.deleted,
-            len: w.len,
-          };
-          for d in 0..w.len {
-            if !sf.matches(d) {
-              continue;
-            }
-            let id = seg.ids.external_id(d)?.into_owned();
-            let vec = seg.vectors.as_ref().map(|x| x.vector(d));
-            out.push(build_doc(core, &id, vec, seg.stored.get(d)?)?);
-          }
-        }
-        (Source::Mem(_), None) => unreachable!("memtables are locked"),
-      }
-    }
-    Ok(out)
-  })?;
-  Ok(docs)
 }
 
 pub(crate) fn get(core: &Core, id: &Id) -> Result<Option<Document>> {
