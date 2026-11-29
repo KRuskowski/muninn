@@ -361,15 +361,9 @@ pub(crate) enum Op<'a> {
 /// Decodes a WAL record, checking it against `schema` so that applying
 /// it cannot fail on bad input.
 pub(crate) fn decode<'a>(rec: &'a [u8], schema: &Schema) -> Result<Op<'a>> {
+  check_format(rec)?;
   let mut r = Reader::new(rec);
   let format = r.u8()?;
-  if format > WAL_FORMAT {
-    return Err(Error::newer_format(
-      "WAL record",
-      u32::from(format),
-      u32::from(WAL_FORMAT),
-    ));
-  }
   if format != WAL_FORMAT_V1 && format != WAL_FORMAT {
     return Err(Error::corrupt(format!(
       "unsupported WAL record format {format}"
@@ -393,6 +387,20 @@ pub(crate) fn decode<'a>(rec: &'a [u8], schema: &Schema) -> Result<Op<'a>> {
     return Err(Error::corrupt("trailing bytes after WAL record"));
   }
   Ok(out)
+}
+
+/// [`Error::Unsupported`] if `rec` is a record of a newer format than
+/// this version knows (written by a newer muninn); anything else passes,
+/// damage included, for [`decode`] to judge.
+pub(crate) fn check_format(rec: &[u8]) -> Result<()> {
+  match rec.first() {
+    Some(&format) if format > WAL_FORMAT => Err(Error::newer_format(
+      "WAL record",
+      u32::from(format),
+      u32::from(WAL_FORMAT),
+    )),
+    _ => Ok(()),
+  }
 }
 
 /// A count, refused when absurd before anything is allocated: every
@@ -602,6 +610,21 @@ mod tests {
         0, // no vector
         1, 0, 2, b'h', b'i', // text field 0 = "hi"
         1, b'1', // payload `1`
+      ]
+    );
+    // With a vector: dimension, then little-endian f32s.
+    let s = Schema::vector(VectorField::flat(2, Metric::L2));
+    let docs = [Document::new("v").vector(vec![1.0, -2.0])];
+    let rec = encode_write(&s, &docs, &[Id::U64(7)]).unwrap();
+    assert_eq!(
+      rec,
+      [
+        2, 3, // format 2, op 3
+        1, 0, 7, 0, 0, 0, 0, 0, 0, 0, // one delete: u64 id 7
+        1, 1, 1, b'v', // one doc: string id "v"
+        2, 0, 0, 0x80, 0x3f, 0, 0, 0, 0xc0, // 2 dims: 1.0, -2.0
+        0,    // no text
+        0,    // no payload
       ]
     );
   }

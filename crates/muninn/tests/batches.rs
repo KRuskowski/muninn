@@ -1,5 +1,5 @@
 //! Combined write batches, scans, field boosts and fusion of separate
-//! searches.
+//! searches (`Fusion::fuse`).
 
 mod common;
 
@@ -159,9 +159,59 @@ fn boosts_weigh_fields_before_the_best_one_is_chosen() {
     .search(&Query::text("landlock").fields(["name"]).boost("name", 2.0))
     .unwrap();
   assert!((boosted[0].score - 2.0 * plain[0].score).abs() < 1e-4);
-  assert!(c.search(&Query::text("x").boost("nope", 2.0)).is_err());
-  assert!(c.search(&Query::text("x").boost("name", 0.0)).is_err());
-  assert!(c.search(&Query::text("x").boost("name", f32::NAN)).is_err());
+  // Bad boosts are refused whatever else the query asks. Before, they
+  // were only checked when the query had text, huge weights were taken
+  // (scores near f32::MAX, infinite after weighted fusion) and a boost
+  // of a field the query did not search was silently ignored.
+  let bad = |q: Query| {
+    let e = c.search(&q).unwrap_err();
+    assert!(matches!(e, muninn::Error::InvalidArgument(_)), "{e:?}");
+    e.to_string()
+  };
+  bad(Query::text("x").boost("nope", 2.0));
+  for w in [
+    0.0,
+    -1.0,
+    f32::NAN,
+    f32::INFINITY,
+    3e38,
+    Query::MAX_BOOST * 2.0,
+  ] {
+    assert!(bad(Query::text("x").boost("name", w)).contains("at most"));
+  }
+  assert!(
+    c.search(&Query::text("x").boost("name", Query::MAX_BOOST))
+      .is_ok()
+  );
+  let msg = bad(Query::text("x").fields(["body"]).boost("name", 2.0));
+  assert!(msg.contains("does not search"), "{msg}");
+}
+
+#[test]
+fn boosts_need_a_text_query() {
+  let dir = TestDir::new("boost-vector");
+  let db = Database::open(dir.path(), Options::default()).unwrap();
+  let c = db
+    .create_collection(
+      "c",
+      Schema::vector(VectorField::flat(2, Metric::L2)).text_fields(["body"]),
+    )
+    .unwrap();
+  c.upsert(&[Document::new(1u64).vector(vec![1.0, 0.0]).text("body", "x")])
+    .unwrap();
+  for q in [
+    Query::vector(vec![1.0, 0.0]).boost("nope", f32::NAN),
+    Query::vector(vec![1.0, 0.0]).boost("body", 2.0),
+  ] {
+    assert!(
+      matches!(c.search(&q), Err(muninn::Error::InvalidArgument(_))),
+      "{q:?}"
+    );
+  }
+  assert!(
+    c.search(&Query::hybrid(vec![1.0, 0.0], "x").boost("body", 2.0))
+      .is_ok()
+  );
 }
 
 #[test]
@@ -194,13 +244,14 @@ fn fuse_combines_separate_searches_like_a_hybrid_query() {
     },
   ] {
     let k = 5;
-    let side = (4 * k).max(40);
+    let side = Query::hybrid_candidates(k);
+    assert_eq!(side, 40);
     let want = c
       .search(&Query::hybrid(v.clone(), "red fox").k(k).fusion(fusion))
       .unwrap();
     let vh = c.search(&Query::vector(v.clone()).k(side)).unwrap();
     let th = c.search(&Query::text("red fox").k(side)).unwrap();
-    let got = muninn::fuse(&vh, &th, fusion, k);
+    let got = fusion.fuse(&vh, &th, k);
     let key = |h: &[SearchHit]| -> Vec<(Id, Option<f32>, Option<f32>)> {
       h.iter()
         .map(|h| (h.id.clone(), h.vector_score, h.text_score))
@@ -211,19 +262,51 @@ fn fuse_combines_separate_searches_like_a_hybrid_query() {
       assert!((g.score - w.score).abs() < 1e-6);
     }
   }
-  // Payloads come along; repeats in one list count once; ties keep the
-  // order of first appearance.
+  // Payloads come along; repeats in one list count once.
   let a = SearchHit::new(1u64, 0.9).payload(json!("one"));
   let b = SearchHit::new(2u64, 0.8);
-  let fused = muninn::fuse(
+  let fused = Fusion::Rrf { k: 60 }.fuse(
     &[a.clone(), b.clone(), a.clone()],
     &[b.clone(), a.clone()],
-    Fusion::Rrf { k: 60 },
     10,
   );
   assert_eq!(fused.len(), 2);
   assert_eq!(fused[0].id, Id::from(1u64));
   assert_eq!(fused[0].payload, Some(json!("one")));
   assert_eq!(fused[1].vector_score, Some(0.8));
-  assert!(muninn::fuse(&[], &[], Fusion::default(), 3).is_empty());
+  assert!(Fusion::default().fuse(&[], &[], 3).is_empty());
+}
+
+/// Equal fused scores come in the order documents first appear, the
+/// vector list read before the text list: the same every time, whatever
+/// the hash order of ids.
+#[test]
+fn fuse_breaks_ties_by_first_appearance() {
+  let h = |id: u64, s: f32| SearchHit::new(id, s);
+  let ids =
+    |v: Vec<SearchHit>| -> Vec<Id> { v.into_iter().map(|h| h.id).collect() };
+  let rrf = Fusion::Rrf { k: 60 };
+  // Rank 1 on one side each: equal RRF scores.
+  for _ in 0..20 {
+    assert_eq!(
+      ids(rrf.fuse(&[h(5, 0.9)], &[h(3, 7.0)], 2)),
+      [5u64, 3].map(Id::from)
+    );
+    assert_eq!(
+      ids(rrf.fuse(&[h(3, 0.9)], &[h(5, 7.0)], 2)),
+      [3u64, 5].map(Id::from)
+    );
+  }
+  // Weighted: a and c normalise to 0.5, b and d to 0.
+  let w = Fusion::Weighted {
+    vector: 0.5,
+    text: 0.5,
+  };
+  let got = w.fuse(&[h(10, 1.0), h(11, 0.5)], &[h(12, 2.0), h(13, 1.0)], 4);
+  assert_eq!(ids(got.clone()), [10u64, 12, 11, 13].map(Id::from));
+  assert_eq!(got[0].score, got[1].score);
+  assert_eq!(got[2].score, got[3].score);
+  // The order of the first list decides between ids seen in both.
+  let got = rrf.fuse(&[h(1, 0.9), h(2, 0.8)], &[h(2, 9.0), h(1, 8.0)], 2);
+  assert_eq!(ids(got), [1u64, 2].map(Id::from));
 }

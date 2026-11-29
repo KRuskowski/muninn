@@ -472,12 +472,12 @@ fn is_full(opts: &Options, st: &State) -> bool {
   bytes >= opts.memtable_max_bytes
 }
 
-/// Removes files of segments a crashed flush or merge wrote but never
-/// committed: ids at or above the manifest's `next_segment_id`. The
-/// store's gc keeps those, because in a running collection they belong to
-/// work in flight; at open nothing is in flight (the directory is locked).
-fn remove_uncommitted(dir: &Path, next_id: u64) -> Result<()> {
-  let mut removed = false;
+/// Files of segments a crashed flush or merge wrote but never committed:
+/// ids at or above the manifest's `next_segment_id`. The store's gc
+/// keeps those, because in a running collection they belong to work in
+/// flight; at open nothing is in flight (the directory is locked).
+fn uncommitted(dir: &Path, next_id: u64) -> Result<Vec<PathBuf>> {
+  let mut out = Vec::new();
   for e in std::fs::read_dir(dir)? {
     let e = e?;
     let name = e.file_name();
@@ -489,18 +489,38 @@ fn remove_uncommitted(dir: &Path, next_id: u64) -> Result<()> {
     if digits.is_empty() || !e.file_type()?.is_file() {
       continue;
     }
-    // A file still in use (Windows refuses to delete mapped files) is
-    // left for a later attempt; it is never referenced by a manifest.
-    if digits.parse::<u64>().is_ok_and(|id| id >= next_id)
-      && std::fs::remove_file(e.path()).is_ok()
-    {
-      removed = true;
+    if digits.parse::<u64>().is_ok_and(|id| id >= next_id) {
+      out.push(e.path());
     }
   }
-  if removed {
+  Ok(out)
+}
+
+/// Removes `files` (from [`uncommitted`]). A file still in use (Windows
+/// refuses to delete mapped files) is left for a later attempt; it is
+/// never referenced by a manifest.
+fn remove_files(dir: &Path, files: &[PathBuf]) -> Result<()> {
+  let removed = files
+    .iter()
+    .filter(|p| std::fs::remove_file(p).is_ok())
+    .count();
+  if removed > 0 {
     muninn_store::fs::sync_dir(dir)?;
   }
   Ok(())
+}
+
+/// Fails with [`Error::Unsupported`] if the log after `cp` holds a
+/// segment or a record of a newer format. Damage is left to recovery.
+fn check_log_formats(dir: &Path, cp: Lsn) -> Result<()> {
+  match muninn_store::wal::inspect(&dir.join(WAL_DIR), cp + 1, |_, rec| {
+    codec::check_format(rec)
+  }) {
+    Ok(_) => Ok(()),
+    Err(e @ Error::Unsupported(_)) => Err(e),
+    // Missing or damaged: recovery decides.
+    Err(_) => Ok(()),
+  }
 }
 
 /// Above this many segments, background merging first merges the
@@ -775,10 +795,6 @@ impl Core {
         crate::segment::check_roles(e, &schema)?;
       }
     }
-    if !read_only {
-      remove_uncommitted(dir, m.next_segment_id)?;
-      store.gc(true, &[])?;
-    }
     let mut views = Vec::with_capacity(m.segments.len() + 1);
     let mut tombs = HashMap::new();
     for e in &m.segments {
@@ -810,6 +826,18 @@ impl Core {
       views.push(view);
     }
     let nseg = views.len();
+    if !read_only {
+      // Clean-up deletes files, so first refuse what a newer muninn wrote
+      // (manifest, schema, segment files and tombstones above, the log
+      // here): a collection this version cannot open must stay exactly
+      // as it is.
+      let doomed = uncommitted(dir, m.next_segment_id)?;
+      if !doomed.is_empty() || !store.gc(false, &[])?.is_empty() {
+        check_log_formats(dir, m.wal_checkpoint_lsn)?;
+      }
+      remove_files(dir, &doomed)?;
+      store.gc(true, &[])?;
+    }
     views.push(View::mem(Arc::new(Memtable::new(
       1,
       &schema,
@@ -1475,7 +1503,9 @@ impl Core {
       Err(_) => return,
     };
     // Best effort: the files are harmless, and the next open retries.
-    let _ = remove_uncommitted(&self.dir, next);
+    if let Ok(files) = uncommitted(&self.dir, next) {
+      let _ = remove_files(&self.dir, &files);
+    }
   }
 
   /// Writes the oldest frozen memtable as a segment and publishes it.

@@ -244,6 +244,9 @@ fn specs() -> Vec<Spec> {
         Upsert(350..400),
         Delete(vec![201, 203, 360]),
         Replace(250..255),
+        // Deletes a document of each segment and one of the log tail,
+        // which the same write adds again.
+        Write(398..403, vec![21, 260, 399]),
       ],
     },
     Spec {
@@ -260,6 +263,7 @@ fn specs() -> Vec<Spec> {
         Flush,
         Upsert(190..230),
         Delete(vec![3, 151, 200]),
+        Write(225..232, vec![5, 152, 226]),
       ],
     },
     Spec {
@@ -326,7 +330,7 @@ fn specs() -> Vec<Spec> {
         Delete(vec![0, 1, 2, 50]),
         Flush,
         Upsert(150..170),
-        Write(160..165, vec![151, 152]),
+        Write(160..165, vec![3, 151, 152, 160]),
       ],
     },
   ]

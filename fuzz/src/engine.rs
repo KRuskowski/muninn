@@ -1,7 +1,8 @@
 //! Whole-database harnesses: a small database with every kind of file
 //! (HNSW and flat segments with SQ8 and binary codes, text indexes v2,
 //! stored records, id maps of both id kinds, payload filter indexes,
-//! tombstones, manifests, a write-ahead log tail) is built once per
+//! tombstones, manifests, a write-ahead log tail with upserts, deletes and
+//! a combined write) is built once per
 //! process; each run copies it, damages one file or appends records to a
 //! log, opens the database and uses every collection that opened.
 
@@ -126,6 +127,11 @@ fn fill(c: &Collection, string_ids: bool) {
   c.flush().unwrap();
   c.upsert(&batch(38..44, 200)).unwrap();
   c.delete(&[id_for(string_ids, 2)]).unwrap();
+  // A combined write (WAL record format 2, op 3): deletes a document of
+  // the first segment and one of the log tail, writes one of them again
+  // and a new one.
+  let del: Vec<Id> = [6, 40].iter().map(|&i| id_for(string_ids, i)).collect();
+  c.write(&batch(40..42, 300), &del).unwrap();
 }
 
 /// The template database, built once per process.
@@ -218,6 +224,15 @@ pub fn exercise(c: &Collection, strict: bool) -> bool {
   let _ = c.upsert(&[doc(&s, Id::from(3u64), 999)]);
   let _ = c.upsert(&[doc(&s, Id::from("doc-3"), 998)]);
   let _ = c.delete(&[Id::from(4u64), Id::from("doc-4")]);
+  let _ = c.write(
+    &[doc(&s, Id::from(7u64), 997), doc(&s, Id::from("doc-7"), 996)],
+    &[Id::from(7u64), Id::from("doc-8"), Id::from(8u64)],
+  );
+  if let Ok(scan) = c.scan(None) {
+    for d in scan.take(64) {
+      let _ = d;
+    }
+  }
   let _ = c.flush();
   let ok = c.compact().is_ok();
   for q in queries(&s).into_iter().take(6) {

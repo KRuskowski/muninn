@@ -171,38 +171,52 @@ fn select<'s>(
   Ok(Selection::and(parts))
 }
 
-/// Validated text fields of a query.
+/// Validated text fields of a query, and its boosts checked against
+/// them.
 fn text_fields(core: &Core, q: &Query) -> Result<Vec<usize>> {
-  if q.text.is_none() {
-    return Ok(Vec::new());
-  }
+  let fields = if q.text.is_none() {
+    Vec::new()
+  } else if core.schema.text_fields.is_empty() {
+    return Err(Error::invalid("the collection has no text fields"));
+  } else {
+    match &q.text_fields {
+      None => (0..core.schema.text_fields.len()).collect(),
+      Some(names) => names
+        .iter()
+        .map(|n| {
+          core
+            .schema
+            .text_field(n)
+            .ok_or_else(|| Error::invalid(format!("unknown text field {n:?}")))
+        })
+        .collect::<Result<_>>()?,
+    }
+  };
   for (name, w) in &q.boosts {
-    if core.schema.text_field(name).is_none() {
+    if !(w.is_finite() && *w > 0.0 && *w <= Query::MAX_BOOST) {
+      return Err(Error::invalid(format!(
+        "boost of {name:?} must be a number above 0 and at most {}, got {w}",
+        Query::MAX_BOOST
+      )));
+    }
+    let Some(f) = core.schema.text_field(name) else {
       return Err(Error::invalid(format!(
         "boost names unknown text field {name:?}"
       )));
-    }
-    if !(w.is_finite() && *w > 0.0) {
+    };
+    if q.text.is_none() {
       return Err(Error::invalid(format!(
-        "boost of {name:?} must be a positive number, got {w}"
+        "boost of {name:?} needs a text query"
+      )));
+    }
+    if !fields.contains(&f) {
+      return Err(Error::invalid(format!(
+        "boost names text field {name:?}, which the query does not search \
+         (see its fields)"
       )));
     }
   }
-  if core.schema.text_fields.is_empty() {
-    return Err(Error::invalid("the collection has no text fields"));
-  }
-  match &q.text_fields {
-    None => Ok((0..core.schema.text_fields.len()).collect()),
-    Some(names) => names
-      .iter()
-      .map(|n| {
-        core
-          .schema
-          .text_field(n)
-          .ok_or_else(|| Error::invalid(format!("unknown text field {n:?}")))
-      })
-      .collect(),
-  }
+  Ok(fields)
 }
 
 /// Runs `f` with a snapshot whose memtables are read-locked and agree with
@@ -534,18 +548,10 @@ pub(crate) fn fuse_cands(q: &Query, vc: &[Cand], tc: &[Cand]) -> Vec<Fused> {
   out
 }
 
-/// Combines the hits of two separate searches, a vector search and a
-/// text search, exactly as a hybrid [`Query`] combines its two sides:
-/// see [`Fusion`]. Use it to fuse searches that one query cannot run
-/// together, for example over two collections or two databases. Each
-/// list must be best first; a document listed twice in one list counts
-/// at its first place. A hit's [`SearchHit::score`] is taken as that
-/// side's score, so pass the hits as the searches returned them. Returns
-/// at most `k` hits, best first, with `vector_score` and `text_score` set
-/// from the lists each document was found in and the payload of its
-/// first hit that carries one. Equal fused scores keep the order in
-/// which documents first appear, the vector list before the text list.
-pub fn fuse(
+/// [`Fusion::fuse`]: each document becomes a candidate numbered by its
+/// first appearance, so [`fuse_cands`]' tie rule (write order) becomes
+/// order of first appearance.
+pub(crate) fn fuse_hits(
   vector: &[SearchHit],
   text: &[SearchHit],
   fusion: Fusion,

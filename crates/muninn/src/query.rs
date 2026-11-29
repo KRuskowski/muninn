@@ -36,6 +36,39 @@ impl Default for Fusion {
   }
 }
 
+impl Fusion {
+  /// Combines the hits of two separate searches, a vector search and a
+  /// text search, the way a hybrid [`Query`] combines its two sides. Use
+  /// it to fuse searches that one query cannot run together, for example
+  /// over two collections or two databases.
+  ///
+  /// - Hits are matched by id: a hit in both lists is one document, with
+  ///   `vector_score` from the first list and `text_score` from the
+  ///   second. Each list must be best first, as searches return it; a
+  ///   hit's [`crate::SearchHit::score`] is taken as that side's score.
+  ///   An id listed twice in one list counts at its first place.
+  /// - Returns at most `k` hits, best first, each with the payload of its
+  ///   first hit (vector list first) that carries one.
+  /// - Equal fused scores keep the order in which documents first appear,
+  ///   reading the vector list and then the text list.
+  ///
+  /// To get what a hybrid query over one collection would return, search
+  /// each side with `k` = [`Query::hybrid_candidates`]`(k)` (or the
+  /// [`Query::candidates`] the hybrid query sets): fusion sees exactly
+  /// the same candidates then, and the same documents come back with the
+  /// same scores. Only documents with equal fused scores may come in
+  /// another order, since a hybrid query breaks those ties by write
+  /// order, which separate hits do not carry.
+  pub fn fuse(
+    &self,
+    vector_hits: &[crate::SearchHit],
+    text_hits: &[crate::SearchHit],
+    k: usize,
+  ) -> Vec<crate::SearchHit> {
+    crate::search::fuse_hits(vector_hits, text_hits, *self, k)
+  }
+}
+
 /// A search request: vector, text, or both (hybrid).
 ///
 /// ```
@@ -120,11 +153,22 @@ impl Query {
   }
 
   /// For hybrid queries, how many candidates each side retrieves before
-  /// fusion (default `max(4 k, 40)`).
+  /// fusion (default [`Query::hybrid_candidates`]`(k)`, at least `k`).
   pub fn candidates(mut self, n: usize) -> Self {
     self.candidates = n;
     self
   }
+
+  /// How many candidates each side of a hybrid query for `k` results
+  /// retrieves by default: `max(4 k, 40)`. Search each side this deep
+  /// before [`Fusion::fuse`] to fuse as a hybrid query does.
+  pub const fn hybrid_candidates(k: usize) -> usize {
+    let n = k.saturating_mul(4);
+    if n > 40 { n } else { 40 }
+  }
+
+  /// The largest weight [`Query::boost`] accepts.
+  pub const MAX_BOOST: f32 = 1e6;
 
   /// Searches only these text fields.
   pub fn fields<S: Into<String>>(
@@ -135,11 +179,15 @@ impl Query {
     self
   }
 
-  /// Multiplies the BM25 score of text field `field` by `weight` (a
-  /// positive number; default 1) before each document's best field is
-  /// chosen, so a match in a title can count more than one in a body.
-  /// Setting a field again replaces its weight. Naming a field the
-  /// collection does not have fails the search with `InvalidArgument`.
+  /// Multiplies the BM25 score of text field `field` by `weight` before
+  /// each document's best field is chosen, so a match in a title can
+  /// count more than one in a body (default 1 for every field). Setting a
+  /// field again replaces its weight.
+  ///
+  /// The search fails with `InvalidArgument` if `weight` is not a number
+  /// above 0 and at most [`Query::MAX_BOOST`], if `field` is not a text
+  /// field of the collection, or if the query does not search it: a
+  /// query without text, or one whose [`Query::fields`] leave it out.
   pub fn boost(mut self, field: impl Into<String>, weight: f32) -> Self {
     let field = field.into();
     self.boosts.retain(|(f, _)| *f != field);
@@ -188,7 +236,7 @@ impl Query {
   pub(crate) fn side_k(&self) -> usize {
     if self.vector.is_some() && self.text.is_some() {
       match self.candidates {
-        0 => (self.k.saturating_mul(4)).max(40),
+        0 => Query::hybrid_candidates(self.k),
         n => n.max(self.k),
       }
     } else {

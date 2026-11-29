@@ -151,7 +151,7 @@ It reports:
 
 Exit status: `0` no problems, `1` problems found, `2` the check could not run (the directory does not exist, or a muninn server or command has it open).
 
-A running database cannot be checked, because its files change while they are read: check a backup of it instead. A fresh backup of a healthy database checks clean. From Rust:
+A database open for writing cannot be checked, because its files change while they are read: check a backup of it instead. One that programs only have open for reading (`Database::open_read_only`) can be checked, and backed up with `muninn backup --data`, while they keep it open. A fresh backup of a healthy database checks clean. From Rust:
 
 ```rust,ignore
 {{#include ../../../crates/muninn/examples/backup.rs:check}}

@@ -1,6 +1,6 @@
 [
   {
-    "bytes": 1880,
+    "bytes": 1944,
     "facts": {
       "generation": 4,
       "roles": [
@@ -23,7 +23,7 @@
     "version": 1
   },
   {
-    "bytes": 1880,
+    "bytes": 1944,
     "facts": {
       "generation": 5,
       "roles": [
@@ -345,12 +345,13 @@
     "version": 3
   },
   {
-    "bytes": 13758,
+    "bytes": 15052,
     "facts": {
       "record_formats": [
-        1
+        1,
+        2
       ],
-      "records": 3
+      "records": 4
     },
     "kind": "wal",
     "path": "collections/articles/wal/00000000000000000006.wal",
@@ -795,7 +796,7 @@
     "version": 1
   },
   {
-    "bytes": 1048,
+    "bytes": 1112,
     "facts": {
       "generation": 4,
       "roles": [
@@ -817,7 +818,7 @@
     "version": 1
   },
   {
-    "bytes": 1048,
+    "bytes": 1112,
     "facts": {
       "generation": 5,
       "roles": [
@@ -954,7 +955,7 @@
     "version": 2
   },
   {
-    "bytes": 2714,
+    "bytes": 2733,
     "facts": {
       "record_formats": [
         1,
@@ -1082,7 +1083,7 @@
     "version": 1
   },
   {
-    "bytes": 1368,
+    "bytes": 1432,
     "facts": {
       "generation": 4,
       "roles": [
@@ -1103,7 +1104,7 @@
     "version": 1
   },
   {
-    "bytes": 1368,
+    "bytes": 1432,
     "facts": {
       "generation": 5,
       "roles": [
@@ -1265,12 +1266,13 @@
     "version": 2
   },
   {
-    "bytes": 3481,
+    "bytes": 4115,
     "facts": {
       "record_formats": [
-        1
+        1,
+        2
       ],
-      "records": 2
+      "records": 3
     },
     "kind": "wal",
     "path": "collections/vectors_l2/wal/00000000000000000003.wal",

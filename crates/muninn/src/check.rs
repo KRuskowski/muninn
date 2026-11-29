@@ -411,11 +411,19 @@ fn check_log(
   let cp = m.wal_checkpoint_lsn;
   let mut undecodable = 0u64;
   let mut first_bad = None;
+  // A record of a newer format is not damage (as `Core::open` judges it).
+  let mut newer = None;
   let res =
     muninn_store::wal::inspect(&dir.join(WAL_DIR), cp + 1, |lsn, rec| {
-      if let Err(e) = crate::codec::decode(rec, schema) {
-        undecodable += 1;
-        first_bad.get_or_insert(format!("LSN {lsn}: {e}"));
+      match crate::codec::decode(rec, schema) {
+        Ok(_) => {}
+        Err(Error::Unsupported(m)) => {
+          newer.get_or_insert(format!("LSN {lsn}: {m}"));
+        }
+        Err(e) => {
+          undecodable += 1;
+          first_bad.get_or_insert(format!("LSN {lsn}: {e}"));
+        }
       }
       Ok(())
     });
@@ -441,6 +449,13 @@ fn check_log(
     }
   };
   c.log_records = ins.records_visited;
+  if let Some(m) = newer {
+    c.problems.push(format!(
+      "the write-ahead log holds a record of a newer format ({m}); this \
+       version refuses to open the collection (nothing is damaged: open it \
+       with the newer muninn)"
+    ));
+  }
   if let Some(first) = first_bad {
     c.problems.push(format!(
       "{undecodable} log record(s) cannot be decoded, so opening fails; the \
@@ -463,7 +478,10 @@ fn check_log(
       scan_start - 1
     ));
   }
-  let below_checkpoint = ins.cut.is_some() && last < cp;
+  // As `Core::open`, judged by where the records found end (`end_lsn`
+  // there, `last_lsn` here), not by `last`, which never falls below the
+  // checkpoint.
+  let below_checkpoint = ins.cut.is_some() && ins.last_lsn < cp;
   let file = |p: &Path| {
     p.file_name()
       .map_or_else(String::new, |n| n.to_string_lossy().into_owned())

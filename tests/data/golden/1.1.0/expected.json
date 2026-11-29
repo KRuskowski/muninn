@@ -653,62 +653,62 @@
           "hits": [
             {
               "id": "art-238",
-              "score": 3.7644619941711426,
-              "text_score": 3.7644619941711426,
+              "score": 3.7801883220672607,
+              "text_score": 3.7801883220672607,
               "vector_score": null
             },
             {
               "id": "art-68",
-              "score": 3.733713150024414,
-              "text_score": 3.733713150024414,
+              "score": 3.7482144832611084,
+              "text_score": 3.7482144832611084,
               "vector_score": null
             },
             {
               "id": "art-235",
-              "score": 3.733713150024414,
-              "text_score": 3.733713150024414,
+              "score": 3.7482144832611084,
+              "text_score": 3.7482144832611084,
               "vector_score": null
             },
             {
               "id": "art-48",
-              "score": 3.6015586853027344,
-              "text_score": 3.6015586853027344,
+              "score": 3.590627670288086,
+              "text_score": 3.590627670288086,
               "vector_score": null
             },
             {
               "id": "art-63",
-              "score": 3.6015586853027344,
-              "text_score": 3.6015586853027344,
+              "score": 3.590627670288086,
+              "text_score": 3.590627670288086,
               "vector_score": null
             },
             {
               "id": "art-103",
-              "score": 3.5668461322784424,
-              "text_score": 3.5668461322784424,
+              "score": 3.553086280822754,
+              "text_score": 3.553086280822754,
               "vector_score": null
             },
             {
               "id": "art-49",
-              "score": 3.4731645584106445,
-              "text_score": 3.4731645584106445,
+              "score": 3.487600088119507,
+              "text_score": 3.487600088119507,
               "vector_score": null
             },
             {
               "id": "art-138",
-              "score": 3.4731645584106445,
-              "text_score": 3.4731645584106445,
+              "score": 3.487600088119507,
+              "text_score": 3.487600088119507,
               "vector_score": null
             },
             {
               "id": "art-188",
-              "score": 3.4731645584106445,
-              "text_score": 3.4731645584106445,
+              "score": 3.487600088119507,
+              "text_score": 3.487600088119507,
               "vector_score": null
             },
             {
               "id": "art-357",
-              "score": 3.4731645584106445,
-              "text_score": 3.4731645584106445,
+              "score": 3.487600088119507,
+              "text_score": 3.487600088119507,
               "vector_score": null
             }
           ],
@@ -722,62 +722,62 @@
           "hits": [
             {
               "id": "art-175",
-              "score": 3.4836792945861816,
-              "text_score": 3.4836792945861816,
+              "score": 3.499329090118408,
+              "text_score": 3.499329090118408,
               "vector_score": null
             },
             {
               "id": "art-97",
-              "score": 3.214108943939209,
-              "text_score": 3.214108943939209,
+              "score": 3.2284793853759766,
+              "text_score": 3.2284793853759766,
               "vector_score": null
             },
             {
               "id": "art-149",
-              "score": 3.214108943939209,
-              "text_score": 3.214108943939209,
+              "score": 3.2284793853759766,
+              "text_score": 3.2284793853759766,
               "vector_score": null
             },
             {
               "id": "art-86",
-              "score": 2.759643793106079,
-              "text_score": 2.759643793106079,
+              "score": 2.7721824645996094,
+              "text_score": 2.7721824645996094,
               "vector_score": null
             },
             {
               "id": "art-134",
-              "score": 2.759643793106079,
-              "text_score": 2.759643793106079,
+              "score": 2.7721824645996094,
+              "text_score": 2.7721824645996094,
               "vector_score": null
             },
             {
               "id": "art-186",
-              "score": 2.759643793106079,
-              "text_score": 2.759643793106079,
+              "score": 2.7721824645996094,
+              "text_score": 2.7721824645996094,
               "vector_score": null
             },
             {
               "id": "art-196",
-              "score": 2.759643793106079,
-              "text_score": 2.759643793106079,
+              "score": 2.7721824645996094,
+              "text_score": 2.7721824645996094,
               "vector_score": null
             },
             {
               "id": "art-217",
-              "score": 2.759643793106079,
-              "text_score": 2.759643793106079,
+              "score": 2.7721824645996094,
+              "text_score": 2.7721824645996094,
               "vector_score": null
             },
             {
               "id": "art-219",
-              "score": 2.759643793106079,
-              "text_score": 2.759643793106079,
+              "score": 2.7721824645996094,
+              "text_score": 2.7721824645996094,
               "vector_score": null
             },
             {
               "id": "art-269",
-              "score": 2.759643793106079,
-              "text_score": 2.759643793106079,
+              "score": 2.7721824645996094,
+              "text_score": 2.7721824645996094,
               "vector_score": null
             }
           ],
@@ -791,62 +791,62 @@
           "hits": [
             {
               "id": "art-84",
-              "score": 5.447334289550781,
-              "text_score": 5.447334289550781,
+              "score": 5.3927717208862305,
+              "text_score": 5.3927717208862305,
               "vector_score": null
             },
             {
               "id": "art-121",
-              "score": 4.836977958679199,
-              "text_score": 4.836977958679199,
+              "score": 4.75660514831543,
+              "text_score": 4.75660514831543,
               "vector_score": null
             },
             {
               "id": "art-317",
-              "score": 4.678623676300049,
-              "text_score": 4.678623676300049,
+              "score": 4.692262649536133,
+              "text_score": 4.692262649536133,
               "vector_score": null
             },
             {
               "id": "art-319",
-              "score": 4.45889139175415,
-              "text_score": 4.45889139175415,
-              "vector_score": null
-            },
-            {
-              "id": "art-283",
-              "score": 4.326483249664307,
-              "text_score": 4.326483249664307,
+              "score": 4.468184471130371,
+              "text_score": 4.468184471130371,
               "vector_score": null
             },
             {
               "id": "art-240",
-              "score": 4.306830406188965,
-              "text_score": 4.306830406188965,
+              "score": 4.313971042633057,
+              "text_score": 4.313971042633057,
+              "vector_score": null
+            },
+            {
+              "id": "art-283",
+              "score": 4.311346054077148,
+              "text_score": 4.311346054077148,
               "vector_score": null
             },
             {
               "id": "art-145",
-              "score": 3.95004940032959,
-              "text_score": 3.95004940032959,
+              "score": 3.9370405673980713,
+              "text_score": 3.9370405673980713,
               "vector_score": null
             },
             {
               "id": "art-51",
-              "score": 3.8966026306152344,
-              "text_score": 3.8966026306152344,
+              "score": 3.910248279571533,
+              "text_score": 3.910248279571533,
               "vector_score": null
             },
             {
               "id": "art-57",
-              "score": 3.881340742111206,
-              "text_score": 3.881340742111206,
+              "score": 3.788007974624634,
+              "text_score": 3.788007974624634,
               "vector_score": null
             },
             {
               "id": "art-127",
-              "score": 3.772284507751465,
-              "text_score": 3.772284507751465,
+              "score": 3.759979248046875,
+              "text_score": 3.759979248046875,
               "vector_score": null
             }
           ],
@@ -986,62 +986,62 @@
           "hits": [
             {
               "id": "art-389",
-              "score": 3.7934155464172363,
-              "text_score": 3.7934155464172363,
+              "score": 3.8102211952209473,
+              "text_score": 3.8102211952209473,
               "vector_score": null
             },
             {
               "id": "art-88",
-              "score": 3.3623526096343994,
-              "text_score": 3.3623526096343994,
+              "score": 3.3767600059509277,
+              "text_score": 3.3767600059509277,
               "vector_score": null
             },
             {
               "id": "art-127",
-              "score": 3.3623526096343994,
-              "text_score": 3.3623526096343994,
+              "score": 3.3767600059509277,
+              "text_score": 3.3767600059509277,
               "vector_score": null
             },
             {
               "id": "art-139",
-              "score": 3.3623526096343994,
-              "text_score": 3.3623526096343994,
+              "score": 3.3767600059509277,
+              "text_score": 3.3767600059509277,
               "vector_score": null
             },
             {
               "id": "art-251",
-              "score": 3.3623526096343994,
-              "text_score": 3.3623526096343994,
+              "score": 3.3767600059509277,
+              "text_score": 3.3767600059509277,
               "vector_score": null
             },
             {
               "id": "art-69",
-              "score": 3.168706178665161,
-              "text_score": 3.168706178665161,
+              "score": 3.183065176010132,
+              "text_score": 3.183065176010132,
               "vector_score": null
             },
             {
               "id": "art-346",
-              "score": 3.168706178665161,
-              "text_score": 3.168706178665161,
+              "score": 3.183065176010132,
+              "text_score": 3.183065176010132,
               "vector_score": null
             },
             {
               "id": "art-142",
-              "score": 2.8869261741638184,
-              "text_score": 2.8869261741638184,
+              "score": 2.899505853652954,
+              "text_score": 2.899505853652954,
               "vector_score": null
             },
             {
               "id": "art-222",
-              "score": 2.8869261741638184,
-              "text_score": 2.8869261741638184,
+              "score": 2.899505853652954,
+              "text_score": 2.899505853652954,
               "vector_score": null
             },
             {
               "id": "art-258",
-              "score": 2.8869261741638184,
-              "text_score": 2.8869261741638184,
+              "score": 2.899505853652954,
+              "text_score": 2.899505853652954,
               "vector_score": null
             }
           ],
@@ -1077,7 +1077,7 @@
                 "year": 2013
               },
               "score": 0.02964426949620247,
-              "text_score": 3.3107564449310303,
+              "text_score": 3.325150966644287,
               "vector_score": 0.4976288080215454
             },
             {
@@ -1093,7 +1093,7 @@
                 "year": 2012
               },
               "score": 0.02560386434197426,
-              "text_score": 2.842625617980957,
+              "text_score": 2.8551909923553467,
               "vector_score": 0.47312313318252563
             },
             {
@@ -1111,8 +1111,8 @@
                 ],
                 "year": 2023
               },
-              "score": 0.02426900528371334,
-              "text_score": 3.3107564449310303,
+              "score": 0.024393849074840546,
+              "text_score": 3.325150966644287,
               "vector_score": 0.36026686429977417
             },
             {
@@ -1128,7 +1128,7 @@
                 "year": 2009
               },
               "score": 0.02408602088689804,
-              "text_score": 2.842625617980957,
+              "text_score": 2.8551909923553467,
               "vector_score": 0.4191584587097168
             },
             {
@@ -1146,7 +1146,7 @@
                 "year": 2010
               },
               "score": 0.023823028430342674,
-              "text_score": 2.842625617980957,
+              "text_score": 2.8551909923553467,
               "vector_score": 0.3917210102081299
             },
             {
@@ -1162,7 +1162,7 @@
                 "year": 2014
               },
               "score": 0.02210884355008602,
-              "text_score": 2.842625617980957,
+              "text_score": 2.8551909923553467,
               "vector_score": 0.38670647144317627
             },
             {
@@ -1199,7 +1199,7 @@
                 "year": 2018
               },
               "score": 0.016393441706895828,
-              "text_score": 4.282011032104492,
+              "text_score": 4.296723365783691,
               "vector_score": null
             },
             {
@@ -1215,7 +1215,7 @@
                 "year": 2007
               },
               "score": 0.016129031777381897,
-              "text_score": 4.20688533782959,
+              "text_score": 4.219093322753906,
               "vector_score": null
             },
             {
@@ -1272,14 +1272,14 @@
             },
             {
               "id": "art-216",
-              "score": 0.6046117544174194,
-              "text_score": 1.8340380191802979,
+              "score": 0.6030580997467041,
+              "text_score": 1.8216428756713867,
               "vector_score": 0.47136276960372925
             },
             {
               "id": "art-102",
-              "score": 0.5622084140777588,
-              "text_score": 2.4261043071746826,
+              "score": 0.5649192333221436,
+              "text_score": 2.43853497505188,
               "vector_score": 0.39153748750686646
             },
             {
@@ -1296,8 +1296,8 @@
             },
             {
               "id": "art-171",
-              "score": 0.4369864761829376,
-              "text_score": 1.9786231517791748,
+              "score": 0.43744730949401855,
+              "text_score": 1.9788672924041748,
               "vector_score": 0.35486316680908203
             },
             {
@@ -1314,8 +1314,8 @@
             },
             {
               "id": "art-45",
-              "score": 0.34031054377555847,
-              "text_score": 2.1765410900115967,
+              "score": 0.3425644636154175,
+              "text_score": 2.187567949295044,
               "vector_score": 0.27729129791259766
             },
             {
@@ -1540,17 +1540,17 @@
         }
       },
       "stats": {
-        "deleted_docs": 37,
-        "live_docs": 378,
-        "memtable_docs": 55,
+        "deleted_docs": 41,
+        "live_docs": 379,
+        "memtable_docs": 60,
         "segments": [
           {
-            "deleted": 29,
+            "deleted": 30,
             "docs": 200,
             "vector_index": "hnsw"
           },
           {
-            "deleted": 7,
+            "deleted": 8,
             "docs": 160,
             "vector_index": "hnsw"
           }
@@ -4369,12 +4369,12 @@
         "vector": null
       },
       "stats": {
-        "deleted_docs": 11,
-        "live_docs": 164,
+        "deleted_docs": 12,
+        "live_docs": 163,
         "memtable_docs": 25,
         "segments": [
           {
-            "deleted": 4,
+            "deleted": 5,
             "docs": 150,
             "vector_index": "none"
           }
@@ -4939,6 +4939,15 @@
               "vector_score": -3.79296875
             },
             {
+              "id": 230,
+              "payload": {
+                "n": 230
+              },
+              "score": -3.8583984375,
+              "text_score": null,
+              "vector_score": -3.8583984375
+            },
+            {
               "id": 196,
               "payload": {
                 "n": 196
@@ -5009,15 +5018,6 @@
               "score": -5.333984375,
               "text_score": null,
               "vector_score": -5.333984375
-            },
-            {
-              "id": 179,
-              "payload": {
-                "n": 179
-              },
-              "score": -5.4833984375,
-              "text_score": null,
-              "vector_score": -5.4833984375
             }
           ],
           "query": {
@@ -5053,6 +5053,12 @@
               "score": -3.79296875,
               "text_score": null,
               "vector_score": -3.79296875
+            },
+            {
+              "id": 230,
+              "score": -3.8583984375,
+              "text_score": null,
+              "vector_score": -3.8583984375
             },
             {
               "id": 196,
@@ -5101,12 +5107,6 @@
               "score": -5.333984375,
               "text_score": null,
               "vector_score": -5.333984375
-            },
-            {
-              "id": 179,
-              "score": -5.4833984375,
-              "text_score": null,
-              "vector_score": -5.4833984375
             }
           ],
           "query": {
@@ -5165,12 +5165,6 @@
               "vector_score": -4.0361328125
             },
             {
-              "id": 228,
-              "score": -4.181640625,
-              "text_score": null,
-              "vector_score": -4.181640625
-            },
-            {
               "id": 204,
               "score": -4.2607421875,
               "text_score": null,
@@ -5193,6 +5187,12 @@
               "score": -4.755859375,
               "text_score": null,
               "vector_score": -4.755859375
+            },
+            {
+              "id": 63,
+              "score": -4.7998046875,
+              "text_score": null,
+              "vector_score": -4.7998046875
             }
           ],
           "query": {
@@ -5254,12 +5254,6 @@
               "vector_score": -4.0361328125
             },
             {
-              "id": 228,
-              "score": -4.181640625,
-              "text_score": null,
-              "vector_score": -4.181640625
-            },
-            {
               "id": 204,
               "score": -4.2607421875,
               "text_score": null,
@@ -5282,6 +5276,12 @@
               "score": -4.755859375,
               "text_score": null,
               "vector_score": -4.755859375
+            },
+            {
+              "id": 63,
+              "score": -4.7998046875,
+              "text_score": null,
+              "vector_score": -4.7998046875
             }
           ],
           "query": {
@@ -5340,10 +5340,22 @@
               "vector_score": -6.1669921875
             },
             {
+              "id": 229,
+              "score": -6.328125,
+              "text_score": null,
+              "vector_score": -6.328125
+            },
+            {
               "id": 2,
               "score": -6.375,
               "text_score": null,
               "vector_score": -6.375
+            },
+            {
+              "id": 226,
+              "score": -6.3955078125,
+              "text_score": null,
+              "vector_score": -6.3955078125
             },
             {
               "id": 198,
@@ -5356,18 +5368,6 @@
               "score": -6.8203125,
               "text_score": null,
               "vector_score": -6.8203125
-            },
-            {
-              "id": 129,
-              "score": -7.0029296875,
-              "text_score": null,
-              "vector_score": -7.0029296875
-            },
-            {
-              "id": 126,
-              "score": -7.1201171875,
-              "text_score": null,
-              "vector_score": -7.1201171875
             }
           ],
           "query": {
@@ -5429,10 +5429,22 @@
               "vector_score": -6.1669921875
             },
             {
+              "id": 229,
+              "score": -6.328125,
+              "text_score": null,
+              "vector_score": -6.328125
+            },
+            {
               "id": 2,
               "score": -6.375,
               "text_score": null,
               "vector_score": -6.375
+            },
+            {
+              "id": 226,
+              "score": -6.3955078125,
+              "text_score": null,
+              "vector_score": -6.3955078125
             },
             {
               "id": 198,
@@ -5445,18 +5457,6 @@
               "score": -6.8203125,
               "text_score": null,
               "vector_score": -6.8203125
-            },
-            {
-              "id": 129,
-              "score": -7.0029296875,
-              "text_score": null,
-              "vector_score": -7.0029296875
-            },
-            {
-              "id": 126,
-              "score": -7.1201171875,
-              "text_score": null,
-              "vector_score": -7.1201171875
             }
           ],
           "query": {
@@ -5605,17 +5605,17 @@
         }
       },
       "stats": {
-        "deleted_docs": 3,
+        "deleted_docs": 10,
         "live_docs": 227,
-        "memtable_docs": 40,
+        "memtable_docs": 47,
         "segments": [
           {
-            "deleted": 1,
+            "deleted": 2,
             "docs": 150,
             "vector_index": "hnsw"
           },
           {
-            "deleted": 1,
+            "deleted": 2,
             "docs": 40,
             "vector_index": "flat"
           }
@@ -5623,5 +5623,5 @@
       }
     }
   },
-  "written_by": "muninn-db 1.0.1"
+  "written_by": "muninn-db 1.0.2"
 }

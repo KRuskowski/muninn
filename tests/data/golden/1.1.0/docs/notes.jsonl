@@ -1,7 +1,7 @@
 {"doc":null,"id":"note-0"}
 {"doc":null,"id":1}
 {"doc":null,"id":2}
-{"doc":{"payload":{"even":false,"n":3},"text":{"body":"muninn café winter saga iron fast flying ice river über","title":"flying winter"},"vector_f32le":null},"id":3}
+{"doc":null,"id":3}
 {"doc":{"payload":{"even":true,"n":4},"text":{"body":"muninn café king wolf night tower harbor durable index eagle","title":"wolf and saga"},"vector_f32le":null},"id":4}
 {"doc":{"payload":{"even":false,"n":5},"text":{"body":"muninn wolf memory café café quickly searched raven night flying river queen river","title":"index"},"vector_f32le":null},"id":5}
 {"doc":{"payload":{"even":true,"n":6},"text":{"body":"muninn iron über song quickly","title":"данные"},"vector_f32le":null},"id":6}

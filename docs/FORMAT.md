@@ -266,7 +266,7 @@ stored  = nfields:varint  nfields × { field:varint  len:varint  bytes[len] (UTF
 
 Format 2 exists only for op 3 (`Collection::write` with both deletes and upserts); ops 1 and 2 are always written as format 1, so a log without combined writes is unchanged from releases that knew only format 1, and a log with one is refused by them as newer data. Ops 1 and 2 under format 2, or op 3 under format 1, are `Error::Corrupt`. The bytes of a format 2 record are pinned by the unit test `write_record_bytes_are_frozen` in `codec.rs`.
 
-A format byte above 2 is `Error::Unsupported` (a record from a newer muninn; it aborts the open without changing the log). Any other format byte or op is `Error::Corrupt`.
+A format byte above 2 is `Error::Unsupported` (a record from a newer muninn; it aborts the open without changing the log, and from 1.1 on, when the open would delete leftover files first, the log is checked for such records before anything is deleted). Any other format byte or op is `Error::Corrupt`. `muninn check` reports both the same way.
 
 ### Stored record (format 1)
 

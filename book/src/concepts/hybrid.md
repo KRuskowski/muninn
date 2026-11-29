@@ -31,9 +31,9 @@ Each side first retrieves its own candidates: by default `max(4 × k, 40)` docum
 - `vector_score` is the document's vector similarity if the vector side found it among its candidates, else empty (`null` in JSON).
 - `text_score` is its BM25 score if the keyword side found it, else empty.
 
-A filter applies to both sides, and `fields` limits the keyword side to some text fields. With several text fields a document scores its best field; `boost(field, weight)` multiplies one field's score first, so that a match in a title can count, say, four times as much as one in the body.
+A filter applies to both sides, and `fields` limits the keyword side to some text fields. With several text fields a document scores its best field; `boost(field, weight)` multiplies one field's score first, so that a match in a title can count, say, four times as much as one in the body. Weights are numbers above 0 and at most one million (`Query::MAX_BOOST`); a boost of a field the query does not search (left out by `fields`, or a query without text) is refused rather than ignored.
 
-**Fusing separate searches.** When the vectors and the text live in different collections (or databases), run a vector search on one and a keyword search on the other and combine them with `muninn::fuse(vector_hits, text_hits, fusion, k)`: the same fusion a hybrid query uses, on the hits as the searches returned them.
+**Fusing separate searches.** When the vectors and the text live in different collections (or databases), run a vector search on one and a keyword search on the other and combine them with `fusion.fuse(vector_hits, text_hits, k)` (for example `Fusion::default().fuse(...)`): the fusion a hybrid query uses, applied to the hits as the searches returned them. Hits are matched by id, so the same id in both lists is one document. To fuse the same candidates a hybrid query would, search each side for `Query::hybrid_candidates(k)` hits (`max(4 × k, 40)`); documents and scores then come out as from a hybrid query, except that documents with exactly equal fused scores come in the order they first appear in the lists (the vector list first) rather than in write order.
 
 ## Tips
 

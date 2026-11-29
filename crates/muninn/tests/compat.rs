@@ -442,6 +442,37 @@ fn the_newest_golden_directory_covers_every_layout() {
       .as_array()
       .is_some_and(|r| r.iter().any(|x| x.as_u64() == Some(2)))
   });
+  // ... also in a collection with vectors (records with vector bytes).
+  let collection_of = |f: &Value| {
+    f["path"]
+      .as_str()
+      .unwrap()
+      .split('/')
+      .nth(1)
+      .unwrap()
+      .to_string()
+  };
+  let with_vectors: BTreeSet<String> = of("manifest")
+    .iter()
+    .filter(|f| {
+      f["facts"]["roles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r == "vectors")
+    })
+    .map(|f| collection_of(f))
+    .collect();
+  has(
+    "wal",
+    "with format 2 records of a vector collection",
+    &|f| {
+      with_vectors.contains(&collection_of(f))
+        && f["facts"]["record_formats"]
+          .as_array()
+          .is_some_and(|r| r.iter().any(|x| x.as_u64() == Some(2)))
+    },
+  );
   let roles: BTreeSet<String> = of("manifest")
     .iter()
     .flat_map(|f| f["facts"]["roles"].as_array().unwrap().iter())
@@ -545,6 +576,57 @@ fn data_from_a_newer_version_is_refused_and_left_alone() {
     for (f, b) in &before {
       assert!(&after[f] == b, "{target}: {f} was changed");
     }
+  }
+}
+
+/// A log record of a newer format (here a crafted format 3) refuses the
+/// collection before any clean-up runs: the files a crashed flush left
+/// uncommitted and the temporary files gc would delete stay, and the
+/// directory is byte for byte as before. Before, opening deleted those
+/// leftovers first and only then refused the log.
+#[test]
+fn a_newer_log_record_is_refused_before_any_clean_up() {
+  let dir = TestDir::new("newer-record");
+  let opts = Options::default().auto_compact(false);
+  {
+    let db = Database::open(dir.path(), opts.clone()).unwrap();
+    let c = db.create_collection("c", Schema::text(["body"])).unwrap();
+    c.upsert(&[Document::new(1u64).text("body", "flushed")])
+      .unwrap();
+    c.flush().unwrap();
+    c.upsert(&[Document::new(2u64).text("body", "logged")])
+      .unwrap();
+  }
+  let cdir = dir.path().join("collections").join("c");
+  // A record from a newer muninn at the end of the log.
+  let (wal, _) = muninn::store::Wal::recover(
+    &cdir.join("wal"),
+    muninn::store::WalOptions::default(),
+    1,
+    |_, _| Ok(()),
+  )
+  .unwrap();
+  wal.append(&[3, 1, 0]).unwrap();
+  wal.close().unwrap();
+  // What a crash leaves: an uncommitted segment file (an id at or above
+  // the manifest's next one) and a temporary file of a dead process.
+  std::fs::write(cdir.join("seg-0000000009.docs"), b"uncommitted").unwrap();
+  std::fs::write(cdir.join("seg-0000000001.docs.4242.0.tmp"), b"temp").unwrap();
+  let before = snapshot(&cdir);
+  {
+    let db = Database::open(dir.path(), opts.clone()).unwrap();
+    let err = db.collection("c").unwrap_err();
+    assert!(matches!(err, Error::Unsupported(_)), "{err:?}");
+    assert!(err.to_string().contains("newer"), "{err}");
+  }
+  let after = snapshot(&cdir);
+  assert_eq!(
+    after.keys().collect::<Vec<_>>(),
+    before.keys().collect::<Vec<_>>(),
+    "files were added or removed"
+  );
+  for (f, b) in &before {
+    assert!(&after[f] == b, "{f} was changed");
   }
 }
 
