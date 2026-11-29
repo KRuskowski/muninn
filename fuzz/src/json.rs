@@ -7,7 +7,7 @@ use muninn_core::{BitSet, Region};
 use muninn_filter::{FieldType, Filter, FrozenIndex, MemIndex, Schema};
 use serde_json::{Value, json};
 
-use crate::util::scratch_dir;
+use crate::util::{interrupted, ok, scratch_dir};
 
 /// The filter schema the fuzzed filters are checked and evaluated
 /// against: short names of every type, so mutated filters hit them.
@@ -128,7 +128,8 @@ pub fn filter_json(data: &[u8]) {
 fn database() -> &'static Database {
   static D: OnceLock<Database> = OnceLock::new();
   D.get_or_init(|| {
-    Database::open(scratch_dir("schema"), crate::engine::options()).unwrap()
+    let dir = scratch_dir("schema");
+    ok(|| Database::open(&dir, crate::engine::options()))
   })
 }
 
@@ -159,10 +160,14 @@ pub fn schema_json(data: &[u8]) {
     return;
   }
   let db = database();
+  // A drop cut short by an interrupted system call may have left it.
+  let _ = db.drop_collection("s");
   let Ok(c) = db.create_collection("s", s.clone()) else {
     return;
   };
   crate::engine::exercise(&c, true);
   drop(c);
-  db.drop_collection("s").unwrap();
+  if let Err(e) = db.drop_collection("s") {
+    assert!(interrupted(&e), "dropping the collection: {e}");
+  }
 }

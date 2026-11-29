@@ -20,7 +20,7 @@ use muninn_server::{AppState, ServerConfig};
 use tower::ServiceExt;
 
 use crate::engine::{collections, doc, options};
-use crate::util::scratch_dir;
+use crate::util::{interrupted, ok, scratch_dir};
 
 struct Env {
   rt: tokio::runtime::Runtime,
@@ -32,9 +32,9 @@ fn env() -> &'static Env {
   static E: OnceLock<Env> = OnceLock::new();
   E.get_or_init(|| {
     let dir = scratch_dir("server");
-    let db = Arc::new(Database::open(&dir, options()).unwrap());
+    let db = Arc::new(ok(|| Database::open(&dir, options())));
     for (name, schema, string_ids) in collections() {
-      let c = db.create_collection(name, schema.clone()).unwrap();
+      let c = ok(|| db.create_collection(name, schema.clone()));
       let docs: Vec<_> = (0..30u64)
         .map(|i| {
           let id = if string_ids {
@@ -45,9 +45,9 @@ fn env() -> &'static Env {
           doc(&schema, id, i)
         })
         .collect();
-      c.upsert(&docs[..20]).unwrap();
-      c.flush().unwrap();
-      c.upsert(&docs[20..]).unwrap();
+      ok(|| c.upsert(&docs[..20]));
+      ok(|| c.flush());
+      ok(|| c.upsert(&docs[20..]));
     }
     let app = muninn_server::router(AppState::new(
       db.clone(),
@@ -106,8 +106,11 @@ fn call(method: &str, uri: &str, ct: &str, body: Body) -> (StatusCode, Bytes) {
 }
 
 fn check(what: &str, status: StatusCode, body: &Bytes) {
+  // An interrupted system call (libFuzzer's alarm signal) is a server-side
+  // I/O error, the environment rather than the request.
+  let eintr = String::from_utf8_lossy(body).contains("os error 4");
   assert!(
-    status != StatusCode::INTERNAL_SERVER_ERROR,
+    status != StatusCode::INTERNAL_SERVER_ERROR || eintr,
     "{what}: 500 for a client request: {}",
     String::from_utf8_lossy(body)
   );
@@ -150,7 +153,10 @@ pub fn server(data: &[u8]) {
   let write = |method: &str, path: &str, ct: &str| {
     let e = env();
     let _ = e.db.drop_collection(SCRATCH);
-    e.db.create_collection(SCRATCH, schema.clone()).unwrap();
+    if let Err(e) = e.db.create_collection(SCRATCH, schema.clone()) {
+      assert!(interrupted(&e), "creating the scratch collection: {e}");
+      return;
+    }
     let uri = format!("/v1/collections/{SCRATCH}/{path}");
     let (s, b) = call(method, &uri, ct, chunked(body, frame));
     check(path, s, &b);
