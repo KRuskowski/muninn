@@ -2159,11 +2159,15 @@ impl Collection {
   ///
   /// The scan reads one consistent snapshot, taken now: no write is seen
   /// in part, and writes made while it runs are not seen. Documents are
-  /// read as the iterator advances, a few at a time, so memory stays
-  /// small however large the collection is, and writers are never held
-  /// up for longer than it takes to copy a few documents. The snapshot
-  /// keeps the files it needs until the `Scan` is dropped (like a
-  /// running search), so drop scans you no longer read.
+  /// read as the iterator advances, a few at a time, so the documents
+  /// held in memory stay few however large the collection is. Writers
+  /// are held up at most for copying a few documents, and with a filter
+  /// once per in-memory part for evaluating the filter on it (under the
+  /// same lock a search takes). The snapshot keeps what it needs until
+  /// the `Scan` is dropped (like a running search): the files of its
+  /// segments, and its in-memory parts (recent writes, at most a few
+  /// memtables) even after they were flushed. Drop scans you no longer
+  /// read.
   ///
   /// ```no_run
   /// # fn f(c: &muninn::Collection) -> muninn::Result<()> {
@@ -2183,11 +2187,15 @@ impl Collection {
   /// after the cursor's position are returned, those before it are not.
   /// A document written again (replaced) since the cursor was made is
   /// returned again at its new position, a deleted one is not returned.
-  /// After background merging reorganised the part of the collection the
-  /// cursor points into (or after the collection was reopened, for a
-  /// position among unflushed writes), the scan continues a little
-  /// earlier, so a few documents may come a second time; none is ever
-  /// skipped. A cursor only makes sense for the collection that made it.
+  /// No document is ever skipped. But after a merge (background merging,
+  /// or [`Collection::compact`]) of the part of the collection the cursor
+  /// points into, or after the collection was reopened for a position
+  /// among unflushed writes, the scan restarts at the beginning of the
+  /// merged part: documents may come again, up to the whole merged part,
+  /// and after `compact()` possibly the whole collection. Callers that
+  /// must not see a document twice deduplicate by id, or hold one
+  /// [`crate::Scan`] (one snapshot) instead of resuming. A cursor only
+  /// makes sense for the collection that made it.
   pub fn scan_from(
     &self,
     filter: Option<&crate::Filter>,

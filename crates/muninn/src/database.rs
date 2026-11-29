@@ -109,9 +109,12 @@ impl Database {
   ///
   /// The only file this may create is an empty lock file in a database
   /// directory that has none yet (a backup or a restored copy that no
-  /// writer has opened). Where the directory is read-only and the lock
-  /// file is missing, the database is opened without a lock: no writer
-  /// can open a read-only directory, so there is nothing to exclude.
+  /// writer has opened). Where this process cannot write the directory
+  /// and the lock file is missing (a backup made before muninn 1.1 on
+  /// read-only storage, say), the database is opened without a lock. That
+  /// keeps writers out only as far as nobody can write the directory; if
+  /// another user can, a writer could open it meanwhile, and this reader
+  /// keeps seeing the state it opened (nothing is damaged).
   ///
   /// The database reflects what was on disk when it was opened: every
   /// acknowledged write of earlier writers, replayed from their logs.

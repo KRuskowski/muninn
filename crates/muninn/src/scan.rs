@@ -36,7 +36,8 @@
 //! order and merges only join neighbours, so the docs at or after the
 //! cursor are all in the last source whose boundary is at or below `lo`,
 //! or later; the scan restarts at the beginning of that source. Documents
-//! of that source before the old position come again, none are skipped.
+//! of that source before the old position come again (after a full
+//! compaction that can be the whole collection), none are skipped.
 //! A segment written before muninn 1.1 has no recorded boundary; it counts
 //! as starting where the nearest earlier source with one starts (or at
 //! the very beginning), which again only repeats documents.

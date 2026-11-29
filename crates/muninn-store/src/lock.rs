@@ -13,9 +13,14 @@
 //! ([`DirLock::acquire_shared`]): any number of them at once, but never
 //! together with the writer. A shared lock never writes the lock file. A
 //! directory without one (a backup or a restored copy made before muninn
-//! 1.1) gets an empty one; where the directory is read-only and that is
-//! impossible, the reader goes without a lock, which is safe because no
-//! writer can work in a read-only directory either.
+//! 1.1) gets an empty one. Where the reader cannot create it (a read-only
+//! file system, a folder this user may not write, a sandbox), the reader
+//! goes without a lock. That only excludes writers when nobody else can
+//! write the folder either; on a folder another user (a service, say)
+//! may write, a writer could then open the database beside the reader,
+//! which would keep reading the state it opened (nothing is damaged, but
+//! the reader does not see the writer's changes). Backups and restores
+//! from 1.1 on carry their lock files, so this only concerns older ones.
 //!
 //! # Waiting for a turn
 //!
@@ -31,6 +36,15 @@
 //! few milliseconds until their time runs out. A missing turnstile is
 //! created like the lock file; a reader in a read-only directory without
 //! one goes without it.
+//!
+//! The price of fairness: while a writer waits, new readers cannot get in
+//! either, even when that writer can never win (readers that keep the
+//! database open longer than the writer waits). They wait up to their
+//! own timeout (at least a moment) and then fail with "about to be opened
+//! for writing", until the writer gets the lock or gives up. The waiting
+//! writer may be another process or another `DirLock` in this one.
+//! `muninn check` and offline backups pass the turnstile like readers
+//! ([`DirLock::acquire_shared_existing`]).
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Seek, SeekFrom, Write};
@@ -127,12 +141,18 @@ fn waited(wait: Duration) -> String {
 }
 
 /// Sleeps before the next attempt: a little longer each time, at most
-/// [`MAX_POLL`], never past `deadline`.
-fn pause(attempt: &mut u32, deadline: Instant) {
+/// [`MAX_POLL`], never past `deadline` (`None`: no deadline).
+fn pause(attempt: &mut u32, deadline: Option<Instant>) {
   let d = Duration::from_micros(250 << (*attempt).min(6)).min(MAX_POLL);
   *attempt += 1;
-  let left = deadline.saturating_duration_since(Instant::now());
+  let left =
+    deadline.map_or(d, |t| t.saturating_duration_since(Instant::now()));
   std::thread::sleep(d.min(left));
+}
+
+/// Whether `deadline` (`None`: never) has passed.
+fn passed(deadline: Option<Instant>) -> bool {
+  deadline.is_some_and(|t| Instant::now() >= t)
 }
 
 impl DirLock {
@@ -149,7 +169,9 @@ impl DirLock {
 
   /// Like [`DirLock::acquire`], but waits up to `wait` for the directory
   /// to become free, taking its turn ahead of readers that arrive later
-  /// (see the module docs). Zero waits not at all.
+  /// (see the module docs). Zero waits not at all; a wait too long to
+  /// represent (`Duration::MAX`) waits for as long as it takes. While it
+  /// waits, new readers wait too.
   pub fn acquire_waiting(dir: &Path, wait: Duration) -> Result<DirLock> {
     let path = dir.join(LOCK_FILE);
     let open_rw = |p: &Path| {
@@ -164,7 +186,8 @@ impl DirLock {
     let mut file = open_rw(&path)?;
     let turn_path = dir.join(TURN_FILE);
     let turn = open_rw(&turn_path)?;
-    let deadline = Instant::now() + wait;
+    // Too far ahead to represent: no deadline.
+    let deadline = Instant::now().checked_add(wait);
     let mut have_turn = false;
     let mut attempt = 0;
     loop {
@@ -181,7 +204,11 @@ impl DirLock {
         Err(TryLockError::WouldBlock) => {}
         Err(TryLockError::Error(e)) => return Err(at(&path, e)),
       }
-      if Instant::now() >= deadline {
+      if passed(deadline) {
+        if have_turn {
+          // Explicitly: Windows may release a closed handle's locks late.
+          let _ = turn.unlock();
+        }
         // Readers hold the lock if a shared lock can be had now.
         let who = match file.try_lock_shared() {
           Ok(()) => {
@@ -197,6 +224,10 @@ impl DirLock {
         )));
       }
       pause(&mut attempt, deadline);
+    }
+    // Explicitly: Windows may release a closed handle's locks late.
+    if have_turn {
+      let _ = turn.unlock();
     }
     drop(turn);
     // Diagnostic only: record our pid for the error message above.
@@ -216,11 +247,11 @@ impl DirLock {
   /// holder lives. The lock file is never written.
   ///
   /// A missing lock file is created empty. If that is impossible because
-  /// the directory is read-only (a read-only file system, no write
-  /// permission, a sandbox), the lock is not taken at all
-  /// ([`DirLock::is_locked`] is false): no writer can open a read-only
-  /// directory, so readers need no protection there. A missing `dir` is
-  /// an I/O error of kind `NotFound` naming it.
+  /// this process may not write the directory (a read-only file system,
+  /// no write permission, a sandbox), the lock is not taken at all
+  /// ([`DirLock::is_locked`] is false). That excludes writers only as far
+  /// as nobody can write the directory; see the module docs. A missing
+  /// `dir` is an I/O error of kind `NotFound` naming it.
   ///
   /// When a writer has the directory, the error is an I/O error of kind
   /// [`std::io::ErrorKind::WouldBlock`] naming the directory and, on
@@ -230,30 +261,62 @@ impl DirLock {
   }
 
   /// Like [`DirLock::acquire_shared`], but waits up to `wait` for a
-  /// writer to close the directory. A writer that is already waiting for
-  /// its turn goes first (see the module docs).
+  /// writer to close the directory (`Duration::MAX`: as long as it
+  /// takes). A writer that is already waiting for its turn goes first
+  /// (see the module docs).
   pub fn acquire_shared_waiting(dir: &Path, wait: Duration) -> Result<DirLock> {
-    let path = dir.join(LOCK_FILE);
     if !dir.is_dir() {
       return Err(at(
         dir,
         std::io::Error::new(ErrorKind::NotFound, "no such directory"),
       ));
     }
-    let Some(file) = open_or_create_for_reading(&path)? else {
-      return Ok(DirLock {
-        _file: None,
-        path,
-        shared: true,
-      });
+    let lock = DirLock::shared(dir, wait, true)?;
+    Ok(lock.unwrap_or_else(|| DirLock {
+      _file: None,
+      path: dir.join(LOCK_FILE),
+      shared: true,
+    }))
+  }
+
+  /// Takes a shared lock on `dir` at once, like [`DirLock::acquire_shared`]
+  /// but without creating anything: `None` if there is no lock file (a
+  /// backup made before muninn 1.1, say). For tools that only read (the
+  /// integrity check, offline backups); they pass the turnstile like
+  /// readers, so they do not cut in front of a waiting writer.
+  pub fn acquire_shared_existing(dir: &Path) -> Result<Option<DirLock>> {
+    DirLock::shared(dir, Duration::ZERO, false)
+  }
+
+  /// The shared lock: `None` without a lock file (when `create` is false,
+  /// or it cannot be created in a read-only directory).
+  fn shared(
+    dir: &Path,
+    wait: Duration,
+    create: bool,
+  ) -> Result<Option<DirLock>> {
+    let path = dir.join(LOCK_FILE);
+    let open = |p: &Path| -> Result<Option<File>> {
+      if create {
+        return open_or_create_for_reading(p);
+      }
+      match File::open(p) {
+        Ok(f) => Ok(Some(f)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(at(p, e)),
+      }
+    };
+    let Some(file) = open(&path)? else {
+      return Ok(None);
     };
     let turn_path = dir.join(TURN_FILE);
-    let turn = open_or_create_for_reading(&turn_path)?;
+    let turn = open(&turn_path)?;
     let start = Instant::now();
-    let deadline = start + wait;
+    let deadline = start.checked_add(wait);
+    let grace_end = start + TURN_GRACE;
     let mut attempt = 0;
     loop {
-      let passed = match &turn {
+      let through = match &turn {
         None => true,
         Some(t) => match t.try_lock_shared() {
           Ok(()) => true,
@@ -261,37 +324,36 @@ impl DirLock {
           Err(TryLockError::Error(e)) => return Err(at(&turn_path, e)),
         },
       };
-      if passed {
+      if through {
         let got = file.try_lock_shared();
         if let Some(t) = &turn {
           let _ = t.unlock();
         }
         match got {
           Ok(()) => {
-            return Ok(DirLock {
+            return Ok(Some(DirLock {
               _file: Some(file),
               path,
               shared: true,
-            });
+            }));
           }
           Err(TryLockError::WouldBlock) => {}
           Err(TryLockError::Error(e)) => return Err(at(&path, e)),
         }
       }
-      let now = Instant::now();
       // A writer holding the turnstile only while it takes the lock is
       // done within moments; one that waits for readers to leave keeps
       // it.
-      let grace = !passed && now < start + TURN_GRACE;
-      if now >= deadline && !grace {
-        let why = if passed {
+      let grace = !through && Instant::now() < grace_end;
+      if passed(deadline) && !grace {
+        let why = if through {
           format!(
             "is already open for writing by another muninn instance{}",
             holder_pid(&path)
           )
         } else {
-          "is about to be opened for writing: another process is waiting \
-           for its turn"
+          "is about to be opened for writing: another opener (another \
+           process, or a Database in this one) is waiting for its turn"
             .to_string()
         };
         return Err(would_block(format!(
@@ -300,7 +362,7 @@ impl DirLock {
           waited(wait)
         )));
       }
-      pause(&mut attempt, deadline.max(start + TURN_GRACE));
+      pause(&mut attempt, deadline.map(|d| d.max(grace_end)));
     }
   }
 

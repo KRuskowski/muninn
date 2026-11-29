@@ -962,8 +962,13 @@ impl Collection {
   /// few hundred at a time without the GIL. With `cursor` (a scan's
   /// `cursor`), continues where that scan left off, on the current
   /// state: documents written after that position come, including ones
-  /// replaced since (again, with their new content); none is skipped,
-  /// though after background merging a few may come twice.
+  /// replaced since (again, with their new content). None is skipped,
+  /// but after a merge or `compact()` of the part the cursor points
+  /// into, documents may come again, up to the whole merged part (after
+  /// `compact()` possibly everything): deduplicate by id, or keep one
+  /// scan (one snapshot) instead of resuming, if repeats matter. A scan
+  /// keeps its snapshot (files and recent in-memory writes) until it
+  /// ends, is closed or is garbage-collected.
   #[pyo3(signature = (filter=None, *, cursor=None))]
   fn scan(
     &self,
@@ -994,9 +999,20 @@ impl Collection {
       inner: Mutex::new(Some(scan)),
       buf: Mutex::new(VecDeque::new()),
     });
-    let mut scans = self.st.scans.lock().unwrap_or_else(|e| e.into_inner());
-    scans.retain(|w| w.strong_count() > 0);
-    scans.push(Arc::downgrade(&st));
+    {
+      let mut scans = self.st.scans.lock().unwrap_or_else(|e| e.into_inner());
+      scans.retain(|w| w.strong_count() > 0);
+      scans.push(Arc::downgrade(&st));
+    }
+    // A close() on another thread between taking the engine scan (without
+    // the GIL) and registering it may already have released the
+    // registered scans: close() marks the database closed before it does,
+    // so this check after registering sees it, and the scan's snapshot
+    // (which keeps the directory locked) is released here instead.
+    if self.st.db.closed() {
+      st.release();
+      return Err(to_py(py, Failure::Closed));
+    }
     Ok(Scan { st })
   }
 

@@ -866,3 +866,42 @@ fn shared_locks_exclude_the_writer_but_not_each_other() {
   drop(b);
   DirLock::acquire(d.path()).unwrap();
 }
+
+/// "Wait as long as it takes": a wait too long to add to the clock means
+/// no deadline. Before, `Instant::now() + Duration::MAX` panicked even on
+/// a free directory.
+#[test]
+fn locks_wait_forever_without_overflowing() {
+  let d = TestDir::new("lock-max");
+  let w = DirLock::acquire_waiting(d.path(), std::time::Duration::MAX).unwrap();
+  drop(w);
+  let r = DirLock::acquire_shared_waiting(d.path(), std::time::Duration::MAX)
+    .unwrap();
+  assert!(r.is_shared());
+  // And it does wait: a writer behind this reader gets in once it closes.
+  let p = d.path().to_path_buf();
+  let t = std::thread::spawn(move || {
+    DirLock::acquire_waiting(&p, std::time::Duration::MAX).map(|_| ())
+  });
+  std::thread::sleep(std::time::Duration::from_millis(200));
+  assert!(!t.is_finished());
+  drop(r);
+  t.join().unwrap().unwrap();
+}
+
+/// `acquire_shared_existing` creates nothing: `None` without a lock file.
+#[test]
+fn existing_shared_locks_create_nothing() {
+  let d = TestDir::new("lock-existing");
+  assert!(
+    DirLock::acquire_shared_existing(d.path())
+      .unwrap()
+      .is_none()
+  );
+  assert!(!d.path().join("LOCK").exists());
+  assert!(!d.path().join("LOCK.turn").exists());
+  drop(DirLock::acquire(d.path()).unwrap());
+  let r = DirLock::acquire_shared_existing(d.path()).unwrap().unwrap();
+  assert!(r.is_shared() && r.is_locked());
+  assert!(DirLock::acquire(d.path()).is_err());
+}

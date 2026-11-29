@@ -154,7 +154,7 @@ for doc in docs.scan({"eq": {"lang": "en"}}):
   print(doc["id"], doc["text"])
 ```
 
-A scan reads one snapshot, taken when it starts: writes made while you iterate are not seen, and they are not held up either. Documents are fetched a few hundred at a time without the GIL, so memory stays small for any collection size. `scan.cursor` is a string marking where the scan got to; `docs.scan(cursor=...)` (in this process or a later one) continues there on the current state: documents written after that position come, including ones replaced since (again, with their new content), deleted ones do not; after background merging a few documents may come twice, none is skipped. `scan.close()` releases the snapshot early; closing the database releases every scan.
+A scan reads one snapshot, taken when it starts: writes made while you iterate are not seen, and they are not held up either. Documents are fetched a few hundred at a time without the GIL, so memory stays small for any collection size. `scan.cursor` is a string marking where the scan got to; `docs.scan(cursor=...)` (in this process or a later one) continues there on the current state: documents written after that position come, including ones replaced since (again, with their new content), deleted ones do not. None is skipped, but after a merge or `compact()` of the part the cursor points into, documents may come again, up to the whole merged part (after `compact()` possibly everything): deduplicate by id, or read one scan to the end, if repeats matter. `scan.close()` releases the snapshot early; closing the database releases every scan.
 
 ## Searching
 

@@ -74,7 +74,15 @@ pub struct Options {
   /// close the database before they fail with "already open". Waiting
   /// openers take turns: a writer that waits goes ahead of readers that
   /// arrive after it, so a stream of readers cannot keep it out (see
-  /// `DirLock` in `muninn-store`). Default zero: fail at once.
+  /// `DirLock` in `muninn-store`). Default zero: fail at once;
+  /// `Duration::MAX` waits for as long as it takes.
+  ///
+  /// The price of that fairness: while a writer waits, readers that want
+  /// to open the database wait too, even if the writer cannot get in
+  /// before its own timeout (the current readers hold on longer). They
+  /// fail with "about to be opened for writing" once their own wait runs
+  /// out, until the writer got in or gave up. Keep writer timeouts in
+  /// proportion to how long readers keep the database open.
   pub lock_timeout: Duration,
   /// Fault injection for crash tests. Not part of the stable API.
   #[doc(hidden)]

@@ -331,3 +331,38 @@ fn a_read_only_backup_is_refused_before_touching_the_target() {
     assert!(!target.exists());
   }
 }
+
+/// `check` passes the turnstile like a reader: while a writer waits for
+/// readers to close, check queues behind it instead of cutting in, and
+/// new readers are told that someone waits to open it for writing. Once
+/// the writer gave up, both get in again. Before, check took the lock
+/// file directly and got in while the writer waited.
+#[test]
+fn check_does_not_cut_in_front_of_a_waiting_writer() {
+  let dir = TestDir::new("ro-check-turn");
+  {
+    let db = Database::open(dir.path(), Options::default()).unwrap();
+    db.create_collection("c", schema()).unwrap();
+  }
+  let r = Database::open_read_only(dir.path(), Options::default()).unwrap();
+  let p = dir.path().to_path_buf();
+  let writer = std::thread::spawn(move || {
+    Database::open(
+      &p,
+      Options::default().lock_timeout(std::time::Duration::from_millis(1500)),
+    )
+    .map(|_| ())
+  });
+  std::thread::sleep(std::time::Duration::from_millis(300));
+  let e = muninn::check(dir.path()).unwrap_err();
+  assert!(would_block(&e), "{e:?}");
+  assert!(e.to_string().contains("about to be opened"), "{e}");
+  let e = Database::open_read_only(dir.path(), Options::default()).unwrap_err();
+  let msg = e.to_string();
+  assert!(msg.contains("about to be opened for writing"), "{msg}");
+  assert!(msg.contains("a Database in this one"), "{msg}");
+  // The writer cannot win while `r` stays open; it gives up.
+  assert!(would_block(&writer.join().unwrap().unwrap_err()));
+  assert!(muninn::check(dir.path()).unwrap().is_ok());
+  drop(r);
+}

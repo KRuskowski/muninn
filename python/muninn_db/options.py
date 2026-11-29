@@ -45,7 +45,8 @@ class Options:
     lock_timeout: Seconds `Database.open` waits for another process to
       close the database before it raises `DatabaseLockedError`
       (default 0: at once). Waiting is fair: a writer that waits goes
-      ahead of readers that arrive after it.
+      ahead of readers that arrive after it, and while it waits, new
+      readers wait (and may time out) behind it.
   """
 
   durability: Optional[str] = None

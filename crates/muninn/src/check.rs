@@ -14,14 +14,12 @@
 //! up, such as the partly written last log record a crash leaves).
 
 use std::collections::HashSet;
-use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 
 use muninn_core::container::Container;
 use muninn_core::{Error, Result};
 use muninn_store::{
-  KEEP_MANIFESTS, LOCK_FILE, MANIFEST_PREFIX, Manifest, map_file,
-  read_tombstones,
+  DirLock, KEEP_MANIFESTS, MANIFEST_PREFIX, Manifest, map_file, read_tombstones,
 };
 
 use crate::backup::{BACKUP_INFO, INCOMPLETE_MARKER};
@@ -160,27 +158,25 @@ pub fn check(dir: impl AsRef<Path>) -> Result<CheckReport> {
   Ok(r)
 }
 
-/// Takes the database lock shared, without creating or writing the lock
-/// file: readers ([`crate::Database::open_read_only`]) may keep the
-/// database open meanwhile, but nothing can open it for writing while it
-/// is checked. `None` if there is no lock file (a backup, say).
-pub(crate) fn lock(dir: &Path) -> Result<Option<File>> {
-  let f = match File::open(dir.join(LOCK_FILE)) {
-    Ok(f) => f,
-    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-    Err(e) => return Err(e.into()),
-  };
-  match f.try_lock_shared() {
-    Ok(()) => Ok(Some(f)),
-    Err(TryLockError::WouldBlock) => Err(Error::Io(std::io::Error::new(
-      std::io::ErrorKind::WouldBlock,
-      format!(
-        "{} is open for writing in a running muninn (server or command); \
-         stop it first, open it read-only, or check a backup of it",
-        dir.display()
-      ),
-    ))),
-    Err(TryLockError::Error(e)) => Err(e.into()),
+/// Takes the database lock shared, without creating or writing anything,
+/// passing the turnstile like a reader (so it does not cut in front of a
+/// writer waiting for its turn): readers
+/// ([`crate::Database::open_read_only`]) may keep the database open
+/// meanwhile, but nothing can open it for writing while it is checked.
+/// `None` if there is no lock file (a backup, say).
+pub(crate) fn lock(dir: &Path) -> Result<Option<DirLock>> {
+  match DirLock::acquire_shared_existing(dir) {
+    Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {
+      Err(Error::Io(std::io::Error::new(
+        std::io::ErrorKind::WouldBlock,
+        format!(
+          "{e}. It is open (or about to be opened) for writing in a \
+           running muninn (server or command); stop it first, open it \
+           read-only, or check a backup of it"
+        ),
+      )))
+    }
+    r => r,
   }
 }
 
