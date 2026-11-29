@@ -41,6 +41,7 @@ For working on text search speed, `cargo build --release -p muninn-bench --examp
 ## Latest results
 
 - `crates/muninn-bench/results/2026-11-28-dedicated-vm/`: the authoritative run on a dedicated GCP c4-standard-16 (europe-west4-a, nothing else running), commit ac3828c, all 16 vCPUs, all engines, SIFT1M, GloVe-100, NYTimes-256 and 1M MS MARCO passages. The README summarises it.
+- `crates/muninn-bench/results/2026-11-29-1.1-regression/`: 1.0.2 against 1.1 on a c4-standard-16 with nothing else running, pinned to 4 physical cores: SIFT1M (HNSW alone and through the engine) and 1M MS MARCO passages through the engine. Recall is the same at every `ef`, speed is within noise; see its REPORT.md.
 - Earlier runs on a shared VM (`2026-11-28-shared-vm/`, `2026-11-28-perf-vector/`) are kept for history; they were pinned to 4 vCPUs on a busy machine and are indicative only.
 
 If rustup reports a conflict on `bin/cargo-fmt` when the build installs the toolchain from `rust-toolchain.toml`, reinstall it with its components in one step: `rustup toolchain uninstall 1.91.0 && rustup toolchain install 1.91.0 --profile minimal -c rustfmt -c clippy`.

@@ -1,0 +1,16 @@
+sift-128-euclidean: 1000000 x 128 (L2), 10000 queries; HNSW M=16 efC=200 on 4 threads
+  built in 43.9 s (graph 141.5 MB, max level 5, avg degree 22)
+  muninn-hnsw: quantiser 0.00 s, file 665.5 MB written in 2.48 s
+  ef   10: recall 0.7228  1t     49342 q/s  4t    195456 q/s  p50    19.8 us  p99    33.2 us
+  ef   16: recall 0.8149  1t     36788 q/s  4t    145542 q/s  p50    26.8 us  p99    42.7 us
+  ef   24: recall 0.8784  1t     27691 q/s  4t    106254 q/s  p50    36.1 us  p99    54.0 us
+  ef   32: recall 0.9151  1t     22537 q/s  4t     88001 q/s  p50    44.6 us  p99    63.8 us
+  ef   48: recall 0.9522  1t     16381 q/s  4t     62168 q/s  p50    62.1 us  p99    83.3 us
+  ef   64: recall 0.9708  1t     12838 q/s  4t     49978 q/s  p50    79.5 us  p99   105.2 us
+  ef   96: recall 0.9857  1t      9112 q/s  4t     34635 q/s  p50   112.6 us  p99   146.2 us
+  ef  128: recall 0.9919  1t      7150 q/s  4t     28071 q/s  p50   143.6 us  p99   188.3 us
+  ef  192: recall 0.9963  1t      5026 q/s  4t     19294 q/s  p50   203.7 us  p99   270.5 us
+  ef  256: recall 0.9979  1t      3902 q/s  4t     14793 q/s  p50   263.1 us  p99   346.9 us
+  ef  384: recall 0.9989  1t      2743 q/s  4t     10320 q/s  p50   373.7 us  p99   500.0 us
+  ef  512: recall 0.9993  1t      2126 q/s  4t      8293 q/s  p50   480.4 us  p99   652.6 us
+/home/karl/bench-results/1.1-regression/1.1/sift-128-euclidean__muninn-hnsw__M16_efc200.json

@@ -1,0 +1,145 @@
+{
+  "kind": "text",
+  "dataset": {
+    "collection": "collection.tsv",
+    "docs": 1000000,
+    "name": "msmarco-passage",
+    "queries": 6980,
+    "queries_file": "queries.dev.small.tsv",
+    "text_bytes": 335479702
+  },
+  "analyzer": "default",
+  "k": 10,
+  "threads": 4,
+  "engines": [
+    {
+      "engine": "muninn-engine",
+      "engine_version": "1.0.2",
+      "analyzer": "alphanumeric runs, Unicode lowercase, tokens > 255 bytes dropped",
+      "index": {
+        "threads": 1,
+        "index_seconds": 10.167560385,
+        "finish_seconds": 5.302282892,
+        "total_seconds": 15.469843277,
+        "docs_per_sec": 64641.895983960196,
+        "index_bytes": 474189208,
+        "rss_delta_bytes": 153214976,
+        "details": {
+          "batch": 1000,
+          "bytes_by_kind": {
+            "docs": 349467376,
+            "ids": 41554696,
+            "other": 1719,
+            "t0": 83166248,
+            "wal": 32
+          },
+          "compact_seconds": 3.348242593,
+          "dir_bytes": 474190071,
+          "dir_bytes_after_compact": 474190071,
+          "docs": 1000000,
+          "flush_seconds": 1.9540402989999999,
+          "live_bytes": 474189208,
+          "reopen_seconds": 0.002050381,
+          "rss_delta_bytes": 153214976,
+          "segments_after_compact": 1,
+          "segments_after_flush": 5,
+          "upsert_seconds": 10.167560385
+        }
+      },
+      "other_index_runs": [],
+      "search": {
+        "k": 10,
+        "queries": 6980,
+        "qps_1t": 2204.0974913800414,
+        "qps_nt": 8360.227374325594,
+        "latency": {
+          "mean_us": 453.62936031518626,
+          "p50_us": 333.024,
+          "p95_us": 1247.218,
+          "p99_us": 2051.734,
+          "max_us": 5583.235
+        },
+        "mean_hits": 9.998567335243553,
+        "deterministic": true
+      }
+    },
+    {
+      "engine": "muninn",
+      "engine_version": "1.0.2",
+      "analyzer": "alphanumeric runs, Unicode lowercase, tokens > 255 bytes dropped",
+      "index": {
+        "threads": 1,
+        "index_seconds": 5.554563221,
+        "finish_seconds": 0.4932383,
+        "total_seconds": 6.047801521,
+        "docs_per_sec": 165349.34166203433,
+        "index_bytes": 83166248,
+        "rss_delta_bytes": 140320768,
+        "details": {
+          "in_memory_index_bytes": 161205055,
+          "terms": 418033
+        }
+      },
+      "other_index_runs": [],
+      "search": {
+        "k": 10,
+        "queries": 6980,
+        "qps_1t": 2237.073747443347,
+        "qps_nt": 8605.647139573015,
+        "latency": {
+          "mean_us": 446.9627573065903,
+          "p50_us": 326.68,
+          "p95_us": 1223.876,
+          "p99_us": 2037.609,
+          "max_us": 5636.871
+        },
+        "mean_hits": 9.998567335243553,
+        "deterministic": true
+      }
+    }
+  ],
+  "overlap": {
+    "engines": [
+      "muninn-engine",
+      "muninn"
+    ],
+    "mean": 1.0,
+    "identical_sets": 1.0,
+    "same_top1": 1.0
+  },
+  "system": {
+    "hostname": "muninn-build2",
+    "cpu_model": "INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz",
+    "cpu_flags": [
+      "sse4_2",
+      "avx",
+      "avx2",
+      "fma",
+      "f16c",
+      "avx512f",
+      "avx512bw",
+      "avx512vl",
+      "avx512dq",
+      "avx512_vnni",
+      "avx512_bf16",
+      "avx512_fp16",
+      "avx_vnni",
+      "amx_tile"
+    ],
+    "available_cpus": 4,
+    "cpu_pinning": null,
+    "mem_total_bytes": 63206416384,
+    "kernel": "6.1.0-56-cloud-amd64",
+    "machine_type": null,
+    "git_commit": null,
+    "rustflags": null,
+    "rustc": null,
+    "label": null,
+    "muninn_simd_isa": "avx512",
+    "timestamp": 1795955308
+  },
+  "notes": [
+    "End to end through Collection::upsert / flush / compact / search, next to the component-level index on the same passages.",
+    "Engine: batches of 1000 documents, durability each."
+  ]
+}

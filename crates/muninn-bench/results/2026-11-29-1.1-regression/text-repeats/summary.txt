@@ -1,0 +1,13 @@
+    PID PSR %CPU COMMAND
+     31   3  0.2 [ksoftirqd/3]
+    123   2  0.2 [kworker/2:1-mm_percpu_wq]
+=== 1.1 1 12:26:52
+upsert 10.19 flush 1.90 compact 3.33 qps1 2191 qps4 8363 p99 2025
+=== 1.0.2 1 12:27:40
+upsert 10.17 flush 1.95 compact 3.35 qps1 2204 qps4 8360 p99 2052
+=== 1.1 2 12:28:28
+upsert 10.21 flush 1.91 compact 3.35 qps1 2206 qps4 8355 p99 2064
+=== 1.0.2 2 12:29:16
+upsert 10.29 flush 1.97 compact 3.37 qps1 2213 qps4 8474 p99 2017
+
+[exited with code 0]

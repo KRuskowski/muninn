@@ -1,0 +1,7 @@
+=== 1.0.2 hnsw 12:16:06
+=== 1.1 hnsw 12:18:06
+=== 1.0.2 engine-vector 12:20:06
+=== 1.1 engine-vector 12:22:24
+=== 1.0.2 engine-text 12:24:41
+=== 1.1 engine-text 12:25:29
+=== done 12:26:19
