@@ -42,6 +42,9 @@ Segments are memory-mapped: the operating system keeps the parts in use in memor
 - **For keyword search**, the keyword index files are small (about 2 to 3 bytes per word) and usually fit easily.
 - **Memtables** hold recent documents in memory: up to `memtable_max_docs` (50 000) documents or `memtable_max_bytes` (256 MiB) per collection, and up to three memtables per collection while flushes are pending.
 - **Building an index** during flushes and merges needs working memory in addition, for the vectors and graph being built.
+- **Locked memory** (`--lock-memory`) is the size of all segment files, plus room for growth and for merges, which keep their inputs locked until the merged segment replaces them. It is taken away from everything else on the machine; see [Keeping data in RAM](memory.md).
+
+`resident_bytes` in the statistics, and `muninn_collection_resident_bytes` in the metrics, show how much of each collection's files is in memory right now.
 
 In the measurement above, the process peaked at 230 MB of resident memory while loading and compacting 100 000 documents, with the defaults.
 

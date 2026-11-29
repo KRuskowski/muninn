@@ -52,5 +52,6 @@ When writes outpace the disk altogether, writers wait while two frozen memtables
 | `pending_flushes` | frozen memtables waiting to be written |
 | `segments` | the on-disk segments: `id`, `docs` (deleted ones included), `deleted`, and `vector_index` (`hnsw`, `flat`, or `none` without vectors) |
 | `last_lsn`, `durable_lsn`, `checkpoint_lsn` | log sequence numbers of the last applied write, the last write on disk, and the last write contained in segments |
+| `mapped_bytes`, `resident_bytes`, `locked_bytes` | bytes of segment files memory-mapped, how many of them are in RAM right now, and how many are locked there; see [Keeping data in RAM](../operations/memory.md) |
 
 `durable_lsn` lagging behind `last_lsn` shows writes confirmed but not yet on disk (`batch` and `none` durability); `checkpoint_lsn` lagging shows writes only in the log and memtable.
