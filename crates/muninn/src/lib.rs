@@ -148,7 +148,7 @@ pub use database::Database;
 pub use idfilter::{IdFilter, IdRef};
 pub use muninn_filter::Filter;
 #[doc(hidden)]
-pub use options::Failpoint;
+pub use options::{BackupHold, Failpoint};
 pub use options::{Durability, Options, PreloadCallback, PreloadProgress};
 pub use query::{Fusion, Query};
 pub use scan::{Scan, ScanCursor, ScanPage};

@@ -2024,6 +2024,9 @@ impl Core {
     if self.opts.failpoint == Some(Failpoint::SlowBackup) {
       std::thread::sleep(Duration::from_millis(500));
     }
+    if let Some(h) = &self.opts.backup_hold {
+      h.hold();
+    }
     // The log from the segment holding the checkpoint's successor on, as
     // `Wal::truncate_before(checkpoint + 1)` would leave it; the active
     // segment only up to the snapshot's length.
