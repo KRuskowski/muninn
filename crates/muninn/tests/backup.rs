@@ -13,9 +13,9 @@ use std::time::Duration;
 
 use common::{Rng, TestDir, files_with_prefix};
 use muninn::{
-  BACKUP_INFO, BackupOptions, Collection, Database, Document, Error, Failpoint,
-  FieldSpec, INCOMPLETE_MARKER, Id, Metric, Options, Query, Schema,
-  VectorField,
+  BACKUP_INFO, BackupHold, BackupOptions, Collection, Database, Document,
+  Error, Failpoint, FieldSpec, INCOMPLETE_MARKER, Id, Metric, Options, Query,
+  Schema, VectorField,
 };
 use serde_json::json;
 
@@ -363,15 +363,16 @@ fn backups_under_concurrent_writes_hold_acknowledged_prefixes() {
 
 /// Files a flush and a merge make obsolete while a backup copies are kept
 /// until it is done: a merge deletes the merged segments and a flush
-/// truncates the log, both during the backup's pause. Without the pin the
-/// backup fails (files gone) or misses log records.
+/// truncates the log, both while the backup is held after it pinned its
+/// files and took its log snapshot, before it copies anything. Without
+/// the pin the backup fails (files gone) or misses log records. The hold
+/// makes the order certain however slow the machine or its disk is.
 #[test]
 fn flush_and_merge_during_a_backup_keep_its_files() {
   let dir = TestDir::new("backup-pins");
   let src = dir.path().join("src");
-  let o = opts()
-    .auto_compact(false)
-    .failpoint(Some(Failpoint::SlowBackup));
+  let hold = BackupHold::new();
+  let o = opts().auto_compact(false).backup_hold(Some(hold.clone()));
   let db = Arc::new(Database::open(&src, o).unwrap());
   let c = db.create_collection("c", schema()).unwrap();
   let want = fill(&c);
@@ -384,10 +385,31 @@ fn flush_and_merge_during_a_backup_keep_its_files() {
     let (db, bk) = (db.clone(), bk.clone());
     std::thread::spawn(move || db.backup_to(&bk))
   };
-  // Inside the backup's 500 ms pause: write, flush, merge everything.
-  std::thread::sleep(Duration::from_millis(100));
+  // Release the backup however this test ends, so the thread finishes.
+  struct Release(BackupHold);
+  impl Drop for Release {
+    fn drop(&mut self) {
+      self.0.release();
+    }
+  }
+  let release = Release(hold.clone());
+  assert!(
+    hold.wait_held(1, Duration::from_secs(60)),
+    "the backup never reached its hold"
+  );
+  // The backup has pinned and taken its log snapshot: write, flush (which
+  // truncates the log), merge everything (which deletes the merged
+  // segments once it committed twice). All of it is done when compact
+  // returns; the backup then copies the log it needs, or fails.
   c.upsert(&[doc(7000, 1)]).unwrap();
   c.compact().unwrap();
+  assert_eq!(c.stats().unwrap().segments.len(), 1);
+  let kept = files_with_prefix(&cdir, "seg-");
+  assert!(
+    old_seg_files.iter().all(|f| kept.contains(f)),
+    "a segment the backup pinned was deleted: {kept:?}"
+  );
+  drop(release);
   let r = backup.join().unwrap().expect("backup failed");
   // The merge really deleted the old segments in the source, after the
   // backup released them (the next tidy runs at the next flush).
@@ -401,6 +423,8 @@ fn flush_and_merge_during_a_backup_keep_its_files() {
   assert_eq!(r.collections[0].segments, segs_before);
   let report = muninn::check(&bk).unwrap();
   assert!(report.is_ok(), "{:?}", report.all_problems());
+  // The backup holds what was acknowledged before its snapshot, nothing
+  // written after it (doc 7000).
   let b = Database::open(&bk, opts()).unwrap();
   verify(&b.collection("c").unwrap(), &want, "backup");
 }

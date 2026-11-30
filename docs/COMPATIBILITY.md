@@ -33,7 +33,7 @@ muninn follows [Semantic Versioning](https://semver.org/). All published crates 
 
 **Not covered:**
 
-- items hidden from the documentation (`#[doc(hidden)]`), such as the fault-injection hooks `Options::failpoint` and `Failpoint` used by muninn's crash tests;
+- items hidden from the documentation (`#[doc(hidden)]`), such as the fault-injection hooks `Options::failpoint` and `Failpoint` used by muninn's crash tests and the backup test hook `Options::backup_hold` and `BackupHold`;
 - the text of error messages and of `Debug` output (match on `Error` kinds, not on strings);
 - which documents an approximate (HNSW, quantised) search returns beyond its documented accuracy: a release may make approximate search faster or more accurate, which changes which near neighbours it finds; exact searches and text searches return the same documents and scores;
 - the last bits of floating-point scores and of stored cosine vectors (merging segments normalises cosine vectors again, which can move their last bit), and the speed and memory use of any operation;

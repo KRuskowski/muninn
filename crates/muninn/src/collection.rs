@@ -130,6 +130,14 @@ const MIN_IDLE_CHECK: Duration = Duration::from_millis(1);
 /// ([`Options::lock_memory`]; see `Core::memory_upkeep`).
 const MEMORY_UPKEEP_EVERY: Duration = Duration::from_secs(1);
 
+/// How often the worker checks whether writes paused for `delay` (see
+/// [`Options::merge_idle_delay`]): `None` for a zero delay, which merges
+/// at once; otherwise the delay, but never more often than every
+/// [`MIN_IDLE_CHECK`], so the worker never spins.
+fn idle_check(delay: Duration) -> Option<Duration> {
+  (!delay.is_zero()).then(|| delay.max(MIN_IDLE_CHECK))
+}
+
 /// How long the worker waits before retrying after a failed job.
 const RETRY_DELAY: Duration = Duration::from_millis(500);
 
@@ -1431,19 +1439,15 @@ impl Core {
           // (at once with a zero delay; checking again at most every
           // millisecond otherwise, so the worker never spins).
           if let Some(lsn) = st.fold_waiting {
-            let delay = self.opts.merge_idle_delay;
-            if delay.is_zero() {
+            let Some(check) = idle_check(self.opts.merge_idle_delay) else {
               st.fold_waiting = None;
               break Job::Compact {
                 full: false,
                 req: 0,
                 quiet: true,
               };
-            }
-            let (g, timeout) = match self
-              .worker_cv
-              .wait_timeout(st, delay.max(MIN_IDLE_CHECK))
-            {
+            };
+            let (g, timeout) = match self.worker_cv.wait_timeout(st, check) {
               Ok(r) => r,
               Err(_) => return,
             };
@@ -2024,6 +2028,9 @@ impl Core {
     if self.opts.failpoint == Some(Failpoint::SlowBackup) {
       std::thread::sleep(Duration::from_millis(500));
     }
+    if let Some(h) = &self.opts.backup_hold {
+      h.hold();
+    }
     // The log from the segment holding the checkpoint's successor on, as
     // `Wal::truncate_before(checkpoint + 1)` would leave it; the active
     // segment only up to the snapshot's length.
@@ -2450,6 +2457,17 @@ mod tests {
 
   fn pick(s: &[(u64, u64)], o: &Options) -> Option<std::ops::Range<usize>> {
     pick_merge(&g(s), o, false, false)
+  }
+
+  #[test]
+  fn idle_check_merges_at_once_or_waits_at_least_a_millisecond() {
+    assert_eq!(idle_check(Duration::ZERO), None);
+    for d in [Duration::from_nanos(1), Duration::from_micros(1)] {
+      assert_eq!(idle_check(d), Some(MIN_IDLE_CHECK), "{d:?}");
+    }
+    assert_eq!(idle_check(MIN_IDLE_CHECK), Some(MIN_IDLE_CHECK));
+    let d = Duration::from_millis(5);
+    assert_eq!(idle_check(d), Some(d));
   }
 
   #[test]

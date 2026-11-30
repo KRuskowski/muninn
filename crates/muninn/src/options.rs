@@ -1,8 +1,8 @@
 //! Database options.
 
 use std::panic::AssertUnwindSafe;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 pub use muninn_store::Durability;
 
@@ -144,6 +144,9 @@ pub struct Options {
   /// Not part of the stable API.
   #[doc(hidden)]
   pub available_memory: Option<u64>,
+  /// Test hook: backups stop where this says. Not part of the stable API.
+  #[doc(hidden)]
+  pub backup_hold: Option<BackupHold>,
 }
 
 /// How far reading a collection into RAM got (see
@@ -212,6 +215,7 @@ impl Default for Options {
       preload_progress: None,
       failpoint: None,
       available_memory: None,
+      backup_hold: None,
     }
   }
 }
@@ -329,6 +333,13 @@ impl Options {
     self
   }
 
+  /// Test hook (see [`BackupHold`]). Not part of the stable API.
+  #[doc(hidden)]
+  pub fn backup_hold(mut self, h: Option<BackupHold>) -> Self {
+    self.backup_hold = h;
+    self
+  }
+
   pub(crate) fn validate(&self) -> muninn_core::Result<()> {
     let bad = |m: &str| Err(muninn_core::Error::invalid(m.to_string()));
     if self.memtable_max_docs == 0 || self.memtable_max_bytes == 0 {
@@ -388,4 +399,81 @@ pub enum Failpoint {
   /// as if the process had been killed there: it returns an error and
   /// leaves the target as it is.
   CrashDuringBackup,
+}
+
+/// Test hook that stops a backup at a known point, so a test can change
+/// the collection there without guessing how long the backup takes. Each
+/// collection a backup copies stops after it pinned the files it copies
+/// and took its log snapshot, before copying anything, until
+/// [`BackupHold::release`] (or [`BackupHold::MAX_HOLD`] passed, so a test
+/// that fails before releasing cannot hang a backup forever). Clones share
+/// one hold. Not part of the stable API.
+#[doc(hidden)]
+#[derive(Clone, Debug, Default)]
+pub struct BackupHold(Arc<HoldShared>);
+
+#[derive(Debug, Default)]
+struct HoldShared {
+  /// Backups that reached the hold, and how many were let go.
+  counts: Mutex<(u64, u64)>,
+  cv: Condvar,
+}
+
+impl BackupHold {
+  /// The longest a backup waits at the hold.
+  pub const MAX_HOLD: Duration = Duration::from_secs(120);
+
+  /// A hold no backup has reached yet.
+  pub fn new() -> Self {
+    Self::default()
+  }
+
+  /// Waits until `n` backups (in total) reached the hold, at most
+  /// `timeout`. Returns whether they did.
+  pub fn wait_held(&self, n: u64, timeout: Duration) -> bool {
+    let end = Instant::now() + timeout;
+    let mut c = self.lock();
+    while c.0 < n {
+      let left = end.saturating_duration_since(Instant::now());
+      if left.is_zero() {
+        return false;
+      }
+      c = match self.0.cv.wait_timeout(c, left) {
+        Ok((g, _)) => g,
+        Err(e) => e.into_inner().0,
+      };
+    }
+    true
+  }
+
+  /// Lets every backup waiting at the hold go on.
+  pub fn release(&self) {
+    let mut c = self.lock();
+    c.1 = c.0;
+    self.0.cv.notify_all();
+  }
+
+  /// Called by a backup: registers that it is held and waits until
+  /// released.
+  pub(crate) fn hold(&self) {
+    let end = Instant::now() + Self::MAX_HOLD;
+    let mut c = self.lock();
+    c.0 += 1;
+    let me = c.0;
+    self.0.cv.notify_all();
+    while c.1 < me {
+      let left = end.saturating_duration_since(Instant::now());
+      if left.is_zero() {
+        return;
+      }
+      c = match self.0.cv.wait_timeout(c, left) {
+        Ok((g, _)) => g,
+        Err(e) => e.into_inner().0,
+      };
+    }
+  }
+
+  fn lock(&self) -> std::sync::MutexGuard<'_, (u64, u64)> {
+    self.0.counts.lock().unwrap_or_else(|e| e.into_inner())
+  }
 }
