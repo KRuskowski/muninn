@@ -6,6 +6,7 @@
 //! Where an input is accepted, the harness also uses the result (search,
 //! look up, merge, write back) so that lazily read data is reached too.
 
+pub mod auth;
 pub mod engine;
 pub mod files;
 pub mod json;

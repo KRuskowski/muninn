@@ -1,0 +1,21 @@
+Print the access-file entry of an existing key, read from standard input (for example the value of MUNINN_API_KEY)
+
+Usage: muninn auth hash-key [OPTIONS] --name <NAME> --role <ROLE>
+
+Options:
+      --name <NAME>
+          Name of the key, shown in the audit log and metrics
+
+      --role <ROLE>
+          What the key may do
+
+          Possible values:
+          - read:  Search, fetch and list documents, describe collections
+          - write: Also write and delete documents, flush
+          - admin: Also create and drop collections, compact, backups, metrics
+
+      --collection <NAME>
+          A collection the key may use (repeatable; default all)
+
+  -h, --help
+          Print help (see a summary with '-h')

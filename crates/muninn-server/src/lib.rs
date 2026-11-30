@@ -30,6 +30,7 @@
 // scripts/check.sh run clippy with `-D warnings`, which makes it an error.
 #![warn(missing_docs)]
 
+mod auth;
 mod bulk;
 mod cli;
 mod client;
@@ -46,6 +47,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use axum::extract::ConnectInfo;
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
@@ -53,6 +55,7 @@ use muninn::Database;
 use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinSet;
 
+pub use auth::{Access, AccessError};
 pub use error::{ApiError, ErrorCode};
 pub use server::{AppState, MAX_BULK_BATCH, ServerConfig, router};
 pub use tls::TlsConfig;
@@ -76,7 +79,10 @@ pub fn run_cli() -> std::process::ExitCode {
 /// new connections are closed at once. A closing connection first reads
 /// and discards what the client still sends (for up to 2 s and 1 MiB), so
 /// a response sent before the request body was read is not destroyed by a
-/// connection reset.
+/// connection reset. Requests carry the peer's address as
+/// `ConnectInfo<SocketAddr>`, by which trusted-proxy headers are judged
+/// (see [`Access`]), and an access file loaded with [`Access::load`] is
+/// checked for changes in the background.
 ///
 /// With [`ServerConfig::tls`] set it serves HTTPS: each connection must
 /// complete its TLS handshake within [`TlsConfig::handshake_timeout`]
@@ -102,6 +108,11 @@ pub async fn serve(
   let _reloader = https
     .as_ref()
     .map(|t| AbortOnDrop(tokio::spawn(t.clone().watch())));
+  // Reloads the access file when it changes; stopped like the reloader.
+  let _watcher = cfg
+    .access
+    .clone()
+    .map(|a| AbortOnDrop(tokio::spawn(a.watch())));
   let service = TowerToHyperService::new(router(state));
   let slots = Arc::new(Semaphore::new(cfg.max_connections.max(1)));
   let mut http = http1::Builder::new();
@@ -143,7 +154,11 @@ pub async fn serve(
     let io = linger::LingerStream::new(tcp);
     let stopping = stop.subscribe();
     let Some(https) = &https else {
-      let conn = http.serve_connection(TokioIo::new(io), service.clone());
+      let svc = WithPeer {
+        inner: service.clone(),
+        peer,
+      };
+      let conn = http.serve_connection(TokioIo::new(io), svc);
       conns.spawn(async move {
         let r = drive(conn, stopping, std::future::pending(), |c| {
           c.graceful_shutdown()
@@ -165,7 +180,11 @@ pub async fn serve(
     conns.spawn(async move {
       match tokio::time::timeout(timeout, tls::accept(acceptor, io)).await {
         Ok(Ok(tls::Accepted::Tls(stream))) => {
-          let conn = http.serve_connection(TokioIo::new(*stream), service);
+          let svc = WithPeer {
+            inner: service,
+            peer,
+          };
+          let conn = http.serve_connection(TokioIo::new(*stream), svc);
           // A new client CA closes the connections accepted under the
           // previous one, after their current request.
           let superseded = async move {
@@ -260,6 +279,28 @@ where
 
 /// Aborts a task when dropped.
 struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+/// A connection's service: the router, with the peer's address added to
+/// every request (plain and TLS connections alike).
+#[derive(Clone)]
+struct WithPeer<S> {
+  inner: S,
+  peer: std::net::SocketAddr,
+}
+
+impl<S, B> hyper::service::Service<hyper::Request<B>> for WithPeer<S>
+where
+  S: hyper::service::Service<hyper::Request<B>>,
+{
+  type Response = S::Response;
+  type Error = S::Error;
+  type Future = S::Future;
+
+  fn call(&self, mut req: hyper::Request<B>) -> Self::Future {
+    req.extensions_mut().insert(ConnectInfo(self.peer));
+    self.inner.call(req)
+  }
+}
 
 impl<T> Drop for AbortOnDrop<T> {
   fn drop(&mut self) {

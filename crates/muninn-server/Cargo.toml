@@ -24,8 +24,11 @@ doc = false
 muninn.workspace = true
 # matched-path: metrics label requests by route template (no extra
 # dependency).
+# tokio: ConnectInfo, the peer address trusted-proxy headers are judged
+# by (everything it needs is already used by the server).
 axum = { version = "0.8", default-features = false, features = [
   "matched-path",
+  "tokio",
 ] }
 clap = { version = "4.5", default-features = false, features = [
   "derive",
@@ -48,8 +51,12 @@ hyper-util = { version = "0.1", features = [
 ] }
 # Parses import batches on all cores (already used by the engine).
 rayon = "1.10"
-# SHA-256 fingerprints of served certificates in the log (already used
-# by rustls as its crypto provider).
+# Signature checks of identity-provider tokens (RS256, PS256, ES256,
+# EdDSA), SHA-256 of API keys and certificates, random new keys: the
+# crate rustls uses for TLS, so no second cryptography library. The JWT
+# handling around it (base64url, key selection, claims) is small, written
+# here and fuzzed (fuzz/src/auth.rs), instead of a JWT crate that would
+# bring its own base64, ASN.1 and crypto backend.
 ring = "0.17"
 # TLS for the server and the command-line client, in pure Rust (no
 # OpenSSL). `ring` rather than aws-lc-rs, which needs cmake and nasm on
@@ -68,6 +75,13 @@ rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }
 # raw_value: vectors are parsed from their JSON text (see model.rs).
 serde_json = { version = "1", features = ["raw_value"] }
+# The access file (--auth-config): TOML, so operators can comment it.
+# Parsing only (no writer, no ordered maps): five small crates.
+toml = { version = "1", default-features = false, features = [
+  "parse",
+  "serde",
+  "std",
+] }
 # io-util: the answer to plain HTTP on an HTTPS port (see tls.rs).
 tokio = { version = "1.40", features = [
   "io-util",
@@ -86,8 +100,11 @@ tokio-rustls = { version = "0.26", default-features = false, features = [
 tracing = { version = "0.1.40", default-features = false, features = [
   "std",
 ] }
+# registry: the audit log (target muninn::audit) is shown whatever the
+# --log-level.
 tracing-subscriber = { version = "0.3", default-features = false, features = [
   "fmt",
+  "registry",
   "std",
 ] }
 

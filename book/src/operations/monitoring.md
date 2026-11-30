@@ -2,7 +2,7 @@
 
 ## Prometheus metrics
 
-`muninn serve` exposes metrics at `GET /metrics` in the Prometheus text format. The endpoint is protected like the rest of the API: when an API key is set, scrapes need `Authorization: Bearer <key>`, and the `Host` the scraper uses must be allowed (`--allowed-host`, see [Running the server](server.md)). A scrape costs about as much as `GET /v1/stats`; counting requests costs a few atomic additions per request.
+`muninn serve` exposes metrics at `GET /metrics` in the Prometheus text format. The endpoint is protected like the rest of the API: when an API key is set, scrapes need `Authorization: Bearer <key>` (with an access file, a key with the `admin` role on all collections), and the `Host` the scraper uses must be allowed (`--allowed-host`, see [Running the server](server.md)). A scrape costs about as much as `GET /v1/stats`; counting requests costs a few atomic additions per request.
 
 ```sh
 {{#include ../../samples/ops/05-metrics.sh}}
@@ -106,3 +106,5 @@ The backup metrics count backups made through the server (`POST /v1/backup`, inc
 - **Integrity**: `muninn check` on a backup verifies every byte of it ([Checking data on disk](backups.md#checking-data-on-disk)).
 
 `503 unavailable` answers without `Retry-After` mean a collection stopped accepting writes after a disk failure (fix the disk, then restart); frequent `503` answers with `Retry-After` mean the server is at its request or memory limits (see [Running the server](server.md#limits)).
+
+With an access file, requests can also be counted per user or service (`per_principal = true` in `[metrics]`), and every request is written to the audit log; see [Users, roles and single sign-on](auth.md#per-principal-metrics).

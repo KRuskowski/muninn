@@ -77,7 +77,7 @@ A change that would break `/v1` clients needs a new prefix (`/v2`), served next 
 
 ## Command line
 
-The `muninn` command's subcommands, options, environment variables (`MUNINN_API_KEY`, `MUNINN_ISA`) and exit codes (0 for success, 1 for errors, 2 for usage errors, 130 when `serve` is stopped by a third Ctrl-C) keep working within 1.x; new options may appear. JSON printed by `muninn search` and `muninn stats` follows the HTTP API's rules (fields may be added). Progress and log messages are for people and may change.
+The `muninn` command's subcommands, options, environment variables (`MUNINN_API_KEY`, `MUNINN_AUTH_CONFIG`, `MUNINN_ISA`) and exit codes (0 for success, 1 for errors, 2 for usage errors, 130 when `serve` is stopped by a third Ctrl-C) keep working within 1.x; new options may appear. JSON printed by `muninn search` and `muninn stats` follows the HTTP API's rules (fields may be added). Progress and log messages are for people and may change. The access file (`--auth-config`, see `docs/access.example.toml`) keeps its meaning within 1.x: later versions may add settings, and a file that loads keeps granting the same permissions. The fields of the audit log lines (target `muninn::audit`) may grow but keep their names.
 
 ## Data files
 

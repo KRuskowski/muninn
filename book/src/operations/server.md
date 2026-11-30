@@ -8,7 +8,7 @@ The server serves one database directory over HTTP/1.1 with JSON. It runs until 
 
 ## Who can reach it
 
-The server has no user accounts or permissions: whoever can send it requests can read and change everything. It is therefore designed for the machine it runs on, and listens on `127.0.0.1` by default.
+Without further settings, whoever can send the server requests can read and change everything. It is therefore designed for the machine it runs on, and listens on `127.0.0.1` by default. An API key (below) locks it; an access file gives each user or service its own credentials and permissions, and lets an identity provider sign them in (see [Users, roles and single sign-on](auth.md)).
 
 Out of the box it also defends against web pages: any page open in a browser on the same machine could otherwise make the browser send requests to `127.0.0.1`. The server only accepts bodies declared as `Content-Type: application/json` (which browsers send to another site only after a permission check this server never grants), and refuses requests whose `Host` or `Origin` header names a host it does not know, which defeats DNS rebinding. Allowed host names are `localhost`, `127.0.0.1`, `[::1]` and the host given in `--addr`.
 
@@ -22,7 +22,7 @@ Out of the box it also defends against web pages: any page open in a browser on 
 
 ## Requiring an API key
 
-Set an API key, and every request except `GET /v1/health` must carry it in an `Authorization: Bearer` header. Pass the key in the environment variable `MUNINN_API_KEY` rather than with `--api-key`: command lines are visible to other users of the machine.
+Set an API key, and every request except `GET /v1/health` must carry it in an `Authorization: Bearer` header. Whoever has the key may do everything; for several keys with different permissions, see [Users, roles and single sign-on](auth.md). Pass the key in the environment variable `MUNINN_API_KEY` rather than with `--api-key`: command lines are visible to other users of the machine.
 
 ```sh
 {{#include ../../samples/security/00-serve.sh}}
@@ -49,8 +49,8 @@ Set an API key, and every request except `GET /v1/health` must carry it in an `A
 Without further settings the server speaks plain HTTP, which anyone on the network path can read, API key included. To reach it from other machines:
 
 - **Encrypt the traffic**: either let the server do it (`--tls-cert` and `--tls-key`, see [HTTPS and client certificates](tls.md)), or keep it on `127.0.0.1` and put a reverse proxy (nginx, Caddy, Traefik and the like) in front of it that provides TLS and authentication. With a proxy, add the host name clients use with `--allowed-host NAME`, or make the proxy send `Host: localhost`.
-- **Authenticate clients**: with an API key, or with client certificates (`--tls-client-ca`), which only lets machines holding a certificate from your own CA connect at all.
-- **And in any case**, open the port only to trusted hosts with a firewall, listen on the right interface (`--addr 0.0.0.0:7700` for all; the server refuses to listen on anything but a loopback address without an API key or client certificates, unless you pass `--insecure-no-auth`, or `MUNINN_INSECURE_NO_AUTH=1`, for a port protected in another way), and allow the host names clients use with `--allowed-host` (repeatable, or comma-separated in the environment variable `MUNINN_ALLOWED_HOSTS`, which the flag replaces; IPv6 addresses in brackets, e.g. `[fd00::1]`). `--allowed-host '*'` turns the host check off; only do that together with an API key (not with client certificates alone), as the server warns at startup. Without an API key, `*` accepts any `Host` but no `Origin` of another site: a request from a web page (which carries `Origin`) must then come from one of the explicitly allowed host names.
+- **Authenticate clients**: with an API key, an access file that gives each user or service its own key, token or proxy sign-in and permissions (`--auth-config`, see [Users, roles and single sign-on](auth.md)), or with client certificates (`--tls-client-ca`), which only lets machines holding a certificate from your own CA connect at all.
+- **And in any case**, open the port only to trusted hosts with a firewall, listen on the right interface (`--addr 0.0.0.0:7700` for all; the server refuses to listen on anything but a loopback address without an API key, access file or client certificates, unless you pass `--insecure-no-auth`, or `MUNINN_INSECURE_NO_AUTH=1`, for a port protected in another way), and allow the host names clients use with `--allowed-host` (repeatable, or comma-separated in the environment variable `MUNINN_ALLOWED_HOSTS`, which the flag replaces; IPv6 addresses in brackets, e.g. `[fd00::1]`). `--allowed-host '*'` turns the host check off; only do that together with an API key (not with client certificates alone), as the server warns at startup. Unless every request needs a key or token (an API key, or an access file without a `[proxy]`), `*` accepts any `Host` but no `Origin` of another site: a request from a web page (which carries `Origin`) must then come from one of the explicitly allowed host names, since client certificates and a signing-in proxy's sessions are added by the browser itself.
 
 ## Limits
 
@@ -78,7 +78,7 @@ When running under systemd, Docker or Kubernetes, give the service at least `--s
 
 ## Logs
 
-Logs go to standard error. `--log-level` chooses how much: `error`, `warn`, `info` (default: startup, shutdown and errors) or `debug` (also every request). At startup, collections that could not be opened are logged as errors with the reason; the server still serves the others.
+Logs go to standard error. `--log-level` chooses how much: `error`, `warn`, `info` (default: startup, shutdown and errors) or `debug` (also every request). At startup, collections that could not be opened are logged as errors with the reason; the server still serves the others. With an access file, the [audit log](auth.md#audit-log) adds one line per request (who, what, which collection, the answer) at every level.
 
 ## Running it as a service
 

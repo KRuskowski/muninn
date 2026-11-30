@@ -1,0 +1,182 @@
+# muninn access file: who may use the server, and for what.
+#
+#   muninn serve --data /srv/muninn --auth-config /etc/muninn/access.toml
+#
+# (or MUNINN_AUTH_CONFIG=/etc/muninn/access.toml). The server reads this
+# file again within two seconds of a change; a version that does not load
+# is logged as an error and the rules before it stay in force. Check a
+# file before you install it with `muninn auth check FILE`.
+#
+# Roles: "read" < "write" < "admin"; each includes the ones before it.
+#   read   search, fetch and list documents, describe collections, stats
+#   write  also add, replace and delete documents, flush
+#   admin  also create and drop collections, compact, backups, /metrics
+#
+# `collections` limits a role to some collections ("*" or leaving it out
+# means all, also collections created later). Listings show only the
+# collections a principal may read. Server-wide things (/metrics, a backup
+# of everything) need the role on all collections.
+#
+# Requests are identified in this order:
+#   1. "Authorization: Bearer <credential>": an API key from [[key]] (or
+#      --api-key), or a token of an identity provider from [[oidc]].
+#      A credential that is not valid is refused (401); it never falls
+#      back to the proxy headers.
+#   2. Identity headers from a trusted proxy ([proxy]).
+#   3. Nothing: 401, except GET /v1/health, which is always public.
+# A principal that is identified but has no role for the request gets
+# 403 "forbidden".
+
+# ---------------------------------------------------------------------
+# API keys
+# ---------------------------------------------------------------------
+# Only the SHA-256 of each key is stored here, so this file is no secret
+# (still, keep it writable only by the administrator). Make a key and its
+# entry with
+#
+#   muninn auth new-key --name ingest --role write --collection docs >> access.toml
+#
+# (the key itself is printed on standard error, once). For an existing
+# key, such as today's MUNINN_API_KEY:
+#
+#   printf %s "$MUNINN_API_KEY" | muninn auth hash-key --name legacy --role admin
+
+[[key]]
+name = "ingest"              # shown in the audit log and metrics
+role = "write"
+collections = ["docs"]
+sha256 = "7d36091f6812aef6681f8a0f9ed0d8f15c4abf0d3250fb133ac9f3bef4809685"
+
+[[key]]
+name = "dashboard"
+role = "read"                # all collections
+sha256 = "41a65dbb7b5415e7d63a1a4f378bc8dacea6e9efa273250629389dd516174a37"
+
+# ---------------------------------------------------------------------
+# Single sign-on: tokens of an identity provider (OpenID Connect)
+# ---------------------------------------------------------------------
+# Clients send "Authorization: Bearer <access token>". muninn checks the
+# token's signature with the provider's published keys, the issuer, the
+# audience and the validity times, then maps its claims to roles below.
+# Accepted signatures: RS256, PS256, ES256, EdDSA. Unsigned tokens and
+# tokens signed with a shared secret (HS256, HS384, HS512) are always
+# refused, and so are encrypted tokens: configure the provider to sign
+# with an RSA, EC or Ed25519 key and not to encrypt.
+
+[[oidc]]
+# Exactly as the provider names itself (the "iss" of its tokens),
+# including a trailing slash if it has one. The keys are found through
+# <issuer>/.well-known/openid-configuration, cached, fetched again every
+# hour, and at once (at most every 30 seconds) when a token names a key
+# id the cache does not know, so key rotation needs no restart.
+issuer = "https://auth.example.com/application/o/muninn/"
+
+# The token's "aud" must contain one of these: usually the client ID the
+# provider gave muninn. Tokens meant for other applications are refused.
+audience = ["muninn-client-id"]
+
+# Which claim names the principal in the audit log and metrics (default
+# "sub"; it falls back to "sub" when a token lacks it). Nested claims are
+# written with dots, e.g. "realm_access.roles".
+principal_claim = "preferred_username"
+
+# Allowed clock difference with the provider for "exp", "nbf" and "iat",
+# in seconds (default 60, at most 600).
+# leeway_seconds = 60
+
+# How often keys are fetched again, in seconds (default 3600).
+# refresh_seconds = 3600
+# Keys that could not be refreshed for this long are dropped and tokens
+# refused until the provider answers (default 4 x refresh_seconds).
+# max_key_age_seconds = 14400
+
+# Fetching uses the machine's trusted CAs. For a provider with a
+# certificate of an internal CA, add that CA (PEM); for one that
+# requires a client certificate, give it with its key.
+# ca_file = "/etc/muninn/company-ca.pem"
+# client_cert = "/etc/muninn/muninn-client.pem"
+# client_key = "/etc/muninn/muninn-client.key"
+
+# Where the keys are, if not through the issuer's discovery document:
+# discovery_url = "https://auth.example.com/application/o/muninn/.well-known/openid-configuration"
+# jwks_uri = "https://auth.example.com/application/o/muninn/jwks/"
+# Or the keys themselves, as a JSON Web Key Set (no fetching at all):
+# jwks = '{"keys": [{"kty": "OKP", "crv": "Ed25519", "kid": "k1", "x": "..."}]}'
+
+# Map roles only from claims the provider controls (groups, roles,
+# scope), never from ones users can edit (preferred_username, email).
+# Rules: a claim value gives a role on collections. A claim matches when
+# it equals the value, or is a list containing it; "scope" and "scp" are
+# split into words. Every matching rule adds its role; a token that
+# matches none is identified but may do nothing.
+[[oidc.rule]]
+claim = "groups"
+value = "muninn-admins"
+role = "admin"
+
+[[oidc.rule]]
+claim = "groups"
+value = "muninn-writers"
+role = "write"
+collections = ["docs", "images"]
+
+[[oidc.rule]]
+claim = "scope"
+value = "muninn:read"
+role = "read"
+
+# A second provider is another [[oidc]] section.
+
+# ---------------------------------------------------------------------
+# Trusted proxy (forward authentication)
+# ---------------------------------------------------------------------
+# A proxy that signs users in (for example Authentik's proxy outpost)
+# passes the user name and groups in headers. They are believed only
+# from these addresses; from anyone else the headers are ignored. Make
+# sure clients cannot reach muninn around the proxy, and that the proxy
+# replaces these headers instead of passing on what clients send.
+# Because proxy users sign in with a browser session, their changes (any
+# method but GET and HEAD) must send Content-Type: application/json and
+# must not come from another site (Origin, Sec-Fetch-Site); see the guide.
+[proxy]
+trusted = ["10.0.0.7", "fd00:1::/64"]   # addresses or CIDR ranges
+
+# Also require a secret header from the proxy: needed where the trusted
+# address is shared by everyone (Docker's bridge gateway, rootless
+# containers, Kubernetes SNAT); see the guide. secret_sha256 is the
+# SHA-256 of the secret the proxy sends.
+# secret_header = "X-Muninn-Proxy-Secret"
+# secret_sha256 = "..."
+
+# Header names and group separator; the defaults are Authentik's.
+# user_header = "X-authentik-username"
+# groups_header = "X-authentik-groups"
+# groups_separator = "|"
+
+# Rules as above; the claims are "username" and "groups".
+[[proxy.rule]]
+claim = "groups"
+value = "muninn-users"
+role = "read"
+
+[[proxy.rule]]
+claim = "username"
+value = "akadmin"
+role = "admin"
+
+# ---------------------------------------------------------------------
+# Audit log and metrics
+# ---------------------------------------------------------------------
+[audit]
+# One line per request on standard error (tracing target muninn::audit),
+# shown at every --log-level: principal, method, route, collection,
+# status, duration and the client's address. Never keys or tokens.
+enabled = true
+# Also log GET /v1/health (health checks are frequent).
+health = false
+
+[metrics]
+# Count requests per principal in /metrics
+# (muninn_principal_requests_total). Off by default: every principal adds
+# series.
+per_principal = false

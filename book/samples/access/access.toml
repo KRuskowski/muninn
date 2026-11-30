@@ -1,0 +1,22 @@
+# The access file of the samples in "Users, roles and single sign-on".
+
+[[key]]
+name = "ops"
+role = "admin"
+sha256 = "36858e6853a07422ba2477460f2e8a5420fe7966781973786c05de0458f6fb60"
+
+[[key]]
+name = "search-app"
+role = "read"
+collections = ["notes"]
+sha256 = "84a25d9cbe3b395401eb2ac621f44e3f74d89552702e93dae01f03363dd68fb9"
+
+# The samples call from this machine, standing in for the proxy.
+[proxy]
+trusted = ["127.0.0.1"]
+
+[[proxy.rule]]
+claim = "groups"
+value = "muninn-writers"
+role = "write"
+collections = ["notes"]

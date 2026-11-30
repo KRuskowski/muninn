@@ -1,0 +1,9 @@
+Check an access file and print what it grants. Exit code 0: it loads; 1: it does not
+
+Usage: muninn auth check <FILE>
+
+Arguments:
+  <FILE>  The access file
+
+Options:
+  -h, --help  Print help

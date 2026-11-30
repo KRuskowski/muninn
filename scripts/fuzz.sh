@@ -28,7 +28,7 @@ while getopts "t:j:" o; do
 done
 shift $((OPTIND - 1))
 all=(container flat hnsw text payload idmap filter_index manifest tombstone
-  wal engine_files engine_wal filter_json schema_json server)
+  wal engine_files engine_wal filter_json schema_json server auth)
 targets=("$@")
 [ ${#targets[@]} -gt 0 ] || targets=("${all[@]}")
 work=${MUNINN_FUZZ_DIR:-$PWD/work}
@@ -37,7 +37,7 @@ host=$(rustc +nightly -vV | sed -n 's/^host: //p')
 export RAYON_NUM_THREADS=${RAYON_NUM_THREADS:-1}
 plain() {
   case $1 in
-    engine_files|engine_wal|server|schema_json) return 0 ;;
+    engine_files|engine_wal|server|schema_json|auth) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -59,7 +59,7 @@ fi
 failed=()
 for t in "${targets[@]}"; do
   case $t in
-    filter_json|schema_json|server|wal|engine_wal) max_len=16384 ;;
+    filter_json|schema_json|server|wal|engine_wal|auth) max_len=16384 ;;
     *) max_len=65536 ;;
   esac
   if plain "$t"; then

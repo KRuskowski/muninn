@@ -49,9 +49,14 @@ Options:
           [env: MUNINN_INSECURE_NO_AUTH]
 
       --api-key <API_KEY>
-          Require "Authorization: Bearer KEY" on every request except /v1/health. Prefer the environment variable: command lines are visible to other users
+          Require "Authorization: Bearer KEY" on every request except /v1/health; this key may do everything. Prefer the environment variable: command lines are visible to other users
           
           [env: MUNINN_API_KEY]
+
+      --auth-config <FILE>
+          Access file (TOML): API keys with roles and collections, single sign-on with an identity provider's tokens, trusted proxy headers, audit log. Read again when it changes. Works together with --api-key
+          
+          [env: MUNINN_AUTH_CONFIG]
 
       --allowed-host <HOST>
           Also accept this host name in Host and Origin headers (repeatable or comma-separated; "*" accepts any). localhost, 127.0.0.1, ::1 and the --addr host are always accepted

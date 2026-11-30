@@ -308,6 +308,19 @@ impl HttpClient {
   }
 }
 
+/// Checks that `tls` can be used (its files are readable PEM, a client
+/// certificate has its key): the error a first request would give, now.
+pub(crate) fn check_tls(tls: &TlsClientConfig) -> Result<(), ClientError> {
+  client_config(tls).map(|_| ())
+}
+
+/// Whether `url` is `https://` and its host (without brackets), as
+/// requests read it; an error for what requests refuse (user names in
+/// the address, spaces and control characters, bad ports).
+pub(crate) fn url_host(url: &str) -> Result<(bool, String), ClientError> {
+  Url::parse(url).map(|u| (u.https, u.host))
+}
+
 /// The client TLS configuration: system CAs plus `tls.ca`, and the
 /// client certificate if any.
 fn client_config(

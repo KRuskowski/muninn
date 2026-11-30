@@ -11,21 +11,25 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
-use axum::Router;
 use axum::body::Body;
-use axum::extract::{FromRequestParts, Path, RawQuery, Request, State};
+use axum::extract::{
+  Extension, FromRequestParts, Path, RawQuery, Request, State,
+};
 use axum::http::header::CONTENT_TYPE;
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{MethodFilter, on};
+use axum::{Router, handler::Handler};
 use muninn::{BackupOptions, BackupReport, Collection, Database};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::Semaphore;
 
+use crate::auth::policy::{Principal, Role};
+use crate::auth::{self, Access, routes};
 use crate::error::{ApiError, ErrorCode};
 use crate::guard::{self, Limits};
 use crate::metrics::{self, Metrics};
@@ -74,8 +78,15 @@ pub struct ServerConfig {
   /// and `::1`.
   pub allowed_hosts: Vec<String>,
   /// When set, every request except `GET /v1/health` must carry
-  /// `Authorization: Bearer <api_key>`.
+  /// `Authorization: Bearer <api_key>` (or other credentials that
+  /// [`ServerConfig::access`] accepts). This key has the `admin` role on
+  /// every collection.
   pub api_key: Option<String>,
+  /// Users, roles and single sign-on: API keys with roles and collection
+  /// lists, identity-provider tokens and trusted proxy headers (see
+  /// [`Access`]). With neither this nor [`ServerConfig::api_key`], every
+  /// request may do everything.
+  pub access: Option<Access>,
   /// Directory `POST /v1/backup` writes backups into (paths in requests
   /// are resolved inside it). `None` turns the endpoint off.
   pub backup_dir: Option<PathBuf>,
@@ -102,6 +113,7 @@ impl Default for ServerConfig {
         .map(String::from)
         .to_vec(),
       api_key: None,
+      access: None,
       backup_dir: None,
       tls: None,
     }
@@ -185,6 +197,12 @@ impl ServerConfig {
   /// Sets [`ServerConfig::api_key`].
   pub fn api_key(mut self, key: Option<String>) -> Self {
     self.api_key = key;
+    self
+  }
+
+  /// Sets [`ServerConfig::access`].
+  pub fn access(mut self, access: Option<Access>) -> Self {
+    self.access = access;
     self
   }
 
@@ -345,60 +363,113 @@ impl AppState {
   }
 }
 
-/// The HTTP API under `/v1` and the Prometheus metrics at `/metrics`
-/// (see `docs/API.md`), with their guards: Host and Origin check, API
-/// key, and the cap on requests in flight.
-pub fn router(state: AppState) -> Router {
-  Router::new()
-    .route("/metrics", get(prometheus))
-    .route("/v1/health", get(health))
-    .route("/v1/stats", get(stats))
-    .route("/v1/backup", post(backup))
-    .route("/v1/collections", get(list_collections))
-    .route(
-      "/v1/collections/{name}",
-      put(create_collection)
-        .get(describe_collection)
-        .delete(drop_collection),
-    )
-    .route(
-      "/v1/collections/{name}/documents",
-      post(upsert).delete(delete_documents).get(scan_get),
-    )
-    .route(
-      "/v1/collections/{name}/documents:bulk",
-      post(crate::bulk::bulk),
-    )
-    .route(
-      "/v1/collections/{name}/documents:write",
-      post(write_documents),
-    )
-    .route("/v1/collections/{name}/documents:scan", post(scan_post))
-    .route("/v1/collections/{name}/documents/{id}", get(get_document))
-    .route("/v1/collections/{name}/search", post(search))
-    .route("/v1/collections/{name}/flush", post(flush))
-    .route("/v1/collections/{name}/compact", post(compact))
+/// Adds `handler` for `method` on `path`, which must be in the access
+/// table [`routes::ROUTES`]: a route without a role cannot be added.
+pub(crate) fn add<H, T>(
+  r: Router<AppState>,
+  method: &'static str,
+  path: &'static str,
+  handler: H,
+) -> Router<AppState>
+where
+  H: Handler<T, AppState>,
+  T: 'static,
+{
+  assert!(
+    routes::find(method, path).is_some(),
+    "{method} {path} has no entry in auth::routes::ROUTES: say which role \
+     it needs"
+  );
+  let filter = match method {
+    "GET" => MethodFilter::GET,
+    "PUT" => MethodFilter::PUT,
+    "POST" => MethodFilter::POST,
+    "DELETE" => MethodFilter::DELETE,
+    m => panic!("unexpected method {m}"),
+  };
+  r.route(path, on(filter, handler))
+}
+
+/// The routes, each with its role in [`routes::ROUTES`].
+pub(crate) fn routes() -> Router<AppState> {
+  let mut r = Router::new();
+  r = add(r, "GET", "/metrics", prometheus);
+  r = add(r, "GET", "/v1/health", health);
+  r = add(r, "GET", "/v1/stats", stats);
+  r = add(r, "POST", "/v1/backup", backup);
+  r = add(r, "GET", "/v1/collections", list_collections);
+  let c = "/v1/collections/{name}";
+  r = add(r, "PUT", c, create_collection);
+  r = add(r, "GET", c, describe_collection);
+  r = add(r, "DELETE", c, drop_collection);
+  let d = "/v1/collections/{name}/documents";
+  r = add(r, "POST", d, upsert);
+  r = add(r, "DELETE", d, delete_documents);
+  r = add(r, "GET", d, scan_get);
+  r = add(
+    r,
+    "POST",
+    "/v1/collections/{name}/documents:bulk",
+    crate::bulk::bulk,
+  );
+  r = add(
+    r,
+    "POST",
+    "/v1/collections/{name}/documents:write",
+    write_documents,
+  );
+  r = add(
+    r,
+    "POST",
+    "/v1/collections/{name}/documents:scan",
+    scan_post,
+  );
+  r = add(
+    r,
+    "GET",
+    "/v1/collections/{name}/documents/{id}",
+    get_document,
+  );
+  r = add(r, "POST", "/v1/collections/{name}/search", search);
+  r = add(r, "POST", "/v1/collections/{name}/flush", flush);
+  r = add(r, "POST", "/v1/collections/{name}/compact", compact);
+  r
+}
+
+/// Wraps `routes` in the guards, outermost last: metrics, audit log,
+/// request log, Host and Origin check, authentication and permissions,
+/// the request cap.
+pub(crate) fn guarded(routes: Router<AppState>, state: AppState) -> Router {
+  routes
     .fallback(unknown_route)
     .method_not_allowed_fallback(wrong_method)
-    // Outermost last: log, then host check, key, request cap.
     .layer(middleware::from_fn_with_state(
       state.clone(),
       guard::limit_requests,
     ))
     .layer(middleware::from_fn_with_state(
       state.clone(),
-      guard::check_api_key,
+      auth::authenticate,
     ))
     .layer(middleware::from_fn_with_state(
       state.clone(),
       guard::check_host,
     ))
     .layer(middleware::from_fn(log_request))
+    .layer(middleware::from_fn_with_state(state.clone(), auth::audit))
     .layer(middleware::from_fn_with_state(
       state.clone(),
       metrics::track,
     ))
     .with_state(state)
+}
+
+/// The HTTP API under `/v1` and the Prometheus metrics at `/metrics`
+/// (see `docs/API.md`), with their guards: Host and Origin check,
+/// authentication and permissions (API key, [`Access`] rules), and the
+/// cap on requests in flight.
+pub fn router(state: AppState) -> Router {
+  guarded(routes(), state)
 }
 
 // ---------------------------------------------------------------------
@@ -562,21 +633,36 @@ pub(crate) fn stats_json(db: &Database) -> Result<Value, ApiError> {
   Ok(json!({"collections": collections, "unavailable": unavailable}))
 }
 
-async fn stats(State(st): State<AppState>) -> Result<Response, ApiError> {
-  blocking(move || json_response(StatusCode::OK, &stats_json(&st.db)?)).await
+async fn stats(
+  State(st): State<AppState>,
+  Extension(p): Extension<Arc<Principal>>,
+) -> Result<Response, ApiError> {
+  blocking(move || {
+    let mut v = stats_json(&st.db)?;
+    for key in ["collections", "unavailable"] {
+      if let Some(m) = v[key].as_object_mut() {
+        m.retain(|name, _| p.can_read(name));
+      }
+    }
+    json_response(StatusCode::OK, &v)
+  })
+  .await
 }
 
 async fn list_collections(
   State(st): State<AppState>,
+  Extension(p): Extension<Arc<Principal>>,
 ) -> Result<Response, ApiError> {
   blocking(move || {
-    let names = st.db.list_collections()?;
+    let mut names = st.db.list_collections()?;
+    names.retain(|n| p.can_read(n));
+    let mut unavailable = model::unavailable_json(&st.db);
+    if let Some(m) = unavailable.as_object_mut() {
+      m.retain(|name, _| p.can_read(name));
+    }
     json_response(
       StatusCode::OK,
-      &json!({
-        "collections": names,
-        "unavailable": model::unavailable_json(&st.db),
-      }),
+      &json!({"collections": names, "unavailable": unavailable}),
     )
   })
   .await
@@ -818,7 +904,10 @@ async fn flush(
 }
 
 async fn prometheus(State(st): State<AppState>) -> Result<Response, ApiError> {
-  let text = blocking(move || Ok(metrics::render(&st.metrics, &st.db))).await?;
+  let text = blocking(move || {
+    Ok(metrics::render(&st.metrics, &st.db, st.cfg.access.as_ref()))
+  })
+  .await?;
   Ok(
     (
       StatusCode::OK,
@@ -958,8 +1047,40 @@ pub(crate) fn backup_json(r: &BackupReport) -> Value {
   })
 }
 
+/// Refuses a backup of collections `p` may not back up: all of them
+/// (`None`) needs `admin` on every collection, a list needs `admin` on
+/// each.
+fn check_backup_allowed(
+  p: &Principal,
+  collections: Option<&[String]>,
+) -> Result<(), ApiError> {
+  let denied = match collections {
+    None => (!p.allows(Role::Admin, None)).then(|| {
+      "a backup of all collections needs the admin role on every \
+       collection; name the collections to back up"
+        .to_string()
+    }),
+    Some(list) => {
+      list
+        .iter()
+        .find(|c| !p.allows(Role::Admin, Some(c)))
+        .map(|c| {
+          format!("a backup of collection {c:?} needs the admin role on it")
+        })
+    }
+  };
+  match denied {
+    Some(why) => Err(ApiError::new(
+      ErrorCode::Forbidden,
+      format!("{} may not do this: {why}", p.describe()),
+    )),
+    None => Ok(()),
+  }
+}
+
 async fn backup(
   State(st): State<AppState>,
+  Extension(p): Extension<Arc<Principal>>,
   headers: HeaderMap,
   body: Body,
 ) -> Result<Response, ApiError> {
@@ -968,6 +1089,7 @@ async fn backup(
   blocking(move || {
     let req: BackupRequest = serde_json::from_slice(&body.bytes)
       .map_err(|e| model::json_error("request body", e))?;
+    check_backup_allowed(&p, req.collections.as_deref())?;
     let Some(base) = &st.cfg.backup_dir else {
       return Err(ApiError::new(
         ErrorCode::Forbidden,

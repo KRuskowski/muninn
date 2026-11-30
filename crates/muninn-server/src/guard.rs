@@ -1,6 +1,6 @@
-//! Request guards: which hosts may call the API, the optional API key,
-//! the cap on requests in flight, and reading request bodies within the
-//! size, memory and time limits.
+//! Request guards: which hosts may call the API, the cap on requests in
+//! flight, and reading request bodies within the size, memory and time
+//! limits. Who may call it is decided in `crate::auth`.
 //!
 //! Browsers are the threat these checks address. Any web page can send a
 //! "simple" cross-origin POST (`text/plain`, no preflight) to a server on
@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
-use axum::http::header::{AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, HOST};
+use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE, HOST};
 use axum::http::{HeaderMap, Method};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -50,9 +50,24 @@ fn host_allowed(st: &AppState, host: &str) -> bool {
   hosts.iter().any(|h| h == "*" || h == host)
 }
 
+/// Whether every request must carry a credential that browsers never add
+/// by themselves: an API key or a token (`--api-key`, or an access file
+/// without a `[proxy]`). False when some credentials are ambient: client
+/// certificates and a signing-in proxy's session (its identity headers)
+/// are added by the browser to any request, also one a page of another
+/// site makes it send; and so is nothing at all.
+pub(crate) fn only_explicit_credentials(cfg: &crate::ServerConfig) -> bool {
+  let proxy = cfg
+    .access
+    .as_ref()
+    .is_some_and(|a| a.current().proxy.is_some());
+  (cfg.api_key.is_some() || cfg.access.is_some()) && !proxy
+}
+
 /// Refuses requests whose `Host` (or absolute URI) or `Origin` names a
 /// host outside [`crate::ServerConfig::allowed_hosts`] (where `*` covers
-/// `Origin` only when an API key is required).
+/// `Origin` only when every request needs an explicit credential, see
+/// [`only_explicit_credentials`]).
 pub(crate) async fn check_host(
   State(st): State<AppState>,
   req: Request,
@@ -89,12 +104,12 @@ pub(crate) async fn check_host(
   }
   if let Some(origin) = req.headers().get("origin") {
     let host = origin.to_str().ok().and_then(origin_host);
-    // `*` lets pages of any origin through only when an API key is
-    // required: browsers never add the key by themselves. Without one
-    // (client certificates alone, which browsers do send by themselves, or
-    // nothing), only the listed hosts count, so another site's page cannot
+    // `*` lets pages of any origin through only when every request needs
+    // a key or token: browsers never add those by themselves. With
+    // ambient credentials (client certificates, a proxy's session) or
+    // none, only the listed hosts count, so another site's page cannot
     // make a visitor's browser send a form POST (/flush, /compact).
-    let any_origin = any && st.cfg.api_key.is_some();
+    let any_origin = any && only_explicit_credentials(&st.cfg);
     let ok = match &host {
       Some(h) => {
         any_origin || st.cfg.allowed_hosts.iter().any(|a| a != "*" && a == h)
@@ -112,44 +127,56 @@ pub(crate) async fn check_host(
   next.run(req).await
 }
 
-/// Compares two byte strings in time that depends only on their lengths.
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-  let mut diff = u8::from(a.len() != b.len());
-  for i in 0..a.len().max(b.len()) {
-    let x = a.get(i).copied().unwrap_or(0);
-    let y = b.get(i).copied().unwrap_or(0);
-    diff |= x ^ y;
+/// Refuses a request that changes something (any method but `GET`,
+/// `HEAD` and `OPTIONS`) unless it can only have come from the server's
+/// own pages or from a program, never from another web site: used for
+/// credentials a browser attaches by itself (a signing-in proxy's session
+/// cookie), which a cross-site form would otherwise carry along.
+///
+/// Such a request must declare `Content-Type: application/json` (or
+/// `application/x-ndjson`), which a page of another site can only send
+/// after a CORS preflight this server never approves; its
+/// `Sec-Fetch-Site`, if present, must be `same-origin` or `none`; and its
+/// `Origin`, if present, must name the host of the request itself,
+/// whatever `--allowed-host` accepts.
+pub(crate) fn check_same_origin_write(
+  method: &Method,
+  headers: &HeaderMap,
+) -> Result<(), ApiError> {
+  if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+    return Ok(());
   }
-  diff == 0
-}
-
-/// Requires `Authorization: Bearer <key>` when an API key is configured,
-/// on every route except `GET /v1/health`.
-pub(crate) async fn check_api_key(
-  State(st): State<AppState>,
-  req: Request,
-  next: Next,
-) -> Response {
-  if let Some(key) = &st.cfg.api_key {
-    let health =
-      req.method() == Method::GET && req.uri().path() == "/v1/health";
-    let given = req
-      .headers()
-      .get(AUTHORIZATION)
-      .and_then(|h| h.to_str().ok())
-      .and_then(|h| h.strip_prefix("Bearer "))
-      .map(str::trim);
-    let ok =
-      given.is_some_and(|g| constant_time_eq(g.as_bytes(), key.as_bytes()));
-    if !health && !ok {
-      return ApiError::new(
-        ErrorCode::Unauthenticated,
-        "missing or wrong API key; send \"Authorization: Bearer <key>\"",
-      )
-      .into_response();
+  let refuse = |why: &str| {
+    Err(ApiError::new(
+      ErrorCode::Forbidden,
+      format!(
+        "refused a change signed in through the proxy: {why} (protection \
+         against cross-site requests; programs should send \
+         Content-Type: application/json, or use an API key or token)"
+      ),
+    ))
+  };
+  let text = |name| headers.get(name).and_then(|v| v.to_str().ok());
+  let site = text("sec-fetch-site").map(str::to_ascii_lowercase);
+  if site
+    .as_deref()
+    .is_some_and(|s| s != "same-origin" && s != "none")
+  {
+    return refuse("the browser says it comes from another site");
+  }
+  if let Some(origin) = headers.get("origin") {
+    let host = headers.get(HOST).and_then(|h| h.to_str().ok()).map(host_of);
+    let origin = origin.to_str().ok().and_then(origin_host);
+    if origin.is_none() || origin != host {
+      return refuse("its Origin is another site");
     }
   }
-  next.run(req).await
+  if check_content_type(headers, &["application/json", "application/x-ndjson"])
+    .is_err()
+  {
+    return refuse("it has no Content-Type: application/json");
+  }
+  Ok(())
 }
 
 /// Refuses requests beyond [`crate::ServerConfig::max_requests`] in
@@ -303,14 +330,5 @@ mod tests {
       Some("evil.example")
     );
     assert_eq!(origin_host("null"), None);
-  }
-
-  #[test]
-  fn constant_time_comparison() {
-    assert!(constant_time_eq(b"secret", b"secret"));
-    assert!(!constant_time_eq(b"secret", b"secreT"));
-    assert!(!constant_time_eq(b"secret", b"secret2"));
-    assert!(!constant_time_eq(b"", b"x"));
-    assert!(constant_time_eq(b"", b""));
   }
 }
