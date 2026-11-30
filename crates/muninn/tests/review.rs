@@ -325,32 +325,89 @@ fn damaged_log_refuses_to_open_instead_of_losing_writes() {
   }
 }
 
-/// CPU time (user + system, in clock ticks) of this process's thread
-/// named `name`.
+/// Ids of this process's threads named `name`.
 #[cfg(target_os = "linux")]
-fn thread_ticks(name: &str) -> u64 {
+fn threads_named(name: &str) -> Vec<String> {
+  let mut v = Vec::new();
   for e in std::fs::read_dir("/proc/self/task").unwrap() {
     let p = e.unwrap().path();
     let comm = std::fs::read_to_string(p.join("comm")).unwrap_or_default();
-    if comm.trim() != name {
-      continue;
+    if comm.trim() == name {
+      v.push(p.file_name().unwrap().to_string_lossy().into_owned());
     }
-    let stat = std::fs::read_to_string(p.join("stat")).unwrap();
-    // Fields after the parenthesised name: state is field 3, utime 14,
-    // stime 15.
-    let rest = &stat[stat.rfind(')').unwrap() + 2..];
-    let f: Vec<&str> = rest.split(' ').collect();
-    return f[11].parse::<u64>().unwrap() + f[12].parse::<u64>().unwrap();
   }
-  panic!("no thread named {name}");
+  v
+}
+
+/// The id of the one thread named `name` that `start` starts. Threads
+/// take their creator's name unless given one, so threads that a thread
+/// named `name` starts later (rayon's, say) are named `name` too; this
+/// tells them apart by being new.
+#[cfg(target_os = "linux")]
+fn new_thread_named<T>(name: &str, start: impl FnOnce() -> T) -> (T, String) {
+  let old = threads_named(name);
+  let r = start();
+  // A thread sets its own name once it runs.
+  let end = Instant::now() + Duration::from_secs(60);
+  loop {
+    let new: Vec<_> = threads_named(name)
+      .into_iter()
+      .filter(|t| !old.contains(t))
+      .collect();
+    match new.len() {
+      0 if Instant::now() < end => std::thread::sleep(Duration::from_millis(1)),
+      1 => return (r, new.into_iter().next().unwrap()),
+      _ => panic!("expected one new thread named {name}, found {new:?}"),
+    }
+  }
+}
+
+/// CPU time (user + system, in clock ticks) of thread `tid` of this
+/// process, and how often it went to sleep (voluntary context switches:
+/// one per wait, so a polling thread shows one per poll).
+#[cfg(target_os = "linux")]
+fn thread_cpu_and_sleeps(tid: &str) -> (u64, u64) {
+  let p = Path::new("/proc/self/task").join(tid);
+  let stat = std::fs::read_to_string(p.join("stat")).unwrap();
+  // Fields after the parenthesised name: state is field 3, utime 14,
+  // stime 15.
+  let rest = &stat[stat.rfind(')').unwrap() + 2..];
+  let f: Vec<&str> = rest.split(' ').collect();
+  let ticks = f[11].parse::<u64>().unwrap() + f[12].parse::<u64>().unwrap();
+  let status = std::fs::read_to_string(p.join("status")).unwrap();
+  let sleeps = status
+    .lines()
+    .find_map(|l| l.strip_prefix("voluntary_ctxt_switches:"))
+    .unwrap()
+    .trim()
+    .parse::<u64>()
+    .unwrap();
+  (ticks, sleeps)
 }
 
 /// Segments waiting for a graph are merged once writes pause for
 /// `merge_idle_delay`. While writes go on, the background worker must
 /// sleep, not poll, also with a zero delay (which merges at once).
+///
+/// Nothing here depends on how fast the machine or its disk is: the
+/// merge is waited for (it syncs several files, which takes long on a
+/// slow or busy disk), and the worker's CPU time and wakeups are bounded
+/// in proportion to the time they were measured over. The bounds hold
+/// for a worker that waits, whatever the load: it checks for a pause at
+/// most once a millisecond. A polling worker exceeds them on an idle
+/// machine, though not always under load (it gets less CPU, and the
+/// writers pause often enough for the merge to end the polling), so the
+/// unit test `idle_check_merges_at_once_or_waits_at_least_a_millisecond`
+/// pins the wait itself.
 #[cfg(target_os = "linux")]
 #[test]
 fn idle_merge_wait_does_not_spin_under_writes() {
+  // Clock ticks per second on Linux (`USER_HZ`).
+  const HZ: f64 = 100.0;
+  let all_graphs = |c: &muninn::Collection| {
+    let st = c.stats().unwrap();
+    st.segments.iter().all(|s| s.vector_index == "hnsw")
+  };
   for delay in [Duration::ZERO, Duration::from_micros(1)] {
     let dir = TestDir::new("idle-spin");
     let opts = Options::default()
@@ -360,7 +417,9 @@ fn idle_merge_wait_does_not_spin_under_writes() {
       .merge_idle_delay(delay);
     let db = Database::open(dir.path(), opts).unwrap();
     let field = muninn::VectorField::hnsw(4, muninn::Metric::L2);
-    let c = db.create_collection("s", Schema::vector(field)).unwrap();
+    let (c, worker) = new_thread_named("muninn-s", || {
+      db.create_collection("s", Schema::vector(field)).unwrap()
+    });
     let vdoc = |id: u64| {
       Document::new(id).vector(vec![id as f32, 1.0, 2.0, (id % 7) as f32])
     };
@@ -370,33 +429,56 @@ fn idle_merge_wait_does_not_spin_under_writes() {
     // Deletes of unknown ids: a steady stream of writes that adds no
     // documents and fills no memtable.
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let writes = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     let writers: Vec<_> = (0..3)
       .map(|_| {
-        let (c, stop) = (c.clone(), stop.clone());
+        let (c, stop, n) = (c.clone(), stop.clone(), writes.clone());
         std::thread::spawn(move || {
           while !stop.load(std::sync::atomic::Ordering::Relaxed) {
             c.delete(&[Id::U64(u64::MAX)]).unwrap();
+            n.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
           }
         })
       })
       .collect();
+    let written = || writes.load(std::sync::atomic::Ordering::Relaxed);
     c.upsert(&(100..110).map(vdoc).collect::<Vec<_>>()).unwrap();
     c.flush().unwrap();
-    let before = thread_ticks("muninn-s");
-    std::thread::sleep(Duration::from_millis(500));
-    let used = thread_ticks("muninn-s") - before;
+    let (t0, w0) = (Instant::now(), written());
+    let (ticks0, sleeps0) = thread_cpu_and_sleeps(&worker);
+    if delay.is_zero() {
+      // Merged at once, although writes never pause.
+      let end = t0 + Duration::from_secs(60);
+      while !all_graphs(&c) {
+        assert!(Instant::now() < end, "never merged: {:?}", c.stats());
+        std::thread::sleep(Duration::from_millis(5));
+      }
+    }
+    // With 1 us the merge waits (or runs, if the writers happened to
+    // pause for a millisecond). Measure for at least 0.5 s, and until the
+    // writers have made progress, so the worker had writes to react to
+    // however little CPU they got.
+    while t0.elapsed() < Duration::from_millis(500) || written() - w0 < 1000 {
+      std::thread::sleep(Duration::from_millis(10));
+    }
+    let (ticks1, sleeps1) = thread_cpu_and_sleeps(&worker);
+    let secs = t0.elapsed().as_secs_f64();
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     for w in writers {
       w.join().unwrap();
     }
-    // 100 ticks per second on Linux: a spinning worker uses about 50.
-    assert!(used < 15, "{delay:?}: worker used {used} ticks in 0.5 s");
-    if delay.is_zero() {
-      let st = c.stats().unwrap();
-      assert!(
-        st.segments.iter().all(|s| s.vector_index == "hnsw"),
-        "{st:?}"
-      );
-    }
+    let (ticks, sleeps) = (ticks1 - ticks0, sleeps1 - sleeps0);
+    // A busy loop uses all the CPU it gets: allow 30% of a core.
+    assert!(
+      (ticks as f64) < 0.3 * HZ * secs,
+      "{delay:?}: worker used {ticks} ticks in {secs:.2} s"
+    );
+    // A waiting worker wakes at most once a millisecond to check for a
+    // pause, plus a few times for locks and the merge's file syncs; one
+    // that polls with a shorter timeout wakes several times as often.
+    assert!(
+      (sleeps as f64) < 2000.0 * secs + 200.0,
+      "{delay:?}: worker woke {sleeps} times in {secs:.2} s"
+    );
   }
 }
