@@ -4,7 +4,7 @@
 mod common;
 
 use common::{Clusters, init_pool, random_set, recall};
-use muninn_core::{AlignedBuf, BitSet, DocId, Metric, Region};
+use muninn_core::{AlignedBuf, BitSet, DocId, Hit, Metric, Region};
 use muninn_vector::{
   FlatIndex, HnswIndex, HnswParams, Quantization, SearchParams, VectorIndex,
 };
@@ -465,10 +465,25 @@ fn bad_sq8_sections_are_rejected() {
 
 /// Sparse data (each value nonzero with probability 10% or 20%, so every
 /// dimension's interquartile range is 0) keeps its SQ8 codes: few vectors
-/// at full precision, recall within 0.03 of full precision.
+/// at full precision, recall within 0.03 of full precision on the same
+/// graph.
+///
+/// The graph is built on one thread, which is deterministic; a parallel
+/// build differs from run to run, and on this data so did the measured
+/// gap (0 to 0.035 on 100 queries). At 10% density about 3.5% of the
+/// vectors are all zero, exact duplicates: for a query that is all zero
+/// too, the oracle names the ten of them with the smallest ids and the
+/// graph returns whichever ten it reached, and a descent that ends among
+/// them can stay there, which on most parallel graphs cost the search with
+/// codes one query (0.01). So recall counts every hit as close as the true
+/// k-th neighbour, over 400 queries.
 #[test]
 fn sparse_data_keeps_sq8_codes() {
-  let (n, dim) = (12_000, 32);
+  let (n, dim, nq) = (12_000, 32, 400);
+  let serial = rayon::ThreadPoolBuilder::new()
+    .num_threads(1)
+    .build()
+    .unwrap();
   for dens in [0.1f64, 0.2] {
     let mut g = common::Rng::new(4);
     let mut sparse = |m: usize| -> Vec<f32> {
@@ -483,9 +498,10 @@ fn sparse_data_keeps_sq8_codes() {
         .collect()
     };
     let d = sparse(n);
-    let qs = sparse(100);
-    let full =
-      HnswIndex::build(dim, Metric::L2, HnswParams::default(), &d).unwrap();
+    let qs = sparse(nq);
+    let full = serial
+      .install(|| HnswIndex::build(dim, Metric::L2, HnswParams::default(), &d))
+      .unwrap();
     let mut idx = full.clone();
     idx.set_quantization(Quantization::Sq8);
     assert!(
@@ -494,15 +510,41 @@ fn sparse_data_keeps_sq8_codes() {
       idx.stats().exact_rows
     );
     let flat = FlatIndex::from_vectors(dim, Metric::L2, &d).unwrap();
-    let sp = SearchParams::new(10).ef(64);
+    let sp = SearchParams::new(K).ef(64);
     let (mut rq, mut rf) = (0.0, 0.0);
     for q in qs.chunks_exact(dim) {
       let t = flat.search(q, &sp, None).unwrap();
-      rq += recall(&idx.search(q, &sp, None).unwrap(), &t);
-      rf += recall(&full.search(q, &sp, None).unwrap(), &t);
+      rq += recall_with_ties(&d, q, &idx.search(q, &sp, None).unwrap(), &t);
+      rf += recall_with_ties(&d, q, &full.search(q, &sp, None).unwrap(), &t);
     }
-    let (rq, rf) = (rq / 100.0, rf / 100.0);
+    let (rq, rf) = (rq / nq as f64, rf / nq as f64);
     println!("density {dens}: sq8 {rq:.4} full {rf:.4}");
     assert!(rq >= rf - 0.03, "density {dens}: {rq:.4} vs {rf:.4}");
   }
+}
+
+/// L2 recall of `got` against the exact top `truth`, where a hit counts if
+/// it is at most as far from `q` as the farthest of `truth` (distances
+/// recomputed here in `f64` from the rows of `data`): with ties at the
+/// k-th distance any of the tied vectors is a correct answer.
+fn recall_with_ties(
+  data: &[f32],
+  q: &[f32],
+  got: &[Hit],
+  truth: &[Hit],
+) -> f64 {
+  let Some(last) = truth.last() else {
+    return 1.0;
+  };
+  let dist = |id: DocId| -> f64 {
+    let row = &data[id as usize * q.len()..][..q.len()];
+    row
+      .iter()
+      .zip(q)
+      .map(|(&x, &y)| (x as f64 - y as f64).powi(2))
+      .sum()
+  };
+  let bar = dist(last.id) * (1.0 + 1e-6) + 1e-12;
+  let found = got.iter().filter(|h| dist(h.id) <= bar).count();
+  found.min(truth.len()) as f64 / truth.len() as f64
 }
