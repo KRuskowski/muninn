@@ -60,6 +60,14 @@ use crate::version::{Source, Version};
 /// records copied under one memtable lock.
 const BATCH: usize = 64;
 
+#[cfg(test)]
+thread_local! {
+  /// Runs before each memtable document is built (unit tests only), so a
+  /// test can write while a scan is inside a piece.
+  static BEFORE_MEM_BUILD: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+    const { std::cell::RefCell::new(None) };
+}
+
 /// Where a scan continues: see the module docs. Opaque; its text form
 /// (`Display`, `FromStr`) is what the HTTP API hands out.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -306,6 +314,12 @@ impl Scan {
             }
           }
           for (d, id, rec) in raw {
+            #[cfg(test)]
+            BEFORE_MEM_BUILD.with_borrow_mut(|h| {
+              if let Some(h) = h {
+                h();
+              }
+            });
             let vec = m.vectors.as_ref().map(|a| a.row(d as usize));
             let doc = build_doc(core, &id, vec, &rec)?;
             self.buf.push_back((view, d, doc));
@@ -400,7 +414,63 @@ fn resolve(v: &Version, epoch: u64, c: &ScanCursor) -> (usize, DocId) {
 
 #[cfg(test)]
 mod tests {
+  use std::cell::Cell;
+  use std::rc::Rc;
+  use std::sync::mpsc;
+  use std::time::Duration;
+
   use super::*;
+  use crate::{Database, Options, Schema};
+
+  /// Documents of a memtable are built outside its lock: an upsert into
+  /// that memtable finishes while a scan is between copying a piece of it
+  /// and building the piece's documents. A writer that waits for the scan
+  /// would wait forever (the scan waits for it); the timeout only tells
+  /// that apart from a slow machine.
+  #[test]
+  fn scan_does_not_build_documents_under_the_memtable_lock() {
+    let dir = std::env::temp_dir()
+      .join(format!("muninn-scan-lock-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let db = Database::open(&dir, Options::default()).unwrap();
+    let c = db.create_collection("c", Schema::text(["body"])).unwrap();
+    let docs: Vec<Document> = (0..100u64)
+      .map(|i| Document::new(i).text("body", format!("doc {i}")))
+      .collect();
+    c.upsert(&docs).unwrap();
+    let waited = Rc::new(Cell::new(None));
+    let hook = {
+      let (c, waited) = (c.clone(), waited.clone());
+      move || {
+        if waited.get().is_some() {
+          return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let c = c.clone();
+        std::thread::spawn(move || {
+          c.upsert(&[Document::new(1000u64).text("body", "new")])
+            .unwrap();
+          let _ = tx.send(());
+        });
+        let done = rx.recv_timeout(Duration::from_secs(60)).is_ok();
+        waited.set(Some(done));
+      }
+    };
+    BEFORE_MEM_BUILD.set(Some(Box::new(hook)));
+    let mut n = 0;
+    for d in c.scan(None).unwrap() {
+      d.unwrap();
+      n += 1;
+    }
+    BEFORE_MEM_BUILD.set(None);
+    assert_eq!(waited.get(), Some(true), "the upsert waited for the scan");
+    // The scan read its snapshot; the upsert happened.
+    assert_eq!(n, 100);
+    assert_eq!(c.scan(None).unwrap().count(), 101);
+    drop(c);
+    drop(db);
+    let _ = std::fs::remove_dir_all(&dir);
+  }
 
   #[test]
   fn cursors_round_trip_through_text() {
