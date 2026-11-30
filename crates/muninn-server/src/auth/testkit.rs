@@ -15,3 +15,7 @@ impl Signer {
     parse_jwks(set.to_string().as_bytes()).unwrap().0.remove(0)
   }
 }
+
+/// An identity provider over HTTPS for the tests of the real fetcher.
+#[path = "../../tests/common/idp.rs"]
+pub(crate) mod idp;

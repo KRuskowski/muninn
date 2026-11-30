@@ -651,9 +651,11 @@ async fn proxy_changes_must_not_come_from_other_sites() {
      \"groups\"\nvalue = \"w\"\nrole = \"admin\"\n"
   );
   let access = Access::from_toml(&text).unwrap();
+  // Any Host; Origins only of the listed host (see
+  // any_origin_only_without_ambient_credentials).
   let cfg = ServerConfig::default()
     .access(Some(access))
-    .allowed_hosts(vec!["*".into()]);
+    .allowed_hosts(vec!["*".into(), "127.0.0.1".into()]);
   let a = app(&dir, cfg);
   let r = get("/v1/collections/docs")
     .method("PUT")
@@ -675,13 +677,9 @@ async fn proxy_changes_must_not_come_from_other_sites() {
     .body(doc.clone())
     .send(&a)
     .await;
+  // Refused by the Host and Origin check already: with a proxy's
+  // (ambient) sign-ins, `*` does not admit other sites' pages.
   assert_eq!(r.0, StatusCode::FORBIDDEN, "{}", r.1);
-  assert!(
-    r.1["error"]["message"]
-      .as_str()
-      .unwrap()
-      .contains("another site")
-  );
   let r = proxy(get(up).method("POST"))
     .header("sec-fetch-site", "cross-site")
     .body(doc.clone())
@@ -728,11 +726,38 @@ async fn proxy_changes_must_not_come_from_other_sites() {
   let r = get(up)
     .method("POST")
     .key("k-admin")
-    .header("origin", "https://evil.example")
+    .header("sec-fetch-site", "cross-site")
     .body(doc)
     .send(&a)
     .await;
   assert_eq!(r.0, StatusCode::OK, "{}", r.1);
+}
+
+/// `--allowed-host '*'` admits pages of any origin only when every
+/// request needs a key or token; with a signing-in proxy (whose sessions
+/// the browser adds by itself, like client certificates) only the listed
+/// hosts' pages.
+#[tokio::test]
+async fn any_origin_only_without_ambient_credentials() {
+  let keys_only = key("admin", "k-admin", "admin", "[\"*\"]");
+  let with_proxy = format!("{keys_only}{PROXY}");
+  for (text, want) in [
+    (keys_only.clone(), StatusCode::OK),
+    (with_proxy, StatusCode::FORBIDDEN),
+  ] {
+    let dir = TestDir::new("auth-any-origin");
+    let access = Access::from_toml(&text).unwrap();
+    let cfg = ServerConfig::default()
+      .access(Some(access))
+      .allowed_hosts(vec!["*".into()]);
+    let a = app(&dir, cfg);
+    let r = get("/v1/collections")
+      .key("k-admin")
+      .header("origin", "https://dashboard.example")
+      .send(&a)
+      .await;
+    assert_eq!(r.0, want, "{}", r.1);
+  }
 }
 
 /// A proxy that appends its identity header instead of replacing it
@@ -815,4 +840,34 @@ async fn the_proxy_secret_is_required_when_configured() {
     .send(&a)
     .await;
   assert_eq!(r.0, StatusCode::UNAUTHORIZED);
+}
+
+/// A proxy user's change whose Origin names another host the server
+/// accepts (so the Host and Origin check lets it through) is still
+/// refused: it must come from the request's own origin.
+#[tokio::test]
+async fn proxy_changes_need_the_requests_own_origin() {
+  let dir = TestDir::new("auth-csrf-own-origin");
+  let text = format!("{}{PROXY}", key("admin", "k-admin", "admin", "[\"*\"]"));
+  let access = Access::from_toml(&text).unwrap();
+  let cfg = ServerConfig::default()
+    .access(Some(access))
+    .allow_host("blog.example");
+  let a = app(&dir, cfg);
+  let r = get("/v1/collections/docs/compact")
+    .method("POST")
+    .from("10.0.0.5:1")
+    .header("x-authentik-username", "root")
+    .header("origin", "https://blog.example")
+    .send(&a)
+    .await;
+  assert_eq!(r.0, StatusCode::FORBIDDEN, "{}", r.1);
+  assert!(
+    r.1["error"]["message"]
+      .as_str()
+      .unwrap()
+      .contains("another site"),
+    "{}",
+    r.1
+  );
 }

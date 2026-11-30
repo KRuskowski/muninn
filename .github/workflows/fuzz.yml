@@ -22,13 +22,13 @@ jobs:
           manifest, tombstone, wal, engine_files, engine_wal, filter_json,
           schema_json, server, auth]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: fuzz
       - run: cargo install cargo-fuzz --locked
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: fuzz/work/corpus/${{ matrix.target }}
           key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
@@ -39,7 +39,7 @@ jobs:
           -t ${{ github.event_name == 'schedule' && 1800 || 120 }}
           ${{ matrix.target }}
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: crashes-${{ matrix.target }}
           path: fuzz/work/artifacts/${{ matrix.target }}

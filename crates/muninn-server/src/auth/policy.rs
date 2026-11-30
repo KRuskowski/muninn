@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::jwt::{self, Jwk};
+use crate::client::TlsClientConfig;
 
 /// What a principal may do. Each role includes the ones below it.
 #[derive(
@@ -302,6 +303,8 @@ pub(crate) struct Issuer {
   /// Keys not fetched successfully for this long are not used any more:
   /// tokens are refused until the provider answers again.
   pub max_key_age: Duration,
+  /// Extra CA and client certificate for fetching the keys.
+  pub tls: TlsClientConfig,
   pub rules: Vec<Rule>,
 }
 
@@ -310,8 +313,12 @@ impl Issuer {
   /// location in a reloaded file keeps its cached keys.
   pub(crate) fn cache_key(&self) -> String {
     match &self.source {
-      KeySource::Discovery(u) => format!("{}\n{u}", self.issuer),
-      KeySource::JwksUri(u) => format!("{}\njwks {u}", self.issuer),
+      KeySource::Discovery(u) => {
+        format!("{}\n{u}\n{:?}", self.issuer, self.tls)
+      }
+      KeySource::JwksUri(u) => {
+        format!("{}\njwks {u}\n{:?}", self.issuer, self.tls)
+      }
       KeySource::Static(_) => String::new(),
     }
   }
@@ -470,6 +477,9 @@ struct OidcToml {
   jwks: Option<String>,
   refresh_seconds: Option<u64>,
   max_key_age_seconds: Option<u64>,
+  ca_file: Option<std::path::PathBuf>,
+  client_cert: Option<std::path::PathBuf>,
+  client_key: Option<std::path::PathBuf>,
   #[serde(default)]
   rule: Vec<RuleToml>,
 }
@@ -596,21 +606,20 @@ pub(crate) fn fetchable_url(url: &str) -> bool {
   if url.bytes().any(|b| b <= b' ' || b == 0x7f || b == b'\\') {
     return false;
   }
-  let (https, rest) =
-    match (url.strip_prefix("https://"), url.strip_prefix("http://")) {
-      (Some(r), _) => (true, r),
-      (None, Some(r)) => (false, r),
-      _ => return false,
-    };
-  let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-  if authority.is_empty() || authority.contains('@') {
+  // The HTTP client's own reading of the URL, so that what is checked
+  // here is what is fetched.
+  let Ok((https, host)) = crate::client::url_host(url) else {
+    return false;
+  };
+  let authority = url.split_once("://").map_or("", |(_, r)| r);
+  let authority = authority.split(['/', '?', '#']).next().unwrap_or("");
+  if authority.contains('@') {
     return false;
   }
   if https {
     return true;
   }
-  let host = crate::guard::host_of(authority);
-  host == "localhost"
+  host.eq_ignore_ascii_case("localhost")
     || host
       .parse::<IpAddr>()
       .is_ok_and(|ip| ip.to_canonical().is_loopback())
@@ -730,6 +739,14 @@ pub(crate) fn parse(text: &str) -> Result<Policy, String> {
         refresh.as_secs()
       ));
     }
+    let tls = TlsClientConfig {
+      ca: o.ca_file,
+      client_cert: o.client_cert,
+      client_key: o.client_key,
+    };
+    if tls != TlsClientConfig::default() {
+      crate::client::check_tls(&tls).map_err(|e| format!("{at}: {e}"))?;
+    }
     let source = match (o.discovery_url, o.jwks_uri, o.jwks) {
       (None, None, None) => KeySource::Discovery(discovery_url(&issuer)),
       (Some(u), None, None) => {
@@ -774,6 +791,7 @@ pub(crate) fn parse(text: &str) -> Result<Policy, String> {
       refresh,
       min_refetch: MIN_REFETCH,
       max_key_age,
+      tls,
       rules,
     }));
   }
@@ -1120,6 +1138,14 @@ mod tests {
         "at most one",
       ),
       (oidc("audience = \"a\"\njwks = \"{}\""), "jwks:"),
+      (
+        oidc("audience = \"a\"\nca_file = \"/nonexistent/ca.pem\""),
+        "ca.pem",
+      ),
+      (
+        oidc("audience = \"a\"\nclient_cert = \"/nonexistent/c.pem\""),
+        "both",
+      ),
       (
         "[[oidc]]\nissuer = \"http://idp.example/\"\naudience = \"a\""
           .to_string(),

@@ -46,7 +46,9 @@ pub enum Advice {
   Random,
   /// Sequential scan: aggressive read-ahead, pages freed sooner.
   Sequential,
-  /// Will be needed soon: starts asynchronous read-in of the range.
+  /// Will be needed soon: starts asynchronous read-in of the whole range
+  /// (advised in pieces of 128 KiB, since Linux reads only the first
+  /// read-ahead window of each call).
   WillNeed,
 }
 
@@ -127,7 +129,11 @@ pub fn advise(region: &Region, advice: Advice) -> Result<()> {
   if bytes.is_empty() {
     return Ok(());
   }
-  let page = page_size();
+  if advice == Advice::WillNeed {
+    // In read-ahead-sized pieces, or Linux reads only the first one.
+    return crate::memory::willneed(bytes).map_err(Into::into);
+  }
+  let page = crate::memory::page_size();
   let start = bytes.as_ptr() as usize;
   let aligned = start & !(page - 1);
   let len = start + bytes.len() - aligned;
@@ -141,13 +147,6 @@ pub fn advise(region: &Region, advice: Advice) -> Result<()> {
     return Err(std::io::Error::last_os_error().into());
   }
   Ok(())
-}
-
-#[cfg(unix)]
-fn page_size() -> usize {
-  // SAFETY: sysconf has no preconditions and only reads system state.
-  let p = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-  if p > 0 { p as usize } else { 4096 }
 }
 
 #[cfg(test)]

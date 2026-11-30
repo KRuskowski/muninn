@@ -23,8 +23,11 @@
         "durable_lsn": 1,
         "last_lsn": 1,
         "live_docs": 5,
+        "locked_bytes": 0,
+        "mapped_bytes": 3456,
         "memtable_docs": 0,
         "pending_flushes": 0,
+        "resident_bytes": 3456,
         "segments": [{"deleted": 0, "docs": 5, "id": 1, "vector_index": "flat"}]
       }
     }

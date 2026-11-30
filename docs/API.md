@@ -18,7 +18,9 @@ What it defends against:
 - **Clients that hold resources.** Request headers must arrive within `--header-timeout` (10 s), which also closes idle keep-alive connections; a request body within `--body-timeout` (60 s); a bulk import may not pause longer than `--bulk-idle-timeout` (30 s). At most `--max-connections` (512) connections are open; more are closed at once. At most `--max-requests` (256) requests run at once and `--max-bulk` (2) bulk imports; beyond that the answer is 503 with `Retry-After: 1`.
 - **Memory exhaustion.** A parsed request takes several times its size in memory, so bodies are limited to `--body-limit` (16 MiB), bulk lines to `--bulk-line-limit` (1 MiB), and all bodies held at once to `--max-body-in-flight` (64 MiB; each bulk import reserves about 18 MiB of it). A body announced larger than the limit is refused with 413 before it is read; a request that would exceed the in-flight budget gets 503.
 
-What it does not do: encryption (TLS). To reach it from other machines, put it behind a reverse proxy that provides TLS, set an API key or an access file (see [Authentication and permissions](#authentication-and-permissions)), open the port only to trusted hosts, and add the name clients use with `--allowed-host NAME` or the environment variable `MUNINN_ALLOWED_HOSTS` (comma-separated names, IPv6 addresses in brackets such as `[fd00::1]`; `--allowed-host` on the command line replaces the variable; `*` turns the Host check off; only do that with an API key). `muninn serve` refuses to listen on any address other than a loopback one (`127.0.0.1`, `::1`, `localhost`) without an API key or access file, and warns that credentials travel unencrypted when it has one, unless it is started with `--insecure-no-auth` (or `MUNINN_INSECURE_NO_AUTH=1`) for a port that is protected in another way. Prefer `MUNINN_API_KEY` over `--api-key`: command lines are visible to other users of the machine.
+HTTPS: `muninn serve --tls-cert <pem> --tls-key <pem>` serves the same API over TLS 1.2/1.3 (HTTP/1.1), reloads the certificate when its files change or on SIGHUP, and with `--tls-client-ca <pem>` requires client certificates signed by that CA (mutual TLS); see [HTTPS and client certificates](https://kruskowski.github.io/muninn/operations/tls.html). The Host and Origin checks, the API key and all limits apply over HTTPS unchanged. Replacing the client CA file closes connections opened under the previous one (after their current request). A plain HTTP request to an HTTPS port gets `400 invalid_argument` saying to use `https://`.
+
+To reach it from other machines, serve HTTPS or put it behind a reverse proxy that provides TLS, set an API key or an access file (see [Authentication and permissions](#authentication-and-permissions)) or require client certificates, open the port only to trusted hosts, and add the name clients use with `--allowed-host NAME` or the environment variable `MUNINN_ALLOWED_HOSTS` (comma-separated names, IPv6 addresses in brackets such as `[fd00::1]`; `--allowed-host` on the command line replaces the variable; `*` turns the Host check off; only do that with an API key, not with client certificates alone; unless every request needs a key or token (an API key, or an access file without a `[proxy]`), `*` still refuses an `Origin` that names an unlisted host, since browsers send client certificates and a signing-in proxy's session by themselves). `muninn serve` refuses to listen on any address other than a loopback one (`127.0.0.1`, `::1`, `localhost`) without an API key, access file or client certificates (`--tls-client-ca`), and warns that credentials travel unencrypted when it has keys or an access file but serves plain HTTP, unless it is started with `--insecure-no-auth` (or `MUNINN_INSECURE_NO_AUTH=1`) for a port that is protected in another way. Prefer `MUNINN_API_KEY` over `--api-key`: command lines are visible to other users of the machine.
 
 ## Authentication and permissions
 
@@ -77,7 +79,8 @@ Messages say exactly what is wrong and where, for example `request body: unknown
   "live_docs": 1000, "deleted_docs": 12, "memtable_docs": 200,
   "pending_flushes": 0,
   "segments": [{"id": 3, "docs": 812, "deleted": 12, "vector_index": "hnsw"}],
-  "last_lsn": 57, "durable_lsn": 57, "checkpoint_lsn": 41
+  "last_lsn": 57, "durable_lsn": 57, "checkpoint_lsn": 41,
+  "mapped_bytes": 1048576, "resident_bytes": 1048576, "locked_bytes": 0
 }},
  "unavailable": {}}
 ```
@@ -87,6 +90,7 @@ Messages say exactly what is wrong and where, for example `request body: unknown
 - `memtable_docs`: recent documents held in memory (already durable in the write-ahead log), not yet in an on-disk segment.
 - `segments`: the immutable on-disk parts; `vector_index` is `hnsw`, `flat` or `none`.
 - `last_lsn`, `durable_lsn`, `checkpoint_lsn`: sequence numbers of the last applied write, of the last write on stable storage, and of the last write contained in segments.
+- `mapped_bytes`, `resident_bytes`, `locked_bytes`: bytes of segment files memory-mapped, how many of them are in RAM right now (on Linux the part in the page cache, on Windows the part in the server's working set), and how many are locked in RAM (`--lock-memory`). `resident_bytes` asks the OS about every page (about 0.3 ms per GiB), so only `GET /v1/stats` measures it; `GET /v1/collections/{name}` and creating a collection return it as `null`, as does any response for which the OS did not say. Searches that need parts outside RAM wait for the disk; `muninn serve --preload` reads everything in at startup. See [Keeping data in RAM](https://kruskowski.github.io/muninn/operations/memory.html).
 - `unavailable`: collections whose files could not be opened when the server started, with the reason, for example `{"old": "corrupt data: ..."}`. The other collections work normally. Every endpoint of an unavailable collection answers `500 internal` with that reason; `DELETE /v1/collections/{name}` removes it.
 
 If a disk failure leaves a collection in an unknown state, it stops accepting writes and its write endpoints answer `503 unavailable` without a `Retry-After` header and with a message saying so; retrying does not help until the server is restarted. Restarting the server reopens it and recovers every acknowledged write.
@@ -312,7 +316,7 @@ If the backup fails, or the server dies during it, the database is not affected 
 
 ## Metrics: `GET /metrics`
 
-Prometheus metrics in the text exposition format (`text/plain; version=0.0.4`): requests by route, method and status code, a latency histogram per route, requests in flight, per-collection documents, segments, bytes on disk, log size, flush and compaction counts and durations, failures, and backups. The list of metrics and suggested alerts are in [Monitoring](https://kruskowski.github.io/muninn/operations/monitoring.html).
+Prometheus metrics in the text exposition format (`text/plain; version=0.0.4`): requests by route, method and status code, a latency histogram per route, requests in flight, per-collection documents, segments, bytes on disk and in RAM, log size, flush and compaction counts and durations, failures, and backups. The list of metrics and suggested alerts are in [Monitoring](https://kruskowski.github.io/muninn/operations/monitoring.html).
 
 The endpoint is guarded like every other: it needs `Authorization: Bearer <key>` when the server has an API key (with an access file, the `admin` role on all collections), and an allowed `Host`. With `per_principal = true` in the access file's `[metrics]`, it also counts requests per caller (`muninn_principal_requests_total`).
 
@@ -323,6 +327,10 @@ curl -sS http://127.0.0.1:7700/metrics
 ## Serving read-only
 
 `muninn serve --read-only --data DIR` opens the database for reading only (`Database::open_read_only`): it changes nothing in `DIR`, so `DIR` may be a backup, a snapshot or on read-only storage, and several read-only servers (and other read-only programs, `muninn check` and offline backups) can have the same database open at once. Reads work as usual; every write (creating or deleting collections, writing or deleting documents, flush, compact, backup) is answered with `403 read_only` before its body is read. It serves what was on disk when it started: every write acknowledged before then, replayed from the write-ahead log. To see newer writes, restart it. While a read-only server has a database open, opening it for writing (another `muninn serve`, `muninn import`) fails with "already open read-only by another process"; `--lock-timeout S` makes either side wait up to `S` seconds for the other to close, with fair turns.
+
+## Keeping the database in RAM
+
+`muninn serve --preload` reads every collection into RAM before the server starts listening (progress is logged), so the first searches are as fast as later ones; segments written later are read in too. `--lock-memory` also locks everything in RAM so it is never paged out (it implies `--preload`); it needs a memory-lock limit large enough for all segment files (`ulimit -l`, systemd `LimitMEMLOCK=`, Docker `--ulimit memlock=-1:-1`), else the server does not start and the error says how much it needs. Both work with `--read-only`, and neither changes what is written to disk. `GET /v1/stats` and `/metrics` show how much of each collection is in RAM. Details: [Keeping data in RAM](https://kruskowski.github.io/muninn/operations/memory.html).
 
 ## Shutdown
 

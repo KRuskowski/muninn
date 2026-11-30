@@ -172,6 +172,16 @@ impl Server {
   /// Starts a server on a free port of `host` (reached via 127.0.0.1)
   /// and waits until it answers.
   fn start(data: &Path, host: &str, extra: &[&str]) -> Server {
+    Self::start_with(data, host, extra, 200)
+  }
+
+  /// Like [`Server::start`] for a server that serves HTTPS: ready when it
+  /// answers plain HTTP with 400 (use https).
+  fn start_https(data: &Path, host: &str, extra: &[&str]) -> Server {
+    Self::start_with(data, host, extra, 400)
+  }
+
+  fn start_with(data: &Path, host: &str, extra: &[&str], ready: u16) -> Server {
     let port = std::net::TcpListener::bind("127.0.0.1:0")
       .unwrap()
       .local_addr()
@@ -204,7 +214,8 @@ impl Server {
     };
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-      if TcpStream::connect(s.addr).is_ok() && s.get("/v1/health", None) == 200
+      if TcpStream::connect(s.addr).is_ok()
+        && s.get("/v1/health", None) == ready
       {
         return s;
       }
@@ -354,6 +365,25 @@ fn credentials_over_plain_http_are_warned_about() {
   );
   s2.settle();
   assert!(!s2.log.join("\n").contains("unencrypted"));
+  // Nor does a server that serves HTTPS itself.
+  let dir3 = TestDir::new("auth-cli-https");
+  let ca = common::certs::Ca::new("auth-cli-https");
+  let (cert, key) = ca.server(1).write(dir3.path(), "server");
+  let mut s3 = Server::start_https(
+    &dir3.path().join("data"),
+    "0.0.0.0",
+    &[
+      "--auth-config",
+      file.to_str().unwrap(),
+      "--tls-cert",
+      cert.to_str().unwrap(),
+      "--tls-key",
+      key.to_str().unwrap(),
+    ],
+  );
+  s3.wait_for("1 API key(s)");
+  s3.settle();
+  assert!(!s3.log.join("\n").contains("unencrypted"), "{:?}", s3.log);
 }
 
 /// A file that does not load stops the server from starting.
@@ -488,4 +518,69 @@ fn audit_lines_name_the_token_subject_and_issuer() {
   }
   srv.settle();
   assert!(!srv.log.join("\n").contains(&token[..30]));
+}
+
+/// The keys of a provider whose certificate this machine does not trust
+/// are not fetched: its tokens are refused (fail closed) and the log
+/// says why. With its CA in `ca_file`, the same token is accepted.
+#[test]
+fn an_untrusted_provider_certificate_fails_closed_with_a_log_line() {
+  use common::idp::Idp;
+  use common::jose::{self, Signer};
+  let dir = TestDir::new("auth-cli-untrusted");
+  let ca = common::certs::Ca::new("auth-cli-untrusted");
+  let leaf = ca.server(1);
+  let rt = tokio::runtime::Builder::new_multi_thread()
+    .worker_threads(1)
+    .enable_all()
+    .build()
+    .unwrap();
+  let idp = rt.block_on(Idp::start(&leaf.pem, &leaf.key_pem));
+  let s = Signer::eddsa("k");
+  let jwks_uri = format!("{}jwks/", idp.issuer());
+  idp.provider(&idp.issuer(), &jwks_uri, jose::jwks(&[&s]));
+  let now = std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .unwrap()
+    .as_secs();
+  let token = s.sign(&serde_json::json!({
+    "iss": idp.issuer(), "aud": "muninn", "exp": now + 300, "sub": "svc",
+    "groups": ["r"],
+  }));
+  let ca_file = ca.write(dir.path(), "idp-ca.pem");
+  for trust in [false, true] {
+    let file = dir.path().join(format!("access-{trust}.toml"));
+    let ca_line = if trust {
+      format!("ca_file = '{}'\n", ca_file.display())
+    } else {
+      String::new()
+    };
+    std::fs::write(
+      &file,
+      format!(
+        "[[oidc]]\nissuer = \"{}\"\naudience = \"muninn\"\n{ca_line}\
+         [[oidc.rule]]\nclaim = \"groups\"\nvalue = \"r\"\nrole = \"read\"\n",
+        idp.issuer()
+      ),
+    )
+    .unwrap();
+    let mut srv = Server::start(
+      &dir.path().join(format!("data-{trust}")),
+      "127.0.0.1",
+      &["--auth-config", file.to_str().unwrap()],
+    );
+    let status = srv.get("/v1/collections", Some(&token));
+    if trust {
+      assert_eq!(status, 200);
+    } else {
+      assert_eq!(status, 401);
+      let line = srv.wait_for("fetching the keys of");
+      assert!(line.contains(&idp.issuer()), "{line}");
+      assert!(
+        line.contains("not signed by a CA this machine trusts"),
+        "{line}"
+      );
+    }
+  }
+  drop(rt);
 }

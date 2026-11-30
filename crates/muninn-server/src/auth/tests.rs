@@ -687,3 +687,154 @@ async fn a_key_for_one_collection_reaches_no_other() {
   let (s, v, _) = send(&app, "GET", "/v1/collections/other", &h, "").await;
   assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
 }
+
+/// A provider over HTTPS with a certificate of a test CA, and the access
+/// rules of `OIDC` pointing at it (with that CA, unless `trust` is false).
+async fn https_provider(env: &Env, trust: bool) -> (testkit::idp::Idp, Access) {
+  let pki = crate::tls::test_pki::pki(&env.dir);
+  let cert = std::fs::read_to_string(&pki.cert).unwrap();
+  let key = std::fs::read_to_string(&pki.key).unwrap();
+  let idp = testkit::idp::Idp::start(&cert, &key).await;
+  let ca = if trust {
+    format!("ca_file = '{}'\n", pki.ca.display())
+  } else {
+    String::new()
+  };
+  let text = OIDC
+    .replace(ISS, &idp.issuer())
+    .replace("principal_claim", &format!("{ca}principal_claim"));
+  (idp, Access::from_toml(&text).unwrap())
+}
+
+fn https_claims(idp: &testkit::idp::Idp) -> Value {
+  claims(json!({"iss": idp.issuer()}))
+}
+
+/// The real fetcher: discovery and keys over HTTPS from a provider with
+/// an internal CA; a valid token is accepted, and a rotated key (new key
+/// id) is fetched again and accepted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn real_fetch_accepts_tokens_and_rotated_keys() {
+  let env = Env::new("https-idp");
+  let (idp, access) = https_provider(&env, true).await;
+  let old = Signer::rsa(SigAlg::Rs256, "old");
+  let new = Signer::es256("new");
+  let jwks = format!("{}jwks/", idp.issuer());
+  idp.provider(&idp.issuer(), &jwks, testkit::jwks(&[&old]));
+  let app = env.app(ServerConfig::default().access(Some(access.clone())));
+  let t = old.sign(&https_claims(&idp));
+  let r = with_token(&app, &t, "/v1/collections").await;
+  assert_eq!(r.0, StatusCode::OK, "{}", r.1);
+  assert_eq!(
+    idp.hits(),
+    ["/app/.well-known/openid-configuration", "/app/jwks/"]
+  );
+  idp.provider(&idp.issuer(), &jwks, testkit::jwks(&[&old, &new]));
+  set_min_refetch(&access, Duration::ZERO);
+  let t = new.sign(&https_claims(&idp));
+  let r = with_token(&app, &t, "/v1/collections").await;
+  assert_eq!(r.0, StatusCode::OK, "{}", r.1);
+  assert_eq!(idp.hits().len(), 4);
+}
+
+/// A discovery document that names another issuer is not used.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn real_fetch_refuses_a_discovery_document_of_another_issuer() {
+  let env = Env::new("https-idp-iss");
+  let (idp, access) = https_provider(&env, true).await;
+  let s = Signer::eddsa("k");
+  let jwks = format!("{}jwks/", idp.issuer());
+  idp.provider("https://evil.example/", &jwks, testkit::jwks(&[&s]));
+  let app = env.app(ServerConfig::default().access(Some(access)));
+  let r =
+    with_token(&app, &s.sign(&https_claims(&idp)), "/v1/collections").await;
+  assert_eq!(r.0, StatusCode::UNAUTHORIZED, "{}", r.1);
+  assert_eq!(idp.hits(), ["/app/.well-known/openid-configuration"]);
+}
+
+/// A discovery document whose key set is on plain http to another
+/// machine: not fetched, tokens refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn real_fetch_refuses_plain_http_key_sets() {
+  let env = Env::new("https-idp-http");
+  let (idp, access) = https_provider(&env, true).await;
+  let s = Signer::eddsa("k");
+  idp.provider(
+    &idp.issuer(),
+    "http://idp.example/application/o/muninn/jwks/",
+    testkit::jwks(&[&s]),
+  );
+  let app = env.app(ServerConfig::default().access(Some(access.clone())));
+  let r =
+    with_token(&app, &s.sign(&https_claims(&idp)), "/v1/collections").await;
+  assert_eq!(r.0, StatusCode::UNAUTHORIZED, "{}", r.1);
+  assert_eq!(idp.hits(), ["/app/.well-known/openid-configuration"]);
+  let iss = access.current().issuers[0].clone();
+  let e = access.issuer_keys(&iss).last_error().unwrap();
+  assert!(e.contains("not an https"), "{e}");
+}
+
+/// Without the provider's CA its certificate is not trusted: tokens are
+/// refused (fail closed) and the reason is kept for the log.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn real_fetch_fails_closed_on_an_untrusted_certificate() {
+  let env = Env::new("https-idp-untrusted");
+  let (idp, access) = https_provider(&env, false).await;
+  let s = Signer::eddsa("k");
+  let jwks = format!("{}jwks/", idp.issuer());
+  idp.provider(&idp.issuer(), &jwks, testkit::jwks(&[&s]));
+  let app = env.app(ServerConfig::default().access(Some(access.clone())));
+  let r =
+    with_token(&app, &s.sign(&https_claims(&idp)), "/v1/collections").await;
+  assert_eq!(r.0, StatusCode::UNAUTHORIZED, "{}", r.1);
+  assert!(idp.hits().is_empty());
+  let iss = access.current().issuers[0].clone();
+  let e = access.issuer_keys(&iss).last_error().unwrap();
+  assert!(e.contains("not signed by a CA this machine trusts"), "{e}");
+}
+
+/// Over HTTPS (the server's own TLS), requests still carry the peer's
+/// address: the proxy's identity headers count from a trusted address,
+/// and not from others.
+#[test]
+fn proxy_headers_count_over_https_connections() {
+  let env = Env::new("tls-proxy");
+  let pki = crate::tls::test_pki::pki(&env.dir);
+  let rt = tokio::runtime::Builder::new_multi_thread()
+    .worker_threads(1)
+    .enable_all()
+    .build()
+    .unwrap();
+  let serve = |trusted: &str| {
+    let text = format!(
+      "[proxy]\ntrusted = [\"{trusted}\"]\n[[proxy.rule]]\nclaim = \
+       \"username\"\nvalue = \"ann\"\nrole = \"read\"\n"
+    );
+    let cfg = ServerConfig::default()
+      .access(Some(Access::from_toml(&text).unwrap()))
+      .tls(Some(crate::TlsConfig::new(&pki.cert, &pki.key)));
+    let listener = rt
+      .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+      .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    rt.spawn(crate::serve(
+      listener,
+      AppState::new(env.db.clone(), cfg),
+      std::future::pending(),
+      std::future::pending(),
+    ));
+    port
+  };
+  let client = crate::client::HttpClient::new(crate::client::TlsClientConfig {
+    ca: Some(pki.ca.clone()),
+    ..Default::default()
+  });
+  let status = |port: u16| {
+    let url = format!("https://127.0.0.1:{port}/v1/collections");
+    let h = [("X-authentik-username", "ann")];
+    client.request("GET", &url, &h, None).unwrap().status
+  };
+  assert_eq!(status(serve("127.0.0.1")), 200);
+  assert_eq!(status(serve("10.9.9.9")), 401);
+  rt.shutdown_timeout(Duration::from_secs(2));
+}

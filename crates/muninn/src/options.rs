@@ -1,5 +1,7 @@
 //! Database options.
 
+use std::panic::AssertUnwindSafe;
+use std::sync::Arc;
 use std::time::Duration;
 
 pub use muninn_store::Durability;
@@ -89,9 +91,105 @@ pub struct Options {
   /// program that starts processes and reopens a database right after
   /// closing it should therefore reopen with a short `lock_timeout`.
   pub lock_timeout: Duration,
+  /// Read every collection's segment files into RAM when the database
+  /// is opened, so the first searches run as fast as later ones instead
+  /// of waiting for the disk. Opening returns once everything is read
+  /// (in parallel, several reads in flight; see
+  /// [`Options::preload_progress`] to follow it). Segments written later
+  /// by flushes and merges are read in as well. The OS may still evict
+  /// the pages under memory pressure; [`Options::lock_memory`] prevents
+  /// that. Works with [`crate::Database::open_read_only`] too. Data
+  /// larger than the free RAM makes the preload evict what it read
+  /// earlier, so it then only costs time. Default false.
+  ///
+  /// [`crate::CollectionStats::resident_bytes`] shows how much is in RAM.
+  pub preload: bool,
+  /// Keep every collection's segment files locked in RAM, so the OS can
+  /// never page them out (`mlock` on Unix; `VirtualLock` on Windows,
+  /// after raising the process's working set). Implies
+  /// [`Options::preload`]: everything is read in on open, then locked.
+  /// Segments written later by flushes and merges are locked too, and
+  /// unlocked when merges replace them. Only caching changes: writes
+  /// still go to disk exactly as without it.
+  ///
+  /// The process must be allowed to lock that much memory. On Linux the
+  /// limit is `RLIMIT_MEMLOCK` (often 8 MiB, or 64 KiB in containers):
+  /// raise it with `ulimit -l`, `LimitMEMLOCK=` (systemd) or `--ulimit
+  /// memlock=` (Docker), or grant `CAP_IPC_LOCK`. If the limit is too
+  /// small, opening fails with [`crate::Error::ResourceLimit`], naming
+  /// how much was needed. The memory must also be there: if locking
+  /// would leave less than a twentieth of the available memory free
+  /// (Linux: `MemAvailable` and the cgroup's `memory.max`; Windows:
+  /// available physical memory), opening fails the same way rather than
+  /// running the system out of memory. If a segment written later cannot
+  /// be locked, the collection keeps working with that segment unlocked
+  /// ([`crate::CollectionStats::locked_bytes`] then falls short of
+  /// `mapped_bytes`) and locking is retried about once a second, so it
+  /// succeeds once there is room, for example after a merge released its
+  /// inputs. Segments a merge replaced are unlocked by the collection's
+  /// background thread, not by a search. Default false.
+  pub lock_memory: bool,
+  /// Called while [`Options::preload`] (or [`Options::lock_memory`])
+  /// reads a collection's files on open: once when it starts, about once
+  /// a second while it runs, and once when it is done. Use it to log
+  /// progress for large databases. Default none.
+  pub preload_progress: Option<PreloadCallback>,
   /// Fault injection for crash tests. Not part of the stable API.
   #[doc(hidden)]
   pub failpoint: Option<Failpoint>,
+  /// Tests: pretend this many bytes of memory were available before
+  /// anything was locked (less what this process has locked since),
+  /// instead of asking the OS, when [`Options::lock_memory`] checks
+  /// there is room.
+  /// Not part of the stable API.
+  #[doc(hidden)]
+  pub available_memory: Option<u64>,
+}
+
+/// How far reading a collection into RAM got (see
+/// [`Options::preload_progress`]).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct PreloadProgress {
+  /// The collection being read.
+  pub collection: String,
+  /// Bytes read so far.
+  pub done_bytes: u64,
+  /// Bytes of the collection's segment files.
+  pub total_bytes: u64,
+  /// Time since this collection's preload started.
+  pub elapsed: Duration,
+  /// The last call for this collection: everything is read.
+  pub finished: bool,
+}
+
+/// A callback that receives [`PreloadProgress`] reports; set with
+/// [`Options::preload_progress`]. It is called from the thread that
+/// opens the database.
+///
+/// Like the rest of [`Options`], it is unwind safe whatever the callback
+/// captures: a callback that panics makes the open that called it panic
+/// and leaves nothing half-done behind (the database is not opened).
+#[derive(Clone)]
+pub struct PreloadCallback(Arc<AssertUnwindSafe<Box<ProgressFn>>>);
+
+type ProgressFn = dyn Fn(&PreloadProgress) + Send + Sync;
+
+impl PreloadCallback {
+  /// Wraps `f`.
+  pub fn new(f: impl Fn(&PreloadProgress) + Send + Sync + 'static) -> Self {
+    Self(Arc::new(AssertUnwindSafe(Box::new(f))))
+  }
+
+  pub(crate) fn call(&self, p: &PreloadProgress) {
+    (self.0)(p);
+  }
+}
+
+impl std::fmt::Debug for PreloadCallback {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str("PreloadCallback(..)")
+  }
 }
 
 impl Default for Options {
@@ -109,7 +207,11 @@ impl Default for Options {
       max_merge_docs: 4_000_000,
       wal_segment_size: 64 << 20,
       lock_timeout: Duration::ZERO,
+      preload: false,
+      lock_memory: false,
+      preload_progress: None,
       failpoint: None,
+      available_memory: None,
     }
   }
 }
@@ -194,6 +296,29 @@ impl Options {
   /// Sets the size of one write-ahead-log file in bytes.
   pub fn wal_segment_size(mut self, bytes: u64) -> Self {
     self.wal_segment_size = bytes;
+    self
+  }
+
+  /// Reads every collection into RAM on open (see [`Options::preload`]).
+  pub fn preload(mut self, on: bool) -> Self {
+    self.preload = on;
+    self
+  }
+
+  /// Keeps every collection locked in RAM (see
+  /// [`Options::lock_memory`]).
+  pub fn lock_memory(mut self, on: bool) -> Self {
+    self.lock_memory = on;
+    self
+  }
+
+  /// Sets the preload progress callback (see
+  /// [`Options::preload_progress`]).
+  pub fn preload_progress(
+    mut self,
+    f: impl Fn(&PreloadProgress) + Send + Sync + 'static,
+  ) -> Self {
+    self.preload_progress = Some(PreloadCallback::new(f));
     self
   }
 

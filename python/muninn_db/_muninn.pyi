@@ -170,9 +170,13 @@ class Collection:
   def compact(self) -> None:
     """Merges all on-disk parts, dropping deleted documents."""
   def stats(self) -> Dict[str, Any]:
-    """Sizes and counters (the HTTP API's `stats` object)."""
+    """Sizes and counters (the HTTP API's `stats` object), including
+    `resident_bytes`, which asks the OS about every page of the files
+    (about 0.3 ms per GiB); `len()` is the cheap way to count."""
   def __len__(self) -> int:
-    """The number of documents that can be found."""
+    """The number of documents that can be found (cheap)."""
+  def __bool__(self) -> bool:
+    """Whether any document can be found (cheap)."""
 
 class Database:
   """An open muninn database: a directory of collections."""
@@ -196,7 +200,9 @@ class Database:
   ) -> "Database":
     """Opens (creating if needed) the database in `path`; with
     `read_only=True` an existing one, for reading only, beside other
-    readers. `lock_timeout=` (seconds) waits for other processes."""
+    readers. `lock_timeout=` (seconds) waits for other processes.
+    `preload=True` reads every collection into RAM before returning;
+    `lock_memory=True` also keeps it locked there (see `Options`)."""
   @property
   def read_only(self) -> bool:
     """Whether the database was opened with `read_only=True`."""

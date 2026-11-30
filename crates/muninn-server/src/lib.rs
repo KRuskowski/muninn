@@ -5,7 +5,9 @@
 //! binary (`muninn serve --data DIR`). `docs/API.md` describes every
 //! endpoint and the security model; the
 //! [user guide](https://kruskowski.github.io/muninn/) covers running and
-//! operating the server.
+//! operating the server. Set [`ServerConfig::tls`] to a [`TlsConfig`]
+//! to serve HTTPS (rustls, with certificate reload and optional client
+//! certificates).
 //!
 //! ```no_run
 //! use std::sync::Arc;
@@ -39,6 +41,7 @@ mod metrics;
 mod model;
 mod paths;
 mod server;
+mod tls;
 
 use std::future::Future;
 use std::sync::Arc;
@@ -47,7 +50,6 @@ use std::time::{Duration, Instant};
 use axum::extract::ConnectInfo;
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
-use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
 use muninn::Database;
 use tokio::sync::{Semaphore, watch};
@@ -56,6 +58,7 @@ use tokio::task::JoinSet;
 pub use auth::{Access, AccessError};
 pub use error::{ApiError, ErrorCode};
 pub use server::{AppState, MAX_BULK_BATCH, ServerConfig, router};
+pub use tls::TlsConfig;
 
 /// Runs the `muninn` command-line tool (`muninn --help`) with the
 /// process's arguments and returns its exit code. This is the whole
@@ -80,6 +83,14 @@ pub fn run_cli() -> std::process::ExitCode {
 /// `ConnectInfo<SocketAddr>`, by which trusted-proxy headers are judged
 /// (see [`Access`]), and an access file loaded with [`Access::load`] is
 /// checked for changes in the background.
+///
+/// With [`ServerConfig::tls`] set it serves HTTPS: each connection must
+/// complete its TLS handshake within [`TlsConfig::handshake_timeout`]
+/// (while it counts towards the connection limit), a plain HTTP request
+/// is answered with 400 and a message saying to use https, and the
+/// certificate files are reloaded when they change and, on Unix, on
+/// SIGHUP (see [`TlsConfig`]). Fails at once if the certificate or key
+/// cannot be loaded.
 pub async fn serve(
   listener: tokio::net::TcpListener,
   state: AppState,
@@ -87,8 +98,21 @@ pub async fn serve(
   force: impl Future<Output = ()>,
 ) -> std::io::Result<()> {
   let cfg = state.config().clone();
-  // Reloads the access file when it changes.
-  let watcher = cfg.access.clone().map(|a| tokio::spawn(a.watch()));
+  let https = match &cfg.tls {
+    Some(t) => Some(Arc::new(tls::Tls::load(t.clone()).map_err(|e| {
+      std::io::Error::new(std::io::ErrorKind::InvalidInput, e)
+    })?)),
+    None => None,
+  };
+  // Stopped when serve returns, however it returns.
+  let _reloader = https
+    .as_ref()
+    .map(|t| AbortOnDrop(tokio::spawn(t.clone().watch())));
+  // Reloads the access file when it changes; stopped like the reloader.
+  let _watcher = cfg
+    .access
+    .clone()
+    .map(|a| AbortOnDrop(tokio::spawn(a.watch())));
   let service = TowerToHyperService::new(router(state));
   let slots = Arc::new(Semaphore::new(cfg.max_connections.max(1)));
   let mut http = http1::Builder::new();
@@ -96,7 +120,10 @@ pub async fn serve(
     .timer(TokioTimer::new())
     .header_read_timeout(cfg.header_timeout)
     .keep_alive(true);
-  let graceful = GracefulShutdown::new();
+  // Every connection holds a receiver; the shutdown sends `true` and
+  // waits until all of them are gone (like hyper-util's GracefulShutdown,
+  // which cannot also close a connection for another reason).
+  let (stop, _) = watch::channel(false);
   let mut conns = JoinSet::new();
   tokio::pin!(shutdown);
   loop {
@@ -124,23 +151,73 @@ pub async fn serve(
     if let Err(e) = tcp.set_nodelay(true) {
       tracing::debug!("cannot set TCP_NODELAY: {e}");
     }
-    let io = TokioIo::new(linger::LingerStream::new(tcp));
-    let svc = WithPeer {
-      inner: service.clone(),
-      peer,
+    let io = linger::LingerStream::new(tcp);
+    let stopping = stop.subscribe();
+    let Some(https) = &https else {
+      let svc = WithPeer {
+        inner: service.clone(),
+        peer,
+      };
+      let conn = http.serve_connection(TokioIo::new(io), svc);
+      conns.spawn(async move {
+        let r = drive(conn, stopping, std::future::pending(), |c| {
+          c.graceful_shutdown()
+        });
+        if let Err(e) = r.await {
+          tracing::debug!("connection from {peer}: {e}");
+        }
+        drop(slot);
+      });
+      continue;
     };
-    let conn = graceful.watch(http.serve_connection(io, svc));
+    // The handshake runs in the connection's task, holding its slot; a
+    // shutdown waits for it like for a request (both are bounded).
+    let (acceptor, generation) = https.acceptor();
+    let superseded = https.superseded(generation);
+    let timeout = https.handshake_timeout();
+    let http = http.clone();
+    let service = service.clone();
     conns.spawn(async move {
-      if let Err(e) = conn.await {
-        tracing::debug!("connection from {peer}: {e}");
+      match tokio::time::timeout(timeout, tls::accept(acceptor, io)).await {
+        Ok(Ok(tls::Accepted::Tls(stream))) => {
+          let svc = WithPeer {
+            inner: service,
+            peer,
+          };
+          let conn = http.serve_connection(TokioIo::new(*stream), svc);
+          // A new client CA closes the connections accepted under the
+          // previous one, after their current request.
+          let superseded = async move {
+            superseded.await;
+            tracing::debug!(
+              "closing the connection from {peer}: the client CA changed"
+            );
+          };
+          let r = drive(conn, stopping, superseded, |c| c.graceful_shutdown());
+          if let Err(e) = r.await {
+            tracing::debug!("connection from {peer}: {e}");
+          }
+        }
+        Ok(Ok(tls::Accepted::Plain(io))) => {
+          drop(stopping);
+          tracing::debug!("plain HTTP from {peer} on the HTTPS port");
+          tls::refuse_plain(io).await;
+        }
+        Ok(Ok(tls::Accepted::Other)) => {}
+        Ok(Ok(tls::Accepted::Failed(e, io))) => {
+          drop(stopping);
+          tracing::debug!("TLS handshake with {peer}: {e}");
+          tls::close_failed(io).await;
+        }
+        Ok(Err(e)) => tracing::debug!("connection from {peer}: {e}"),
+        Err(_) => tracing::debug!(
+          "TLS handshake with {peer} not done after {timeout:?}; closed"
+        ),
       }
       drop(slot);
     });
   }
   drop(listener);
-  if let Some(w) = watcher {
-    w.abort();
-  }
   let open = conns.len();
   if open > 0 {
     tracing::info!(
@@ -148,8 +225,9 @@ pub async fn serve(
       cfg.shutdown_timeout
     );
   }
+  let _ = stop.send(true);
   tokio::select! {
-    () = graceful.shutdown() => {}
+    () = stop.closed() => {}
     () = tokio::time::sleep(cfg.shutdown_timeout) => {
       tracing::warn!(
         "closing {} connection(s) still open after {:?}",
@@ -168,8 +246,42 @@ pub async fn serve(
   Ok(())
 }
 
+/// Serves `conn` to its end. Once `stopping` turns true (the server shuts
+/// down) or `close_early` completes, it calls `graceful` on the
+/// connection, which then finishes its current request and closes.
+async fn drive<C, E>(
+  conn: C,
+  mut stopping: watch::Receiver<bool>,
+  close_early: impl Future<Output = ()>,
+  mut graceful: impl FnMut(std::pin::Pin<&mut C>),
+) -> Result<(), E>
+where
+  C: Future<Output = Result<(), E>>,
+{
+  tokio::pin!(conn);
+  tokio::pin!(close_early);
+  let mut closing = false;
+  loop {
+    tokio::select! {
+      r = conn.as_mut() => return r,
+      // An error means the server is gone: close as well.
+      _ = stopping.wait_for(|s| *s), if !closing => {
+        closing = true;
+        graceful(conn.as_mut());
+      }
+      () = &mut close_early, if !closing => {
+        closing = true;
+        graceful(conn.as_mut());
+      }
+    }
+  }
+}
+
+/// Aborts a task when dropped.
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
 /// A connection's service: the router, with the peer's address added to
-/// every request.
+/// every request (plain and TLS connections alike).
 #[derive(Clone)]
 struct WithPeer<S> {
   inner: S,
@@ -187,6 +299,12 @@ where
   fn call(&self, mut req: hyper::Request<B>) -> Self::Future {
     req.extensions_mut().insert(ConnectInfo(self.peer));
     self.inner.call(req)
+  }
+}
+
+impl<T> Drop for AbortOnDrop<T> {
+  fn drop(&mut self) {
+    self.0.abort();
   }
 }
 

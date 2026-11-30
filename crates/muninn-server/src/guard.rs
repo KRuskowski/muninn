@@ -50,8 +50,24 @@ fn host_allowed(st: &AppState, host: &str) -> bool {
   hosts.iter().any(|h| h == "*" || h == host)
 }
 
+/// Whether every request must carry a credential that browsers never add
+/// by themselves: an API key or a token (`--api-key`, or an access file
+/// without a `[proxy]`). False when some credentials are ambient: client
+/// certificates and a signing-in proxy's session (its identity headers)
+/// are added by the browser to any request, also one a page of another
+/// site makes it send; and so is nothing at all.
+pub(crate) fn only_explicit_credentials(cfg: &crate::ServerConfig) -> bool {
+  let proxy = cfg
+    .access
+    .as_ref()
+    .is_some_and(|a| a.current().proxy.is_some());
+  (cfg.api_key.is_some() || cfg.access.is_some()) && !proxy
+}
+
 /// Refuses requests whose `Host` (or absolute URI) or `Origin` names a
-/// host outside [`crate::ServerConfig::allowed_hosts`].
+/// host outside [`crate::ServerConfig::allowed_hosts`] (where `*` covers
+/// `Origin` only when every request needs an explicit credential, see
+/// [`only_explicit_credentials`]).
 pub(crate) async fn check_host(
   State(st): State<AppState>,
   req: Request,
@@ -88,8 +104,16 @@ pub(crate) async fn check_host(
   }
   if let Some(origin) = req.headers().get("origin") {
     let host = origin.to_str().ok().and_then(origin_host);
+    // `*` lets pages of any origin through only when every request needs
+    // a key or token: browsers never add those by themselves. With
+    // ambient credentials (client certificates, a proxy's session) or
+    // none, only the listed hosts count, so another site's page cannot
+    // make a visitor's browser send a form POST (/flush, /compact).
+    let any_origin = any && only_explicit_credentials(&st.cfg);
     let ok = match &host {
-      Some(h) => any || host_allowed(&st, h),
+      Some(h) => {
+        any_origin || st.cfg.allowed_hosts.iter().any(|a| a != "*" && a == h)
+      }
       None => false, // "null" or garbage: sandboxed or file:// pages
     };
     if !ok {

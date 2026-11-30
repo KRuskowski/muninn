@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use super::jwt::{self, Jwk, TokenError};
 use super::policy::{Issuer, KeySource, fetchable_url};
+use crate::client::{HttpClient, TlsClientConfig};
 
 /// Longest wait for one document.
 pub(crate) const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -30,21 +31,56 @@ pub(crate) type FetchFuture<'a> =
 pub(crate) trait Fetch:
   Send + Sync + std::panic::UnwindSafe + std::panic::RefUnwindSafe
 {
-  /// The body of a `GET url` answered with 200, at most
-  /// [`MAX_DOCUMENT`] bytes.
-  fn get<'a>(&'a self, url: &'a str) -> FetchFuture<'a>;
+  /// The body of a `GET url` answered with 2xx, at most
+  /// [`MAX_DOCUMENT`] bytes, with `tls` for an https URL.
+  fn get<'a>(
+    &'a self,
+    url: &'a str,
+    tls: &'a TlsClientConfig,
+  ) -> FetchFuture<'a>;
 }
 
-/// The fetcher of a server built without an HTTPS client: refuses.
-pub(crate) struct NoFetch;
+/// Longest wait to connect and complete the TLS handshake.
+pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
-impl Fetch for NoFetch {
-  fn get<'a>(&'a self, url: &'a str) -> FetchFuture<'a> {
+/// The real fetcher: [`crate::client::HttpClient`] in the blocking pool.
+/// URLs are checked again here ([`fetchable_url`]: the client's own
+/// parser, https unless the host is this machine, no user part), so no
+/// path around the checks of the access file reaches the network.
+pub(crate) struct HttpFetch;
+
+impl Fetch for HttpFetch {
+  fn get<'a>(
+    &'a self,
+    url: &'a str,
+    tls: &'a TlsClientConfig,
+  ) -> FetchFuture<'a> {
     Box::pin(async move {
-      Err(format!(
-        "cannot fetch {url}: this build has no HTTPS client; give the keys \
-         in the access file (jwks = ...)"
-      ))
+      if !fetchable_url(url) {
+        return Err(format!(
+          "{url:?} is not fetched: keys come only from https:// URLs \
+           (http:// only on this machine), without a user part"
+        ));
+      }
+      let (owned, tls) = (url.to_string(), tls.clone());
+      tokio::task::spawn_blocking(move || {
+        let url = owned;
+        // Built for each fetch (about once an hour): a renewed CA file is
+        // picked up.
+        let client = HttpClient::new(tls)
+          .connect_timeout(CONNECT_TIMEOUT)
+          .timeout(Some(FETCH_TIMEOUT))
+          .max_response_bytes(MAX_DOCUMENT);
+        let r = client
+          .request("GET", &url, &[("Accept", "application/json")], None)
+          .map_err(|e| e.to_string())?;
+        if !(200..300).contains(&r.status) {
+          return Err(format!("{url}: the server answered {}", r.status));
+        }
+        Ok(r.body)
+      })
+      .await
+      .map_err(|e| format!("fetching {url}: {e}"))?
     })
   }
 }
@@ -81,8 +117,14 @@ pub(crate) enum Want {
   Newer,
 }
 
-async fn fetch_json(fetch: &dyn Fetch, url: &str) -> Result<Vec<u8>, String> {
-  match tokio::time::timeout(FETCH_TIMEOUT, fetch.get(url)).await {
+async fn fetch_json(
+  fetch: &dyn Fetch,
+  url: &str,
+  tls: &TlsClientConfig,
+) -> Result<Vec<u8>, String> {
+  // A little longer than the client's own limit, which names the cause.
+  let limit = FETCH_TIMEOUT + Duration::from_secs(2);
+  match tokio::time::timeout(limit, fetch.get(url, tls)).await {
     Ok(Ok(b)) if b.len() > MAX_DOCUMENT => {
       Err(format!("{url}: the document is larger than 1 MiB"))
     }
@@ -101,7 +143,7 @@ pub(crate) async fn fetch_keys(
     KeySource::Static(k) => return Ok(k.to_vec()),
     KeySource::JwksUri(u) => u.clone(),
     KeySource::Discovery(u) => {
-      let doc = fetch_json(fetch, u).await?;
+      let doc = fetch_json(fetch, u, &iss.tls).await?;
       let v: Value = serde_json::from_slice(&doc)
         .map_err(|e| format!("{u}: the discovery document is not JSON: {e}"))?;
       // OpenID Connect Discovery 1.0, section 4.3: the document must name
@@ -129,7 +171,7 @@ pub(crate) async fn fetch_keys(
       j.clone()
     }
   };
-  let body = fetch_json(fetch, &jwks_uri).await?;
+  let body = fetch_json(fetch, &jwks_uri, &iss.tls).await?;
   let (keys, notes) =
     jwt::parse_jwks(&body).map_err(|e| format!("{jwks_uri}: {e}"))?;
   for n in notes {
@@ -162,6 +204,12 @@ impl IssuerKeys {
       );
     }
     None
+  }
+
+  /// Why the last fetch failed, if it did.
+  #[cfg(test)]
+  pub(crate) fn last_error(&self) -> Option<String> {
+    self.times().last_error.clone()
   }
 
   fn times(&self) -> std::sync::MutexGuard<'_, Times> {
@@ -296,7 +344,11 @@ pub(crate) mod tests {
   }
 
   impl Fetch for FakeFetch {
-    fn get<'a>(&'a self, url: &'a str) -> FetchFuture<'a> {
+    fn get<'a>(
+      &'a self,
+      url: &'a str,
+      _tls: &'a TlsClientConfig,
+    ) -> FetchFuture<'a> {
       self.calls.fetch_add(1, Ordering::SeqCst);
       let r = self
         .docs
@@ -320,6 +372,7 @@ pub(crate) mod tests {
       refresh: Duration::from_secs(3600),
       min_refetch,
       max_key_age: Duration::from_secs(4 * 3600),
+      tls: TlsClientConfig::default(),
       rules: Vec::new(),
     })
   }
@@ -437,9 +490,19 @@ pub(crate) mod tests {
     }
   }
 
+  /// The real fetcher refuses what the access file would refuse, before
+  /// any connection.
   #[tokio::test]
-  async fn the_placeholder_fetcher_explains_itself() {
-    let e = NoFetch.get("https://idp.example/x").await.unwrap_err();
-    assert!(e.contains("jwks ="), "{e}");
+  async fn the_real_fetcher_checks_urls_first() {
+    let tls = TlsClientConfig::default();
+    for url in [
+      "http://idp.example/jwks",
+      "http://[::1]@evil.example/",
+      "https://user@idp.example/",
+      "ftp://idp.example/",
+    ] {
+      let e = HttpFetch.get(url, &tls).await.unwrap_err();
+      assert!(e.contains("is not fetched"), "{url}: {e}");
+    }
   }
 }

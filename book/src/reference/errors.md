@@ -18,6 +18,7 @@ Every interface reports the same kinds of error, with a message that says exactl
 | `unsupported_media_type` | 415 | | | a body without `Content-Type: application/json` |
 | `internal` | 500 | `Io`, `Corrupt`, `Unsupported` | `StorageError`, `CorruptionError`, `UnsupportedError` | disk errors, damaged files, data written by a newer muninn, a collection that could not be opened |
 | `unavailable` | 503 | `Unavailable` | `UnavailableError` | with `Retry-After`: too many requests or too much data in flight, retry after that many seconds; without it: a collection stopped accepting writes after a disk failure and needs a restart |
+| | | `ResourceLimit` | `ResourceLimitError` | opening with memory locking (`lock_memory`, `--lock-memory`) while the process may not lock that much memory; the message says how much is needed and how to raise the limit ([Keeping data in RAM](../operations/memory.md)) |
 
 Over HTTP, every error has this body:
 

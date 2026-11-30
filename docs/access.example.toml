@@ -90,6 +90,13 @@ principal_claim = "preferred_username"
 # refused until the provider answers (default 4 x refresh_seconds).
 # max_key_age_seconds = 14400
 
+# Fetching uses the machine's trusted CAs. For a provider with a
+# certificate of an internal CA, add that CA (PEM); for one that
+# requires a client certificate, give it with its key.
+# ca_file = "/etc/muninn/company-ca.pem"
+# client_cert = "/etc/muninn/muninn-client.pem"
+# client_key = "/etc/muninn/muninn-client.key"
+
 # Where the keys are, if not through the issuer's discovery document:
 # discovery_url = "https://auth.example.com/application/o/muninn/.well-known/openid-configuration"
 # jwks_uri = "https://auth.example.com/application/o/muninn/jwks/"

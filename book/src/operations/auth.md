@@ -71,7 +71,7 @@ The `name` appears in the audit log and the metrics; the key never does.
 
 Services and programs that sign in with an identity provider (OpenID Connect, OAuth 2) send the provider's **access token** instead of a key: `Authorization: Bearer <token>`. muninn checks each token itself, with nothing between the client and muninn:
 
-- **The signature**, with the provider's public keys. muninn finds them through the provider's discovery document (`<issuer>/.well-known/openid-configuration`), keeps them, fetches them again every hour, and at once (at most every 30 seconds) when a token names a key it does not know, so a key rotation at the provider needs no restart. RSA (RS256, PS256), elliptic-curve (ES256) and Ed25519 (EdDSA) signatures are accepted. Unsigned tokens and tokens signed with a shared secret (HS256 and the like) are always refused, and so are encrypted tokens.
+- **The signature**, with the provider's public keys. muninn fetches them over HTTPS through the provider's discovery document (`<issuer>/.well-known/openid-configuration`, whose `issuer` must be the configured one and whose `jwks_uri` must be an `https://` address; plain `http://` only to the same machine), trusting the machine's CA certificates and, with `ca_file`, an internal CA (`client_cert` and `client_key` give a client certificate to a provider that wants one). Each fetch waits at most 10 seconds and reads at most 1 MiB. muninn keeps the keys, fetches them again every hour, and at once (at most every 30 seconds) when a token names a key it does not know, so a key rotation at the provider needs no restart. RSA (RS256, PS256), elliptic-curve (ES256) and Ed25519 (EdDSA) signatures are accepted. Unsigned tokens and tokens signed with a shared secret (HS256 and the like) are always refused, and so are encrypted tokens.
 - **The issuer**: the token's `iss` must be exactly the configured `issuer`.
 - **The audience**: the token's `aud` must contain one of the configured `audience` values, so tokens the provider issued for other applications do not work here.
 - **The validity**: not expired (`exp`, which every token must have), not before its `nbf`, not issued in the future, each with 60 seconds of leeway for clock differences.
@@ -101,7 +101,7 @@ A program (here an ingestion job) gets its own identity in Authentik and talks t
 
 1. **Provider and application.** In the admin interface, under *Applications*, create an application (slug `muninn`) with an *OAuth2/OpenID Provider*: client type *Confidential*; under *Advanced protocol settings* choose a **signing key** (for example the self-signed certificate Authentik ships with) and no encryption key. Without a signing key Authentik signs tokens with HS256 and the client secret, which muninn refuses. Keep the *profile* scope among the selected scopes (it puts the user name and groups into the token) and *Include claims in id_token* on (it does the same for the access token). Note the *Client ID*.
 2. **Service account.** Under *Directory > Users*, create a service account, say `muninn-ingest`. Authentik shows its token (an app password) once; store it with the job, for example in a file `app-password.txt` only the job can read (curl reads it from there, so it does not appear in the process list). Add the account to a group, `muninn-writers`.
-3. **muninn.** Add the provider to the access file. The issuer is `https://<authentik>/application/o/<slug>/`; Authentik puts the client ID into the token's `aud`:
+3. **muninn.** Add the provider to the access file. The issuer is `https://<authentik>/application/o/<slug>/` (with the trailing slash, as Authentik's discovery document at `https://<authentik>/application/o/<slug>/.well-known/openid-configuration` names it; muninn fetches the keys from there, at `.../application/o/<slug>/jwks/`); Authentik puts the client ID into the token's `aud`. If Authentik's certificate comes from an internal CA, add `ca_file = "/path/to/ca.pem"`:
 
    ```toml
    [[oidc]]
@@ -226,7 +226,7 @@ With `per_principal = true` in `[metrics]`, `/metrics` also counts requests by p
 
 ## Encryption
 
-Keys and tokens are credentials: anyone who can read the traffic can use them. muninn speaks plain HTTP, so keep the connection on a private network, or put a TLS proxy in front of muninn. On a non-loopback address, `muninn serve` warns at startup when credentials are configured.
+Keys and tokens are credentials: anyone who can read the traffic can use them. Serve HTTPS (`--tls-cert`, `--tls-key`, see [HTTPS and client certificates](tls.md)), or put a TLS proxy in front of muninn, or at least keep the connection on a private network. On a non-loopback address without `--tls-cert`, `muninn serve` warns at startup when credentials are configured. Client certificates (`--tls-client-ca`) work together with an access file: the certificate admits the machine, and the key, token or proxy sign-in decides what the request may do.
 
 ## The access file, annotated
 

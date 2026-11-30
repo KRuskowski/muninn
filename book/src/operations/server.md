@@ -46,10 +46,11 @@ Set an API key, and every request except `GET /v1/health` must carry it in an `A
 
 ## Access from other machines
 
-The server does not encrypt traffic (no TLS). To reach it from other machines:
+Without further settings the server speaks plain HTTP, which anyone on the network path can read, API key included. To reach it from other machines:
 
-- **Preferably**, keep it on `127.0.0.1` and put a reverse proxy (nginx, Caddy, Traefik and the like) in front of it that provides TLS and authentication. Add the host name clients use with `--allowed-host NAME`, or make the proxy send `Host: localhost`.
-- **At least**, set an API key or an access file (`--auth-config`), open the port only to trusted hosts with a firewall, listen on the right interface (`--addr 0.0.0.0:7700` for all; the server refuses to listen on anything but a loopback address without an API key or access file, unless you pass `--insecure-no-auth`, or `MUNINN_INSECURE_NO_AUTH=1`, for a port protected in another way), and allow the host names clients use with `--allowed-host` (repeatable, or comma-separated in the environment variable `MUNINN_ALLOWED_HOSTS`, which the flag replaces; IPv6 addresses in brackets, e.g. `[fd00::1]`). `--allowed-host '*'` turns the host check off; only do that together with an API key, as the server warns at startup.
+- **Encrypt the traffic**: either let the server do it (`--tls-cert` and `--tls-key`, see [HTTPS and client certificates](tls.md)), or keep it on `127.0.0.1` and put a reverse proxy (nginx, Caddy, Traefik and the like) in front of it that provides TLS and authentication. With a proxy, add the host name clients use with `--allowed-host NAME`, or make the proxy send `Host: localhost`.
+- **Authenticate clients**: with an API key, an access file that gives each user or service its own key, token or proxy sign-in and permissions (`--auth-config`, see [Users, roles and single sign-on](auth.md)), or with client certificates (`--tls-client-ca`), which only lets machines holding a certificate from your own CA connect at all.
+- **And in any case**, open the port only to trusted hosts with a firewall, listen on the right interface (`--addr 0.0.0.0:7700` for all; the server refuses to listen on anything but a loopback address without an API key, access file or client certificates, unless you pass `--insecure-no-auth`, or `MUNINN_INSECURE_NO_AUTH=1`, for a port protected in another way), and allow the host names clients use with `--allowed-host` (repeatable, or comma-separated in the environment variable `MUNINN_ALLOWED_HOSTS`, which the flag replaces; IPv6 addresses in brackets, e.g. `[fd00::1]`). `--allowed-host '*'` turns the host check off; only do that together with an API key (not with client certificates alone), as the server warns at startup. Unless every request needs a key or token (an API key, or an access file without a `[proxy]`), `*` accepts any `Host` but no `Origin` of another site: a request from a web page (which carries `Origin`) must then come from one of the explicitly allowed host names, since client certificates and a signing-in proxy's sessions are added by the browser itself.
 
 ## Limits
 
@@ -63,7 +64,7 @@ The server protects itself from clients that hold resources or send too much. Re
 | `--max-connections` | 512 | open connections; more are closed at once |
 | `--max-requests` | 256 | requests being processed at once |
 | `--max-bulk` | 2 | bulk imports at once |
-| `--header-timeout` | 10 s | time to send request headers; also how long an idle connection stays open |
+| `--header-timeout` | 10 s | time to send request headers; also how long an idle connection stays open, and the time to complete a TLS handshake |
 | `--body-timeout` | 60 s | time to send a request body |
 | `--bulk-idle-timeout` | 30 s | longest pause within a bulk import |
 
@@ -82,3 +83,7 @@ Logs go to standard error. `--log-level` chooses how much: `error`, `warn`, `inf
 ## Running it as a service
 
 Run it under a service manager that restarts it on failure, as an unprivileged user that owns the data directory. Pass the API key through the environment from a file only that user and root can read (with systemd, `EnvironmentFile=`), and allow the server `--shutdown-timeout` plus a few seconds to stop (with systemd, `TimeoutStopSec=`), so it can write everything to disk before it is killed.
+
+## Fast from the first request
+
+`--preload` reads every collection into RAM before the server starts listening, so the first searches do not wait for the disk; `--lock-memory` also locks it there, so it is never paged out. Locking needs a raised memory-lock limit, with systemd `LimitMEMLOCK=infinity` in the `[Service]` section, with Docker `--ulimit memlock=-1:-1`; without it the server does not start and says how much it needs. Details and a complete unit file are in [Keeping data in RAM](memory.md).

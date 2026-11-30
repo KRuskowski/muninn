@@ -18,10 +18,10 @@ what this script checks is exactly what readers see:
 - The shell blocks of README.md and docs/API.md, run against a server.
 
 `NN-name.sh` is compared with `NN-name.out`: as JSON values when the
-output is JSON (keys `took_us` and `version` are ignored, numbers may
-differ by 1e-3), else as text, or with the regular expression in
-`NN-name.re` when that exists. `--bless` writes the actual outputs to
-the expected files instead (review them before committing).
+output is JSON (keys `took_us`, `version` and `resident_bytes` are
+ignored, numbers may differ by 1e-3), else as text, or with the regular
+expression in `NN-name.re` when that exists. `--bless` writes the actual
+outputs to the expected files instead (review them before committing).
 
 usage: samples.py --bin DIR [--bless] [--require-python] [suite ...]
   DIR holds the `muninn` binary and examples/ (e.g. target/debug).
@@ -44,7 +44,8 @@ import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SAMPLES = ROOT / "book" / "samples"
-IGNORED_KEYS = {"took_us", "version"}
+# resident_bytes: how much of the data the OS has in RAM at that moment.
+IGNORED_KEYS = {"took_us", "version", "resident_bytes"}
 EXE = ".exe" if os.name == "nt" else ""
 
 

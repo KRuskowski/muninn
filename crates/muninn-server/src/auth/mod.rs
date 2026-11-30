@@ -492,7 +492,7 @@ impl Access {
 
 /// The HTTPS fetcher of identity-provider keys.
 fn default_fetch() -> Arc<dyn Fetch> {
-  Arc::new(oidc::NoFetch)
+  Arc::new(oidc::HttpFetch)
 }
 
 /// The text of a claim value (strings as they are, numbers as written).

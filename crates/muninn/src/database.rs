@@ -200,8 +200,11 @@ impl Database {
           collections.insert(name, Collection { h });
         }
         // An I/O error may be transient (or the whole disk): report it
-        // rather than pretend the database opened.
+        // rather than pretend the database opened. A memory lock limit
+        // (Options::lock_memory) is not a problem of the collection's
+        // files either: the whole open fails, saying what to raise.
         Err(Error::Io(e)) => return Err(Error::Io(e)),
+        Err(e @ Error::ResourceLimit(_)) => return Err(e),
         Err(e) => {
           let unsupported = matches!(e, Error::Unsupported(_));
           failures.insert(

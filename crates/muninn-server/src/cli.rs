@@ -22,8 +22,10 @@ use muninn::{
 use serde_json::{Value, json};
 
 use crate::auth::Access;
+use crate::client::{ClientErrorKind, HttpClient, TlsClientConfig};
 use crate::model::{self, SearchRequest, SearchResponse};
 use crate::server::{AppState, ServerConfig};
+use crate::tls::TlsConfig;
 
 /// muninn: embedded vector and full-text search database.
 #[derive(Debug, Parser)]
@@ -137,15 +139,81 @@ pub enum LogLevel {
   Debug,
 }
 
+/// Keeping the database in RAM (`muninn serve`).
+#[derive(Clone, Debug, Default, Args)]
+pub struct MemoryArgs {
+  /// Read every collection into RAM before listening, so the first
+  /// searches are as fast as later ones (progress is logged). Segments
+  /// written later are read in too. The OS may still page them out under
+  /// memory pressure; --lock-memory prevents that.
+  #[arg(long)]
+  pub preload: bool,
+  /// Lock every collection in RAM so it is never paged out (implies
+  /// --preload). The process must be allowed to lock that much memory:
+  /// raise the limit with `ulimit -l unlimited`, LimitMEMLOCK=infinity
+  /// (systemd) or --ulimit memlock=-1:-1 (Docker). Starting fails with
+  /// the size needed if the limit is too small.
+  #[arg(long)]
+  pub lock_memory: bool,
+}
+
+impl MemoryArgs {
+  /// Applies these flags to `o`, logging preload progress.
+  pub fn apply(&self, o: Options) -> Options {
+    if !(self.preload || self.lock_memory) {
+      return o;
+    }
+    o.preload(self.preload)
+      .lock_memory(self.lock_memory)
+      .preload_progress(log_preload)
+  }
+}
+
+/// `n` bytes in the largest unit that keeps it at least 1: `3.6 GiB`.
+fn short_size(n: u64) -> String {
+  const UNITS: [&str; 5] = ["KiB", "MiB", "GiB", "TiB", "PiB"];
+  if n < 1024 {
+    return format!("{n} bytes");
+  }
+  let mut v = n as f64 / 1024.0;
+  let mut u = 0;
+  while v >= 1024.0 && u + 1 < UNITS.len() {
+    v /= 1024.0;
+    u += 1;
+  }
+  format!("{v:.1} {}", UNITS[u])
+}
+
+/// Logs the progress of reading a collection into RAM.
+fn log_preload(p: &muninn::PreloadProgress) {
+  let secs = p.elapsed.as_secs_f64();
+  let (name, total) = (&p.collection, short_size(p.total_bytes));
+  if p.finished {
+    tracing::info!("collection {name:?}: {total} read into RAM in {secs:.1} s");
+  } else if p.done_bytes == 0 {
+    tracing::info!("collection {name:?}: reading {total} into RAM");
+  } else {
+    let pct = p.done_bytes as f64 * 100.0 / p.total_bytes.max(1) as f64;
+    tracing::info!(
+      "collection {name:?}: {pct:.0}% read into RAM ({} of {total}, \
+       {secs:.0} s)",
+      short_size(p.done_bytes)
+    );
+  }
+}
+
 /// `muninn serve`.
 #[derive(Clone, Debug, Args)]
 pub struct ServeArgs {
   /// Data directory and engine settings.
   #[command(flatten)]
   pub data: DataArgs,
+  /// Keeping the database in RAM.
+  #[command(flatten)]
+  pub memory: MemoryArgs,
   /// Address to listen on. Keep 127.0.0.1 unless the port is protected
-  /// by a firewall. Any other address needs an API key (or
-  /// --insecure-no-auth).
+  /// by a firewall. Any other address needs an API key, client
+  /// certificates (--tls-client-ca) or --insecure-no-auth.
   #[arg(long, default_value = "127.0.0.1:7700")]
   pub addr: String,
   /// Listen on a non-loopback address without an API key. Anyone who can
@@ -247,6 +315,42 @@ pub struct ServeArgs {
   /// must exist.
   #[arg(long, conflicts_with = "backup_dir")]
   pub read_only: bool,
+  /// Serve HTTPS with the certificate in this PEM file (the server's
+  /// certificate first, then its intermediates). Needs --tls-key. The
+  /// files are reloaded when they change and on SIGHUP (Unix).
+  #[arg(
+    long,
+    value_name = "PEM",
+    env = "MUNINN_TLS_CERT",
+    hide_env_values = true,
+    requires = "tls_key"
+  )]
+  pub tls_cert: Option<PathBuf>,
+  /// The private key of --tls-cert (PEM).
+  #[arg(
+    long,
+    value_name = "PEM",
+    env = "MUNINN_TLS_KEY",
+    hide_env_values = true,
+    requires = "tls_cert"
+  )]
+  pub tls_key: Option<PathBuf>,
+  /// Require client certificates signed by a CA in this PEM file (mutual
+  /// TLS); connections without one are refused.
+  #[arg(
+    long,
+    value_name = "PEM",
+    env = "MUNINN_TLS_CLIENT_CA",
+    hide_env_values = true,
+    requires = "tls_cert"
+  )]
+  pub tls_client_ca: Option<PathBuf>,
+  /// Seconds between checks of the TLS files for changes (0: never; at
+  /// most 86400; on Unix, SIGHUP still reloads). A TLS handshake must
+  /// finish within --header-timeout.
+  #[arg(long, value_name = "S", default_value_t = 5,
+        value_parser = clap::value_parser!(u64).range(0..=86_400))]
+  pub tls_reload_interval: u64,
 }
 
 impl ServeArgs {
@@ -267,6 +371,16 @@ impl ServeArgs {
       shutdown_timeout: secs(self.shutdown_timeout),
       api_key: self.api_key.clone().filter(|k| !k.is_empty()),
       backup_dir: self.backup_dir.clone(),
+      tls: self
+        .tls_cert
+        .clone()
+        .zip(self.tls_key.clone())
+        .map(|(c, k)| {
+          TlsConfig::new(c, k)
+            .client_ca(self.tls_client_ca.clone())
+            .reload_interval(secs(self.tls_reload_interval))
+            .handshake_timeout(secs(self.header_timeout))
+        }),
       ..ServerConfig::default()
     };
     let host = crate::guard::host_of(&self.addr);
@@ -372,6 +486,9 @@ pub struct BackupArgs {
   /// API key of the server. Prefer the environment variable.
   #[arg(long, env = "MUNINN_API_KEY", hide_env_values = true)]
   pub api_key: Option<String>,
+  /// HTTPS settings for --server.
+  #[command(flatten)]
+  pub tls: TlsClientArgs,
   /// New directory for the backup (must not exist or be empty).
   #[arg(long, value_name = "DIR")]
   pub to: PathBuf,
@@ -382,6 +499,51 @@ pub struct BackupArgs {
   /// database's own disk otherwise shares its files and its failures).
   #[arg(long)]
   pub copy: bool,
+}
+
+/// How a command that talks to a server over https trusts it, and the
+/// client certificate it presents.
+#[derive(Clone, Debug, Args)]
+pub struct TlsClientArgs {
+  /// Also trust the CAs in this PEM file for an https:// server (the
+  /// system's CA certificates are always trusted).
+  #[arg(
+    long,
+    value_name = "PEM",
+    env = "MUNINN_TLS_CA",
+    hide_env_values = true
+  )]
+  pub tls_ca: Option<PathBuf>,
+  /// Client certificate (PEM) for a server that requires one (mutual
+  /// TLS). Needs --tls-client-key.
+  #[arg(
+    long,
+    value_name = "PEM",
+    env = "MUNINN_TLS_CLIENT_CERT",
+    hide_env_values = true,
+    requires = "tls_client_key"
+  )]
+  pub tls_client_cert: Option<PathBuf>,
+  /// The private key of --tls-client-cert (PEM).
+  #[arg(
+    long,
+    value_name = "PEM",
+    env = "MUNINN_TLS_CLIENT_KEY",
+    hide_env_values = true,
+    requires = "tls_client_cert"
+  )]
+  pub tls_client_key: Option<PathBuf>,
+}
+
+impl TlsClientArgs {
+  /// The client TLS settings these flags describe.
+  pub(crate) fn config(&self) -> TlsClientConfig {
+    TlsClientConfig {
+      ca: self.tls_ca.clone(),
+      client_cert: self.tls_client_cert.clone(),
+      client_key: self.tls_client_key.clone(),
+    }
+  }
 }
 
 /// `muninn restore`.
@@ -555,6 +717,11 @@ fn is_loopback(addr: &str) -> bool {
 pub fn serve(a: ServeArgs) -> CliResult {
   init_logging(a.log_level);
   let mut cfg = a.config();
+  // Checked before the database is opened, with a message naming the
+  // file at fault.
+  if let Some(t) = &cfg.tls {
+    crate::tls::Tls::check(t)?;
+  }
   if let Some(path) = &a.auth_config {
     let access = Access::load(path)?;
     tracing::info!(
@@ -580,17 +747,22 @@ pub fn serve(a: ServeArgs) -> CliResult {
     }
     cfg.access = Some(access);
   }
-  let auth = cfg.api_key.is_some() || cfg.access.is_some();
+  // Credentials a client sends (keys, tokens) and client certificates
+  // both authenticate every request.
+  let bearer = cfg.api_key.is_some() || cfg.access.is_some();
+  let authenticated =
+    bearer || cfg.tls.as_ref().is_some_and(|t| t.client_ca.is_some());
   let loopback = is_loopback(&a.addr);
-  if !auth && !loopback {
+  if !authenticated && !loopback {
     if !a.insecure_no_auth {
       return Err(
         format!(
           "refusing to listen on {} without an API key: anyone who can \
            reach it could read and change all data. Set MUNINN_API_KEY \
-           (or --api-key) or --auth-config FILE, listen on 127.0.0.1, or \
-           pass --insecure-no-auth (MUNINN_INSECURE_NO_AUTH=1) if the port \
-           is protected otherwise",
+           (or --api-key) or --auth-config FILE, require client \
+           certificates (--tls-client-ca), listen on 127.0.0.1, or pass \
+           --insecure-no-auth (MUNINN_INSECURE_NO_AUTH=1) if the port is \
+           protected otherwise",
           a.addr
         )
         .into(),
@@ -602,16 +774,16 @@ pub fn serve(a: ServeArgs) -> CliResult {
       a.addr
     );
   }
-  if auth && !loopback {
+  if bearer && !loopback && cfg.tls.is_none() {
     tracing::warn!(
       "API keys and tokens travel unencrypted: {} is not a loopback \
        address and this server speaks plain HTTP; anyone on the network \
-       path can read them. Put a TLS proxy in front of it, or keep the \
-       network private",
+       path can read them. Serve HTTPS (--tls-cert, --tls-key), put a TLS \
+       proxy in front of it, or keep the network private",
       a.addr
     );
   }
-  if cfg.allowed_hosts.iter().any(|h| h == "*") && !auth {
+  if cfg.allowed_hosts.iter().any(|h| h == "*") && !bearer {
     tracing::warn!(
       "any Host is accepted and no API key is set: web pages can reach this \
        server through DNS rebinding"
@@ -632,21 +804,27 @@ pub fn serve(a: ServeArgs) -> CliResult {
     rt.worker_threads(n.max(1));
   }
   let rt = rt.build()?;
+  let opts = a.memory.apply(a.data.options());
   let db = if a.read_only {
     tracing::info!("opening {} read-only", a.data.data.display());
-    Database::open_read_only(&a.data.data, a.data.options())?
+    Database::open_read_only(&a.data.data, opts)?
   } else {
     tracing::info!("opening {}", a.data.data.display());
-    a.data.open()?
+    Database::open(&a.data.data, opts)?
   };
   let db = Arc::new(db);
   for (name, reason) in db.open_failures() {
     tracing::error!("collection {name:?} is unavailable: {reason}");
   }
+  let scheme = if cfg.tls.is_some() { "https" } else { "http" };
+  if a.memory.lock_memory {
+    let n = short_size(muninn::store::locked_bytes());
+    tracing::info!("{n} locked in RAM");
+  }
   let state = AppState::new(db.clone(), cfg);
   let r = rt.block_on(async {
     let listener = tokio::net::TcpListener::bind(&a.addr).await?;
-    tracing::info!("listening on http://{}", listener.local_addr()?);
+    tracing::info!("listening on {scheme}://{}", listener.local_addr()?);
     let signals = crate::Signals::listen()?;
     crate::serve(listener, state, signals.nth(1), signals.nth(2)).await?;
     // Flush and close; one more signal exits without waiting (the
@@ -1040,7 +1218,25 @@ pub fn backup(a: BackupArgs) -> CliResult {
     body["collections"] = json!(c);
   }
   let key = a.api_key.as_deref().filter(|k| !k.is_empty());
-  let (status, v) = crate::client::post_json(server, "/v1/backup", &body, key)?;
+  let auth = key.map(|k| format!("Bearer {k}"));
+  let headers: Vec<(&str, &str)> =
+    auth.iter().map(|v| ("Authorization", v.as_str())).collect();
+  let url = format!("{}/v1/backup", server.trim_end_matches('/'));
+  // A large backup with --copy takes as long as copying the files.
+  let client = HttpClient::new(a.tls.config()).timeout(None);
+  let (status, v) =
+    client
+      .post_json(&url, &body, &headers)
+      .map_err(|e| match e.kind {
+        ClientErrorKind::Untrusted => format!(
+          "{e}; pass the CA that signed it with --tls-ca (or MUNINN_TLS_CA)"
+        ),
+        ClientErrorKind::ClientCertRequired => format!(
+          "{e}: pass one with --tls-client-cert and --tls-client-key (or \
+           MUNINN_TLS_CLIENT_CERT and MUNINN_TLS_CLIENT_KEY)"
+        ),
+        _ => e.to_string(),
+      })?;
   if status != 200 {
     let msg = v["error"]["message"].as_str().unwrap_or("no details");
     return Err(

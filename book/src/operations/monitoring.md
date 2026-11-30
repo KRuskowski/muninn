@@ -54,6 +54,9 @@ All with the label `collection`.
 | `muninn_collection_segments` | gauge | on-disk segments |
 | `muninn_collection_segment_bytes` | gauge | size of the segment files |
 | `muninn_collection_wal_bytes` | gauge | size of the write-ahead log |
+| `muninn_collection_mapped_bytes` | gauge | bytes of segment files memory-mapped |
+| `muninn_collection_resident_bytes` | gauge | how many of them are in RAM right now; searches needing the rest wait for the disk ([Keeping data in RAM](memory.md)) |
+| `muninn_collection_locked_bytes` | gauge | how many of them are locked in RAM (`--lock-memory`) |
 | `muninn_collection_last_lsn`, `_durable_lsn`, `_checkpoint_lsn` | gauge | sequence numbers of the last write, the last write on stable storage, the last write in segments |
 | `muninn_collection_writable` | gauge | 1 normally; 0 after a disk failure, until the server restarts |
 | `muninn_wal_appended_bytes_total` | counter | bytes written to the log |
@@ -91,6 +94,8 @@ The backup metrics count backups made through the server (`POST /v1/backup`, inc
 | slow searches | `histogram_quantile(0.99, sum by (le) (rate(muninn_http_request_duration_seconds_bucket{route="/v1/collections/{name}/search"}[5m]))) > 0.1` |
 | no recent backup | `time() - muninn_backup_last_success_timestamp_seconds > 26 * 3600` |
 | space waiting to be reclaimed | `muninn_collection_deleted_documents > muninn_collection_documents` |
+| a collection is partly out of RAM | `muninn_collection_resident_bytes < 0.95 * muninn_collection_mapped_bytes` |
+| a segment could not be locked (`--lock-memory`) | `muninn_collection_locked_bytes < muninn_collection_mapped_bytes` |
 
 ## Other signals
 

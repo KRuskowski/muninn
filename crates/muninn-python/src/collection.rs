@@ -468,6 +468,9 @@ pub fn stats_dict<'py>(
   d.set_item("last_lsn", s.last_lsn)?;
   d.set_item("durable_lsn", s.durable_lsn)?;
   d.set_item("checkpoint_lsn", s.checkpoint_lsn)?;
+  d.set_item("mapped_bytes", s.mapped_bytes)?;
+  d.set_item("resident_bytes", s.resident_bytes)?;
+  d.set_item("locked_bytes", s.locked_bytes)?;
   Ok(d)
 }
 
@@ -1213,10 +1216,18 @@ impl Collection {
     stats_dict(py, &s)
   }
 
-  /// The number of documents that can be found.
+  /// The number of documents that can be found. Cheap: unlike
+  /// `stats()`, it does not measure how much of the collection is in RAM.
   fn __len__(&self, py: Python<'_>) -> PyResult<usize> {
-    let s = self.st.with(py, |c| c.stats())?;
+    let s = self.st.with(py, |c| c.stats_without_residency())?;
     Ok(usize::try_from(s.live_docs).unwrap_or(usize::MAX))
+  }
+
+  /// Whether the collection holds any document that can be found (as
+  /// `len(c) > 0`, without measuring residency).
+  fn __bool__(&self, py: Python<'_>) -> PyResult<bool> {
+    let s = self.st.with(py, |c| c.stats_without_residency())?;
+    Ok(s.live_docs > 0)
   }
 
   fn __repr__(&self) -> String {

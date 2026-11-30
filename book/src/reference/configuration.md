@@ -19,6 +19,9 @@ These apply to every collection of a database. In Rust they are the fields of `m
 | `merge_idle_delay` | | `merge_idle_delay_ms` | 1 s | after this long without writes, segments written without a graph during a bulk load get one |
 | `wal_segment_size` | | `wal_segment_size` | 64 MiB | size of one write-ahead log file before a new one is started |
 | `lock_timeout` (`.lock_timeout(d)`) | `--lock-timeout S` | `lock_timeout` (seconds) | 0 | how long opening waits for another process to close the database, taking fair turns; 0 fails at once |
+| `preload` (`.preload(true)`) | `muninn serve --preload` | `preload` | off | read every collection into RAM when the database opens; see [Keeping data in RAM](../operations/memory.md) |
+| `lock_memory` (`.lock_memory(true)`) | `muninn serve --lock-memory` | `lock_memory` | off | also lock it there, so it is never paged out; needs a raised memory-lock limit |
+| `preload_progress` (`.preload_progress(f)`) | (logged by the server) | | none | a function called with the progress of reading each collection in |
 
 [Segments, flushes and compaction](../concepts/storage.md) explains what these control, and [Tuning](../tuning.md) when to change them.
 
@@ -43,7 +46,7 @@ Everything else is per collection and fixed in its [schema](../concepts/schema.m
 
 ## Server options
 
-`muninn serve` adds the address, the API key, the access file (`--auth-config`, see [Users, roles and single sign-on](../operations/auth.md)), the allowed host names, request limits, timeouts, the number of network threads, the log level and the directory backups through the server may be written to (`--backup-dir`); see [the command-line reference](cli.md#muninn-serve) for the full list with defaults, and [Running the server](../operations/server.md) for what they protect against.
+`muninn serve` adds the address, the API key, the access file (`--auth-config`, see [Users, roles and single sign-on](../operations/auth.md)), the allowed host names, HTTPS (`--tls-cert`, `--tls-key`, `--tls-client-ca`, `--tls-reload-interval`), request limits, timeouts, the number of network threads, the log level and the directory backups through the server may be written to (`--backup-dir`); see [the command-line reference](cli.md#muninn-serve) for the full list with defaults, and [Running the server](../operations/server.md) for what they protect against.
 
 ## Environment variables
 
@@ -51,5 +54,10 @@ Everything else is per collection and fixed in its [schema](../concepts/schema.m
 |---|---|---|
 | `MUNINN_API_KEY` | `muninn serve`, `muninn backup` | the API key every request must send (`Authorization: Bearer <key>`), and the key `muninn backup` sends to a running server; same as `--api-key`, but not visible in the process list |
 | `MUNINN_AUTH_CONFIG` | `muninn serve` | the access file: API keys with roles and collections, identity-provider tokens, trusted proxy headers, audit log; same as `--auth-config` |
+| `MUNINN_TLS_CERT`, `MUNINN_TLS_KEY` | `muninn serve` | serve HTTPS with this certificate (chain) and private key, PEM files; same as `--tls-cert` and `--tls-key` (see [HTTPS](../operations/tls.md)) |
+| `MUNINN_TLS_CLIENT_CA` | `muninn serve` | require client certificates signed by a CA in this PEM file; same as `--tls-client-ca` |
+| `MUNINN_TLS_CA` | `muninn backup` | trust the CAs in this PEM file for an `https://` server, in addition to the system's; same as `--tls-ca` |
+| `MUNINN_TLS_CLIENT_CERT`, `MUNINN_TLS_CLIENT_KEY` | `muninn backup` | the client certificate and key to present to a server that requires one; same as `--tls-client-cert` and `--tls-client-key` |
+| `SSL_CERT_FILE`, `SSL_CERT_DIR` | `muninn backup` | when set, the CA certificates trusted for `https://` servers are read from this file or these directories instead of the system's store |
 | `MUNINN_ISA` | everything | limits the processor instructions used for vector comparisons to `scalar`, `avx2`, `avx512` or `neon`, for troubleshooting and comparisons; by default the fastest available is used |
 | `RAYON_NUM_THREADS` | everything | threads used for searches and index builds; default one per CPU core |

@@ -497,6 +497,26 @@ fn render_collections(o: &mut Out, db: &Database) {
       |_, m| m.wal_bytes as f64,
     ),
     (
+      "muninn_collection_mapped_bytes",
+      "gauge",
+      "Bytes of segment files memory-mapped.",
+      |s, _| s.mapped_bytes as f64,
+    ),
+    (
+      "muninn_collection_resident_bytes",
+      "gauge",
+      "Bytes of the mapped segment files in RAM right now; searches that \
+       need the rest wait for the disk.",
+      // Unknown (the OS did not say): no sample rather than 0.
+      |s, _| s.resident_bytes.map_or(f64::NAN, |b| b as f64),
+    ),
+    (
+      "muninn_collection_locked_bytes",
+      "gauge",
+      "Bytes of the mapped segment files locked in RAM (--lock-memory).",
+      |s, _| s.locked_bytes as f64,
+    ),
+    (
       "muninn_collection_last_lsn",
       "gauge",
       "Log sequence number of the last applied write.",
@@ -549,8 +569,22 @@ fn render_collections(o: &mut Out, db: &Database) {
   for (name, kind, help, get) in gauges {
     o.head(name, kind, help);
     for (l, s, m) in &rows {
-      o.line(name, l, num(get(s, m)));
+      let v = get(s, m);
+      if v.is_nan() {
+        continue;
+      }
+      o.line(name, l, num(v));
     }
+  }
+  static WARNED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+  if rows.iter().any(|(_, s, _)| s.resident_bytes.is_none())
+    && !WARNED.swap(true, Ordering::Relaxed)
+  {
+    tracing::warn!(
+      "the OS did not report how much of a collection is in RAM: \
+       muninn_collection_resident_bytes is left out for it (logged once)"
+    );
   }
   let summaries: &[(&str, &str, Get, Get)] = &[
     (
