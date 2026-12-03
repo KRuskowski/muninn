@@ -456,7 +456,7 @@ pub fn unavailable_json(db: &muninn::Database) -> Value {
 // ---------------------------------------------------------------------
 
 /// A document id as JSON: a string or a non-negative integer.
-struct IdIn(Id);
+pub(crate) struct IdIn(pub(crate) Id);
 
 struct IdVisitor;
 
@@ -500,7 +500,7 @@ impl<'de> Deserialize<'de> for IdIn {
   }
 }
 
-fn de_ids<'de, D: Deserializer<'de>>(
+pub(crate) fn de_ids<'de, D: Deserializer<'de>>(
   d: D,
 ) -> std::result::Result<Vec<Id>, D::Error> {
   let v = Vec::<IdIn>::deserialize(d)?;
@@ -615,7 +615,7 @@ fn fast_vector<E: de::Error>(
     .map_err(|e| E::custom(format!("vector: {e}")))
 }
 
-fn de_fast_vector<'de, D: Deserializer<'de>>(
+pub(crate) fn de_fast_vector<'de, D: Deserializer<'de>>(
   d: D,
 ) -> std::result::Result<Option<Vec<f32>>, D::Error> {
   let raw = Option::<Box<RawValue>>::deserialize(d)?;
@@ -678,6 +678,14 @@ pub fn parse_upsert(bytes: &[u8]) -> Result<Vec<Document>> {
   serde_json::from_slice::<UpsertBody>(bytes)
     .map(|b| into_docs(b.documents))
     .map_err(|e| json_error("request body", e))
+}
+
+/// Parses a JSON array of documents (the `documents` of an upsert body)
+/// from its text.
+pub fn parse_documents(text: &str) -> Result<Vec<Document>> {
+  serde_json::from_str::<Vec<DocIn>>(text)
+    .map(into_docs)
+    .map_err(|e| json_error("documents", e))
 }
 
 #[derive(Deserialize)]
@@ -849,6 +857,14 @@ pub fn parse_path_id(segment: &str, id_type: Option<&str>) -> Result<Id> {
     Some(t) => Err(invalid(format!(
       "id_type must be \"string\" or \"u64\", got {t:?}"
     ))),
+  }
+}
+
+/// The JSON form of a document id.
+pub fn id_to_json(id: &Id) -> Value {
+  match id {
+    Id::U64(n) => Value::from(*n),
+    Id::Str(s) => Value::String(s.clone()),
   }
 }
 
@@ -1073,6 +1089,42 @@ impl Serialize for SearchResponse<'_> {
     m.serialize_entry("hits", &HitsOut(self.hits))?;
     m.serialize_entry("took_us", &self.took_us)?;
     m.end()
+  }
+}
+
+/// `x` as the `f64` with `x`'s shortest decimal form, so that JSON
+/// built through [`Value`] (which holds `f64`s) prints `0.8781842`, not
+/// `0.8781841993331909`.
+pub fn short_f64(x: f32) -> f64 {
+  x.to_string().parse().unwrap_or(f64::from(x))
+}
+
+/// Hits in their compact form, `[{"id", "score", "payload"?}]`: without
+/// the per-side scores of a hybrid search (for MCP tools, whose results
+/// go into a language model's context).
+pub struct CompactHits<'a>(pub &'a [SearchHit]);
+
+impl Serialize for CompactHits<'_> {
+  fn serialize<S: Serializer>(
+    &self,
+    s: S,
+  ) -> std::result::Result<S::Ok, S::Error> {
+    struct One<'a>(&'a SearchHit);
+    impl Serialize for One<'_> {
+      fn serialize<S: Serializer>(
+        &self,
+        s: S,
+      ) -> std::result::Result<S::Ok, S::Error> {
+        let mut m = s.serialize_map(None)?;
+        m.serialize_entry("id", &IdOut(&self.0.id))?;
+        m.serialize_entry("score", &short_f64(self.0.score))?;
+        if let Some(p) = &self.0.payload {
+          m.serialize_entry("payload", p)?;
+        }
+        m.end()
+      }
+    }
+    s.collect_seq(self.0.iter().map(One))
   }
 }
 

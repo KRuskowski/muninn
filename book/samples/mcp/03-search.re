@@ -1,0 +1,1 @@
+\{"id":2,"jsonrpc":"2\.0","result":\{"_meta":\{"io\.modelcontextprotocol/serverInfo":\{"name":"muninn","title":"muninn","version":"[^"]+"\}\},"content":\[\{"text":"\{\\"hits\\":\[\{\\"id\\":2,\\"payload\\":\{\\"team\\":\\"ops\\"\},\\"score\\":0\.7156682\}\],\\"took_us\\":\d+\}","type":"text"\}\],"isError":false,"resultType":"complete"\}\}

@@ -108,6 +108,26 @@ pub(crate) const ROUTES: &[Route] = &[
   route("POST", "/v1/collections/{name}/search", READ, Collection),
   route("POST", "/v1/collections/{name}/flush", WRITE, Collection),
   route("POST", "/v1/collections/{name}/compact", ADMIN, Collection),
+  // MCP (only routed with ServerConfig::mcp): each tool checks the role
+  // it needs on its collection, like the listings. GET and DELETE answer
+  // 405 (no event stream, no sessions) to whoever may use the endpoint.
+  route("POST", "/mcp", READ, Each),
+  route("GET", "/mcp", READ, Each),
+  route("DELETE", "/mcp", READ, Each),
+  // Where MCP clients learn which identity provider signs tokens for
+  // this server (RFC 9728): before they have a token.
+  route(
+    "GET",
+    "/.well-known/oauth-protected-resource",
+    Need::Public,
+    Server,
+  ),
+  route(
+    "GET",
+    "/.well-known/oauth-protected-resource/{*path}",
+    Need::Public,
+    Server,
+  ),
 ];
 
 /// The entry for `method` (`HEAD` counts as `GET`) on route template

@@ -95,3 +95,11 @@ See [Users, roles and single sign-on](../operations/auth.md).
 ```text
 {{#include ../../samples/cli-help/auth.check.txt}}
 ```
+
+## muninn mcp
+
+```text
+{{#include ../../samples/cli-help/mcp.txt}}
+```
+
+See [AI agents (MCP)](../operations/mcp.md).

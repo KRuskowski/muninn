@@ -306,6 +306,10 @@ pub(crate) struct Issuer {
   /// Extra CA and client certificate for fetching the keys.
   pub tls: TlsClientConfig,
   pub rules: Vec<Rule>,
+  /// The scopes MCP clients should ask this provider for, so that their
+  /// tokens carry the claims the rules need (published in the OAuth
+  /// metadata of `/mcp`).
+  pub scopes: Vec<String>,
 }
 
 impl Issuer {
@@ -480,6 +484,7 @@ struct OidcToml {
   ca_file: Option<std::path::PathBuf>,
   client_cert: Option<std::path::PathBuf>,
   client_key: Option<std::path::PathBuf>,
+  scopes: Option<Vec<String>>,
   #[serde(default)]
   rule: Vec<RuleToml>,
 }
@@ -595,6 +600,15 @@ fn parse_hash(s: &str, at: &str) -> Result<[u8; 32], String> {
       .map_err(|_| format!("{at}: sha256 must be 64 hexadecimal digits"))?;
   }
   Ok(out)
+}
+
+/// Whether `s` is an OAuth scope token (RFC 6749 section 3.3): one or
+/// more of `%x21 / %x23-5B / %x5D-7E`.
+fn scope_ok(s: &str) -> bool {
+  !s.is_empty()
+    && s.bytes().all(|b| {
+      b == 0x21 || (0x23..=0x5b).contains(&b) || (0x5d..=0x7e).contains(&b)
+    })
 }
 
 /// Whether `url` may be fetched: `https://`, or `http://` to this machine
@@ -781,6 +795,13 @@ pub(crate) fn parse(text: &str) -> Result<Policy, String> {
          nothing (403)"
       ));
     }
+    let scopes = o.scopes.unwrap_or_default();
+    if let Some(bad) = scopes.iter().find(|s| !scope_ok(s)) {
+      return Err(format!(
+        "{at}: scope {bad:?} is not a valid OAuth scope (visible ASCII, no \
+         spaces, quotes or backslashes)"
+      ));
+    }
     let principal_claim = o.principal_claim.unwrap_or_else(|| "sub".into());
     issuers.push(Arc::new(Issuer {
       issuer,
@@ -793,6 +814,7 @@ pub(crate) fn parse(text: &str) -> Result<Policy, String> {
       max_key_age,
       tls,
       rules,
+      scopes,
     }));
   }
   let proxy = match f.proxy {

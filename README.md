@@ -110,6 +110,8 @@ curl -sS -X POST -H "$J" localhost:7700/v1/collections/docs/search \
 
 The server listens on 127.0.0.1 only; before exposing it, read [Running the server](https://kruskowski.github.io/muninn/operations/server.html). More: [Getting started with the HTTP server](https://kruskowski.github.io/muninn/getting-started/http.html), [on the command line](https://kruskowski.github.io/muninn/getting-started/cli.html), [in Python](https://kruskowski.github.io/muninn/getting-started/python.html), and the [HTTP API reference](docs/API.md). In production: [Backups and restore](https://kruskowski.github.io/muninn/operations/backups.html) (consistent backups of a running server, `muninn check`) and [Monitoring](https://kruskowski.github.io/muninn/operations/monitoring.html) (Prometheus `/metrics`).
 
+AI agents such as Claude Code and Claude Desktop can search and edit a database through the Model Context Protocol: `claude mcp add --transport stdio muninn -- muninn mcp --data /path/to/data`, or `muninn serve --mcp` for agents on other machines. See [AI agents (MCP)](https://kruskowski.github.io/muninn/operations/mcp.html).
+
 ## Performance
 
 Measured on a dedicated GCP c4-standard-16 (16 vCPUs, Xeon Platinum 8581C) on 2026-11-28, commit ac3828c, against hnswlib 0.8.0, faiss 1.16.0, usearch 2.26.6 and tantivy 0.27.0, all on the same machine with the same settings (HNSW M=16, ef_construction=200, k=10). Full report, raw JSON and the exact protocol: `crates/muninn-bench/results/2026-11-28-dedicated-vm/REPORT.md` and `docs/BENCHMARKS.md`. Rerun with `crates/muninn-bench/scripts/bench_all.sh`.

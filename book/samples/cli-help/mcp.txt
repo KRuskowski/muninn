@@ -1,0 +1,67 @@
+Let an AI agent (Claude Code, Claude Desktop, any MCP client) search and edit a database: a Model Context Protocol server on standard input and output, over a data directory or a running server
+
+Usage: muninn mcp [OPTIONS] <--data <DIR>|--url <URL>>
+
+Options:
+      --data <DIR>
+          Data directory to open directly; it must exist. No server may have it open for writing; with --read-only, other readers may
+
+      --url <URL>
+          Address of a running server to forward to instead, e.g. http://127.0.0.1:7700 (its /mcp endpoint: start it with --mcp). The server's API key, roles, limits and audit log apply
+
+      --read-only
+          Offer only the tools that read: list collections, search, fetch and page through documents. With --data the database is opened read-only, beside other readers
+
+      --api-key <API_KEY>
+          API key (or identity-provider token) for --url. Prefer the environment variable
+          
+          [env: MUNINN_API_KEY]
+
+      --tls-ca <PEM>
+          Also trust the CAs in this PEM file for an https:// server (the system's CA certificates are always trusted)
+          
+          [env: MUNINN_TLS_CA]
+
+      --tls-client-cert <PEM>
+          Client certificate (PEM) for a server that requires one (mutual TLS). Needs --tls-client-key
+          
+          [env: MUNINN_TLS_CLIENT_CERT]
+
+      --tls-client-key <PEM>
+          The private key of --tls-client-cert (PEM)
+          
+          [env: MUNINN_TLS_CLIENT_KEY]
+
+      --durability <DURABILITY>
+          When writes are acknowledged (with --data)
+
+          Possible values:
+          - each:  On disk before the write returns (safest)
+          - batch: On disk within --sync-interval-ms of returning
+          - none:  Left to the operating system (survives process crashes only)
+          
+          [default: each]
+
+      --sync-interval-ms <MS>
+          Longest delay before a write is on disk with --durability batch
+          
+          [default: 10]
+
+      --lock-timeout <S>
+          If another process has the database open, wait up to this many seconds for it to close it (with --data; default: fail at once)
+          
+          [default: 0]
+
+      --log-level <LOG_LEVEL>
+          Log verbosity (logs go to standard error; standard output carries only protocol messages)
+
+          Possible values:
+          - error: Errors only
+          - warn:  Errors and warnings
+          - info:  Startup, shutdown and errors
+          - debug: Also every request
+          
+          [default: warn]
+
+  -h, --help
+          Print help (see a summary with '-h')

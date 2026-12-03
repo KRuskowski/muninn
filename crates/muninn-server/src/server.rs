@@ -32,6 +32,7 @@ use crate::auth::policy::{Principal, Role};
 use crate::auth::{self, Access, routes};
 use crate::error::{ApiError, ErrorCode};
 use crate::guard::{self, Limits};
+use crate::mcp::{self, McpMode};
 use crate::metrics::{self, Metrics};
 use crate::model::{
   self, DocOut, ScanRequest, ScanResponse, SearchRequest, SearchResponse,
@@ -93,6 +94,16 @@ pub struct ServerConfig {
   /// Serve HTTPS with these settings instead of plain HTTP. Default
   /// `None`. Added in 1.2.
   pub tls: Option<TlsConfig>,
+  /// The Model Context Protocol endpoint `/mcp`, for AI agents: off
+  /// (the default), with only the read tools, or with the write tools
+  /// too. Added in 1.3.
+  pub mcp: McpMode,
+  /// The URL clients use to reach `/mcp`, when it differs from what the
+  /// server sees (behind a reverse proxy that terminates TLS or adds a
+  /// path prefix): named as the protected resource in the OAuth metadata
+  /// of `/.well-known/oauth-protected-resource`. Default `None`: the
+  /// scheme the server speaks and the request's `Host`. Added in 1.3.
+  pub mcp_public_url: Option<String>,
 }
 
 impl Default for ServerConfig {
@@ -116,6 +127,8 @@ impl Default for ServerConfig {
       access: None,
       backup_dir: None,
       tls: None,
+      mcp: McpMode::Off,
+      mcp_public_url: None,
     }
   }
 }
@@ -218,6 +231,18 @@ impl ServerConfig {
     self
   }
 
+  /// Sets [`ServerConfig::mcp`].
+  pub fn mcp(mut self, mode: McpMode) -> Self {
+    self.mcp = mode;
+    self
+  }
+
+  /// Sets [`ServerConfig::mcp_public_url`].
+  pub fn mcp_public_url(mut self, url: Option<String>) -> Self {
+    self.mcp_public_url = url;
+    self
+  }
+
   /// Also accepts `host` (a name or address, optionally with a port) in
   /// `Host` and `Origin` headers; `"*"` accepts any.
   pub fn allow_host(mut self, host: &str) -> Self {
@@ -305,20 +330,35 @@ impl AppState {
     &self,
     name: &str,
   ) -> Result<Collection, ApiError> {
-    let cached = self
+    if let Some(c) = self.cached(name) {
+      return Ok(c);
+    }
+    let st = self.clone();
+    let n = name.to_string();
+    blocking(move || st.collection_blocking(&n)).await
+  }
+
+  fn cached(&self, name: &str) -> Option<Collection> {
+    self
       .handles
       .map
       .read()
       .unwrap_or_else(|e| e.into_inner())
       .get(name)
-      .cloned();
-    if let Some(c) = cached {
+      .cloned()
+  }
+
+  /// [`AppState::collection`] for code that may block (it looks the
+  /// collection up in the database in place).
+  pub(crate) fn collection_blocking(
+    &self,
+    name: &str,
+  ) -> Result<Collection, ApiError> {
+    if let Some(c) = self.cached(name) {
       return Ok(c);
     }
     let generation = self.handles.generation.load(Ordering::Acquire);
-    let db = self.db.clone();
-    let n = name.to_string();
-    let c = blocking(move || Ok(db.collection(&n)?)).await?;
+    let c = self.db.collection(name)?;
     let mut map = self.handles.map.write().unwrap_or_else(|e| e.into_inner());
     if self.handles.generation.load(Ordering::Acquire) == generation {
       map.insert(name.to_string(), c.clone());
@@ -390,9 +430,18 @@ where
   r.route(path, on(filter, handler))
 }
 
-/// The routes, each with its role in [`routes::ROUTES`].
-pub(crate) fn routes() -> Router<AppState> {
+/// The routes, each with its role in [`routes::ROUTES`]: the HTTP API,
+/// and the MCP endpoint if `cfg` turns it on.
+pub(crate) fn routes(cfg: &ServerConfig) -> Router<AppState> {
   let mut r = Router::new();
+  if cfg.mcp != McpMode::Off {
+    r = add(r, "POST", "/mcp", mcp::http::post);
+    r = add(r, "GET", "/mcp", mcp::http::no_stream);
+    r = add(r, "DELETE", "/mcp", mcp::http::no_stream);
+    for path in mcp::http::METADATA_PATHS {
+      r = add(r, "GET", path, mcp::http::protected_resource);
+    }
+  }
   r = add(r, "GET", "/metrics", prometheus);
   r = add(r, "GET", "/v1/health", health);
   r = add(r, "GET", "/v1/stats", stats);
@@ -464,12 +513,14 @@ pub(crate) fn guarded(routes: Router<AppState>, state: AppState) -> Router {
     .with_state(state)
 }
 
-/// The HTTP API under `/v1` and the Prometheus metrics at `/metrics`
-/// (see `docs/API.md`), with their guards: Host and Origin check,
+/// The HTTP API under `/v1`, the Prometheus metrics at `/metrics` and,
+/// if [`ServerConfig::mcp`] turns it on, the MCP endpoint `/mcp` (see
+/// `docs/API.md`), with their guards: Host and Origin check,
 /// authentication and permissions (API key, [`Access`] rules), and the
 /// cap on requests in flight.
 pub fn router(state: AppState) -> Router {
-  guarded(routes(), state)
+  let r = routes(&state.cfg);
+  guarded(r, state)
 }
 
 // ---------------------------------------------------------------------

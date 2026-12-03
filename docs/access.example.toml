@@ -97,6 +97,12 @@ principal_claim = "preferred_username"
 # client_cert = "/etc/muninn/muninn-client.pem"
 # client_key = "/etc/muninn/muninn-client.key"
 
+# The scopes MCP clients (AI agents signing their users in) should ask
+# this provider for, so that their tokens carry the claims the rules
+# below read (for example "groups"): published at
+# /.well-known/oauth-protected-resource and in the 401 challenge of /mcp.
+# scopes = ["openid", "profile", "groups"]
+
 # Where the keys are, if not through the issuer's discovery document:
 # discovery_url = "https://auth.example.com/application/o/muninn/.well-known/openid-configuration"
 # jwks_uri = "https://auth.example.com/application/o/muninn/jwks/"
