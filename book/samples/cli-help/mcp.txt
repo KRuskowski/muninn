@@ -4,7 +4,7 @@ Usage: muninn mcp [OPTIONS] <--data <DIR>|--url <URL>>
 
 Options:
       --data <DIR>
-          Data directory to open directly (created if missing). No server may have it open for writing; with --read-only, other readers may
+          Data directory to open directly; it must exist. No server may have it open for writing; with --read-only, other readers may
 
       --url <URL>
           Address of a running server to forward to instead, e.g. http://127.0.0.1:7700 (its /mcp endpoint: start it with --mcp). The server's API key, roles, limits and audit log apply

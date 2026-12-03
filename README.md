@@ -110,7 +110,7 @@ curl -sS -X POST -H "$J" localhost:7700/v1/collections/docs/search \
 
 The server listens on 127.0.0.1 only; before exposing it, read [Running the server](https://kruskowski.github.io/muninn/operations/server.html). More: [Getting started with the HTTP server](https://kruskowski.github.io/muninn/getting-started/http.html), [on the command line](https://kruskowski.github.io/muninn/getting-started/cli.html), [in Python](https://kruskowski.github.io/muninn/getting-started/python.html), and the [HTTP API reference](docs/API.md). In production: [Backups and restore](https://kruskowski.github.io/muninn/operations/backups.html) (consistent backups of a running server, `muninn check`) and [Monitoring](https://kruskowski.github.io/muninn/operations/monitoring.html) (Prometheus `/metrics`).
 
-AI agents such as Claude Code and Claude Desktop can search and edit a database through the Model Context Protocol: `claude mcp add muninn -- muninn mcp --data ./data`, or `muninn serve --mcp` for agents on other machines. See [AI agents (MCP)](https://kruskowski.github.io/muninn/operations/mcp.html).
+AI agents such as Claude Code and Claude Desktop can search and edit a database through the Model Context Protocol: `claude mcp add --transport stdio muninn -- muninn mcp --data /path/to/data`, or `muninn serve --mcp` for agents on other machines. See [AI agents (MCP)](https://kruskowski.github.io/muninn/operations/mcp.html).
 
 ## Performance
 

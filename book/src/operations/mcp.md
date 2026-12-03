@@ -33,13 +33,13 @@ The tools that change data are only offered to callers who have the `write` role
 Let Claude Code start muninn on a data directory:
 
 ```text
-claude mcp add muninn -- muninn mcp --data /path/to/data
+claude mcp add --transport stdio muninn -- muninn mcp --data /path/to/data
 ```
 
-`muninn mcp --data` opens the database itself, so no server may have the directory open for writing at the same time (it then fails and says so; see the next section). With `--read-only` it opens the database for reading only, beside a read-only server and other readers, and offers only the read tools:
+`muninn mcp --data` opens the database itself, so no server may have the directory open for writing at the same time (it then fails and says so; see the next section). The directory must exist: give its absolute path, since the agent may start muninn in another working directory (a path that leads nowhere is refused with the absolute path it was taken for, rather than starting an empty database). With `--read-only` it opens the database for reading only, beside a read-only server and other readers, and offers only the read tools:
 
 ```text
-claude mcp add muninn -- muninn mcp --data /path/to/data --read-only
+claude mcp add --transport stdio muninn -- muninn mcp --data /path/to/data --read-only
 ```
 
 ### Through a running server
@@ -60,13 +60,13 @@ claude mcp add --transport http muninn http://127.0.0.1:7700/mcp \
 Or let Claude Code start `muninn mcp --url`, which forwards to the server. It is the same, and it also works with clients that only start local programs:
 
 ```text
-claude mcp add muninn -e MUNINN_API_KEY=$MUNINN_KEY -- \
+claude mcp add --env MUNINN_API_KEY=$MUNINN_KEY --transport stdio muninn -- \
   muninn mcp --url https://search.example.com
 ```
 
 `muninn mcp --url` takes the same HTTPS options as `muninn backup`: `--tls-ca` to trust a company CA, `--tls-client-cert` and `--tls-client-key` for a server that wants client certificates. Its `--read-only` asks the server for the read tools only.
 
-Give an agent a key with no more rights than it needs: a `read` key for searching, a `write` key limited to the collections it should change (see [Users, roles and single sign-on](auth.md)). With an access file, the audit log records every tool call: who called which tool on which collection, and the outcome.
+Give an agent a key with no more rights than it needs: a `read` key for searching, a `write` key limited to the collections it should change (see [Users, roles and single sign-on](auth.md)). With an access file, the audit log records every tool call: who called which tool on which collection, and the outcome, including calls that were refused (a write tool for a reader is logged with status 403, a tool that does not exist with 404).
 
 ### Signing in with your identity provider
 
@@ -79,7 +79,25 @@ claude mcp add --transport http muninn https://search.example.com/mcp \
   --client-id muninn-agents --callback-port 8765
 ```
 
-The provider must issue tokens whose audience is one of the access file's `audience` values for that provider. When muninn sits behind a reverse proxy that terminates HTTPS, start it with `--mcp-public-url https://search.example.com/mcp` (or `MUNINN_MCP_PUBLIC_URL`), so the published resource matches the address agents use.
+The provider must issue tokens whose audience is one of the access file's `audience` values for that provider.
+
+The token must also carry the claims your rules read, such as `groups`. Many providers put a claim into an access token only when the client asks for the matching scope; without it, sign-in succeeds and every tool call is then refused with 403. Name the scopes in the provider's section of the access file:
+
+```toml
+[[oidc]]
+issuer = "https://auth.example.com/application/o/muninn/"
+audience = ["muninn-agents"]
+scopes = ["openid", "profile", "groups"]
+```
+
+muninn then publishes them (`scopes_supported` in `/.well-known/oauth-protected-resource`) and names them in the `401` challenge (`scope="openid profile groups"`), which is where MCP clients take the scopes to ask for. To pin the scopes on the client side instead, Claude Code takes them in the `oauth` object of the server's configuration, as one space-separated string:
+
+```text
+claude mcp add-json muninn \
+  '{"type":"http","url":"https://search.example.com/mcp","oauth":{"clientId":"muninn-agents","callbackPort":8765,"scopes":"openid profile groups"}}'
+```
+
+When muninn sits behind a reverse proxy that terminates HTTPS, start it with `--mcp-public-url https://search.example.com/mcp` (or `MUNINN_MCP_PUBLIC_URL`), so the published resource matches the address agents use. If the public URL has a path prefix that the proxy strips (`https://search.example.com/db/mcp` reaching muninn as `/mcp`), the `401` points agents to `https://search.example.com/.well-known/oauth-protected-resource/db/mcp`, which lies outside the prefix: have the proxy forward that path to muninn unchanged (muninn answers it as well as `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-protected-resource`).
 
 ## Claude Desktop
 
