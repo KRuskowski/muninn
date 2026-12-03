@@ -2,6 +2,8 @@
 
 All notable changes to muninn are recorded here, written for people who use muninn rather than people who read its source.
 
+## Unreleased
+
 ## 1.2.0 - 2026-12-03
 
 This release makes the server ready to be shared on a network: it can encrypt its traffic itself, tell its users apart and give each of them only the rights they need, sign them in through your identity provider, let AI assistants search and edit it within the same rights, and keep a database in memory for steady search times. The files on disk have not changed: databases written by 1.1 open unchanged, and 1.1 can open databases written by 1.2.
