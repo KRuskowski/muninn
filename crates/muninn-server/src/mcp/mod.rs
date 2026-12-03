@@ -33,11 +33,13 @@ pub(crate) mod tools;
 
 use std::sync::{Arc, Mutex};
 
-use serde_json::{Map, Value, json};
+use serde_json::value::RawValue;
+use serde_json::{Value, json};
 
 use crate::auth::policy::Principal;
+use crate::error::{ApiError, ErrorCode};
 use crate::server::AppState;
-use rpc::{Incoming, RpcError};
+use rpc::{Incoming, Members, RpcError};
 
 /// Which tools the MCP endpoint `/mcp` of the server offers
 /// ([`ServerConfig::mcp`](crate::ServerConfig::mcp)).
@@ -67,7 +69,7 @@ pub(crate) const BATCH_VERSION: &str = "2025-03-26";
 pub(crate) const MAX_BATCH: usize = 100;
 
 /// The `_meta` key of a modern request's protocol version.
-const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
+pub(crate) const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 /// The `_meta` key of a modern request's client capabilities.
 const META_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
 /// The `_meta` key of a modern result's server identity.
@@ -143,11 +145,23 @@ pub(crate) enum Via<'a> {
 }
 
 /// The answer to one HTTP body or stdio line: the JSON to send back
-/// (none for notifications), and the HTTP status.
+/// (none for notifications), and the HTTP status; or, over HTTP, a
+/// refusal in the API's error format (a batch beyond the request limit).
 #[derive(Debug)]
 pub(crate) struct Reply {
   pub body: Option<Value>,
   pub status: u16,
+  pub refused: Option<ApiError>,
+}
+
+impl Reply {
+  fn new(body: Option<Value>, status: u16) -> Self {
+    Self {
+      body,
+      status,
+      refused: None,
+    }
+  }
 }
 
 /// The protocol a request is served by.
@@ -251,28 +265,25 @@ pub(crate) fn encode_header_value(value: &str) -> String {
   }
 }
 
-/// The `_meta` object of `params`, if any.
-fn meta(params: Option<&Map<String, Value>>) -> Option<&Map<String, Value>> {
-  params?.get("_meta")?.as_object()
+/// The `_meta` members of `params`, if any.
+fn meta<'a>(params: Option<&Members<'a>>) -> Option<Members<'a>> {
+  rpc::members(params?.get("_meta")?)
 }
 
 /// Checks a modern request's `_meta` (its version is `requested`).
 fn modern_era(
-  requested: &Value,
-  params: Option<&Map<String, Value>>,
+  requested: &RawValue,
+  meta: &Members<'_>,
 ) -> Result<&'static str, RpcError> {
-  let Some(requested) = requested.as_str() else {
+  let Some(requested) = rpc::string(requested) else {
     return Err(RpcError::params(format!(
       "_meta.{META_VERSION} must be a string"
     )));
   };
-  let Some(v) = known(MODERN, requested) else {
-    return Err(unsupported(requested));
+  let Some(v) = known(MODERN, &requested) else {
+    return Err(unsupported(&requested));
   };
-  if !meta(params)
-    .and_then(|m| m.get(META_CAPABILITIES))
-    .is_some_and(Value::is_object)
-  {
+  if meta.get(META_CAPABILITIES).map(|r| rpc::kind(r)) != Some("an object") {
     return Err(RpcError::params(format!(
       "_meta.{META_CAPABILITIES} is missing or not an object; every \
        {v} request must carry it"
@@ -281,17 +292,61 @@ fn modern_era(
   Ok(v)
 }
 
+/// Checks the headers that mirror the body, `Mcp-Method` and `Mcp-Name`,
+/// in every protocol version: present, they must equal the body (an
+/// intermediary may route or authorize by them); 2026-07-28 requires
+/// them.
+fn check_mirrors(
+  h: &HttpHeaders,
+  method: &str,
+  params: Option<&Members<'_>>,
+  required: bool,
+) -> Result<(), RpcError> {
+  match h.method.as_deref() {
+    None if required => {
+      return Err(mismatch("the Mcp-Method header is missing"));
+    }
+    Some(m) if m != method => {
+      return Err(mismatch(format!(
+        "the Mcp-Method header {m:?} does not match the method {method:?}"
+      )));
+    }
+    _ => {}
+  }
+  let body = params.and_then(|p| {
+    rpc::member_str(p, "name").or_else(|| rpc::member_str(p, "uri"))
+  });
+  match h.name.as_deref() {
+    None if required && method == "tools/call" => Err(mismatch(
+      "the Mcp-Name header is missing (tools/call needs it)",
+    )),
+    None => Ok(()),
+    Some(raw) => {
+      let Some(name) = decode_header_value(raw) else {
+        return Err(mismatch("the Mcp-Name header is not valid base64 UTF-8"));
+      };
+      if Some(&name) != body.as_ref() {
+        return Err(mismatch(format!(
+          "the Mcp-Name header {name:?} does not match params.name"
+        )));
+      }
+      Ok(())
+    }
+  }
+}
+
 /// The era a request is served by, after the transport's checks.
 fn resolve(
   via: Via<'_>,
   method: &str,
-  params: Option<&Map<String, Value>>,
+  params: Option<&Members<'_>>,
 ) -> Result<Era, RpcError> {
-  let requested = meta(params).and_then(|m| m.get(META_VERSION));
+  let meta = meta(params).unwrap_or_default();
+  let requested = meta.get(META_VERSION);
   match via {
     Via::Http(h) => {
       if let Some(requested) = requested {
-        let v = modern_era(requested, params)?;
+        let v = modern_era(requested, &meta)?;
         match h.version.as_deref() {
           None => {
             return Err(mismatch("the MCP-Protocol-Version header is missing"));
@@ -304,58 +359,29 @@ fn resolve(
           }
           Some(_) => {}
         }
-        match h.method.as_deref() {
-          None => return Err(mismatch("the Mcp-Method header is missing")),
-          Some(m) if m != method => {
-            return Err(mismatch(format!(
-              "the Mcp-Method header {m:?} does not match the method \
-               {method:?}"
-            )));
-          }
-          Some(_) => {}
-        }
-        if method == "tools/call" {
-          let body = params.and_then(|p| p.get("name")).and_then(Value::as_str);
-          match (h.name.as_deref(), body) {
-            (None, _) => {
-              return Err(mismatch(
-                "the Mcp-Name header is missing (tools/call needs it)",
-              ));
-            }
-            (Some(raw), body) => {
-              let Some(name) = decode_header_value(raw) else {
-                return Err(mismatch(
-                  "the Mcp-Name header is not valid base64 UTF-8",
-                ));
-              };
-              if Some(name.as_str()) != body {
-                return Err(mismatch(format!(
-                  "the Mcp-Name header {name:?} does not match params.name"
-                )));
-              }
-            }
-          }
-        }
+        check_mirrors(h, method, params, true)?;
         return Ok(Era::Modern(v));
       }
-      match h.version.as_deref() {
-        None => Ok(Era::Legacy(BATCH_VERSION)),
+      let era = match h.version.as_deref() {
+        None => Era::Legacy(BATCH_VERSION),
         Some(hv) => {
           if let Some(v) = known(LEGACY, hv) {
-            Ok(Era::Legacy(v))
+            Era::Legacy(v)
           } else if known(MODERN, hv).is_some() {
-            Err(RpcError::params(format!(
+            return Err(RpcError::params(format!(
               "a {hv} request must carry _meta.{META_VERSION} and \
                _meta.{META_CAPABILITIES} in its params"
-            )))
+            )));
           } else {
-            Err(unsupported(hv))
+            return Err(unsupported(hv));
           }
         }
-      }
+      };
+      check_mirrors(h, method, params, false)?;
+      Ok(era)
     }
     Via::Stdio(s) => match requested {
-      Some(requested) => Ok(Era::Modern(modern_era(requested, params)?)),
+      Some(requested) => Ok(Era::Modern(modern_era(requested, &meta)?)),
       None => Ok(Era::Legacy(s.get().unwrap_or(LEGACY[0]))),
     },
   }
@@ -385,34 +411,30 @@ pub(crate) fn handle(
   via: Via<'_>,
   bytes: &[u8],
 ) -> Reply {
-  let v: Value = match serde_json::from_slice(bytes) {
+  // Checks the syntax without building a tree.
+  let raw: &RawValue = match serde_json::from_slice(bytes) {
     Ok(v) => v,
     Err(e) => {
       let e = RpcError::new(rpc::PARSE_ERROR, format!("not JSON: {e}"));
-      return Reply {
-        body: Some(rpc::failure(&Value::Null, &e)),
-        status: 400,
-      };
+      return Reply::new(Some(rpc::failure(&Value::Null, &e)), 400);
     }
   };
-  match v {
-    Value::Array(items) => handle_batch(st, caller, via, items),
-    v => {
-      let (body, status) = handle_one(st, caller, via, v);
-      Reply { body, status }
-    }
+  if rpc::kind(raw) == "an array" {
+    return handle_batch(st, caller, via, raw);
   }
+  let (body, status) = handle_one(st, caller, via, raw);
+  Reply::new(body, status)
 }
 
 fn handle_batch(
   st: &AppState,
   caller: &Caller,
   via: Via<'_>,
-  items: Vec<Value>,
+  raw: &RawValue,
 ) -> Reply {
-  let refuse = |message: String| Reply {
-    body: Some(rpc::failure(&Value::Null, &RpcError::request(message))),
-    status: 400,
+  let refuse = |message: String| {
+    let e = RpcError::request(message);
+    Reply::new(Some(rpc::failure(&Value::Null, &e)), 400)
   };
   let version = match via {
     Via::Http(h) => h.version.as_deref().unwrap_or(BATCH_VERSION).to_string(),
@@ -424,6 +446,16 @@ fn handle_batch(
        {BATCH_VERSION}, not in {version}; send one message at a time"
     ));
   }
+  if let Via::Http(h) = via
+    && (h.method.is_some() || h.name.is_some())
+  {
+    let e = mismatch("a batch cannot carry Mcp-Method or Mcp-Name headers");
+    return Reply::new(Some(rpc::failure(&Value::Null, &e)), 400);
+  }
+  let items: Vec<&RawValue> = match serde_json::from_str(raw.get()) {
+    Ok(v) => v,
+    Err(e) => return refuse(format!("not a batch: {e}")),
+  };
   if items.is_empty() {
     return refuse("the batch is empty".into());
   }
@@ -433,25 +465,52 @@ fn handle_batch(
       items.len()
     ));
   }
+  let peeks: Vec<Option<rpc::Peek>> =
+    items.iter().map(|i| rpc::peek(i)).collect();
+  // Every tool call counts against the requests in flight, like a request
+  // of its own (the HTTP request already holds one permit).
+  let calls = peeks
+    .iter()
+    .filter(|p| {
+      p.as_ref()
+        .is_some_and(|p| p.method.as_deref() == Some("tools/call"))
+    })
+    .count();
+  let _permits = match via {
+    Via::Http(_) if calls > 1 => {
+      let n = u32::try_from(calls - 1).unwrap_or(u32::MAX);
+      match st.limits.requests.clone().try_acquire_many_owned(n) {
+        Ok(p) => Some(p),
+        Err(_) => {
+          return Reply {
+            body: None,
+            status: 503,
+            refused: Some(ApiError::new(
+              ErrorCode::Unavailable,
+              format!(
+                "too many requests in flight for a batch of {calls} tool \
+                 calls (each counts as a request); retry shortly"
+              ),
+            )),
+          };
+        }
+      }
+    }
+    _ => None,
+  };
   let mut out = Vec::new();
-  for item in items {
-    let refused = match &item {
-      Value::Object(m) if m.get("method") == Some(&json!("initialize")) => {
+  for (item, peek) in items.into_iter().zip(peeks) {
+    let refused = match &peek {
+      Some(p) if p.method.as_deref() == Some("initialize") => {
         Some("initialize must not be part of a batch")
       }
-      Value::Object(m)
-        if m
-          .get("params")
-          .and_then(|p| p.get("_meta"))
-          .and_then(|x| x.get(META_VERSION))
-          .is_some() =>
-      {
+      Some(p) if p.version.is_some() => {
         Some("a batch may only hold 2025-03-26 messages")
       }
       _ => None,
     };
     if let Some(why) = refused {
-      let id = item.get("id").cloned().unwrap_or(Value::Null);
+      let id = peek.and_then(|p| p.id).unwrap_or(Value::Null);
       out.push(rpc::failure(&id, &RpcError::request(why)));
       continue;
     }
@@ -460,15 +519,9 @@ fn handle_batch(
     }
   }
   if out.is_empty() {
-    return Reply {
-      body: None,
-      status: 202,
-    };
+    return Reply::new(None, 202);
   }
-  Reply {
-    body: Some(Value::Array(out)),
-    status: 200,
-  }
+  Reply::new(Some(Value::Array(out)), 200)
 }
 
 /// Handles one message; returns the response (none for notifications and
@@ -477,9 +530,9 @@ fn handle_one(
   st: &AppState,
   caller: &Caller,
   via: Via<'_>,
-  v: Value,
+  raw: &RawValue,
 ) -> (Option<Value>, u16) {
-  let msg = match rpc::classify(v) {
+  let msg = match rpc::classify(raw) {
     Ok(m) => m,
     Err((id, e)) => {
       let status = error_status(None, e.code);
@@ -491,13 +544,18 @@ fn handle_one(
     Incoming::Notification { method, params } => {
       // notifications/initialized and notifications/cancelled need
       // nothing here (stdio handles cancellation); others are ignored,
-      // as JSON-RPC asks. A version header this server cannot serve is
-      // still refused.
-      if let (Via::Http(h), None) = (via, meta(params.as_ref()))
-        && let Some(v) = h.version.as_deref()
-        && known(&supported_versions(), v).is_none()
-      {
-        return (Some(rpc::failure(&Value::Null, &unsupported(v))), 400);
+      // as JSON-RPC asks. A version header this server cannot serve, or
+      // a mirrored header that disagrees, is still refused.
+      if let Via::Http(h) = via {
+        if meta(params.as_ref()).is_none()
+          && let Some(v) = h.version.as_deref()
+          && known(&supported_versions(), v).is_none()
+        {
+          return (Some(rpc::failure(&Value::Null, &unsupported(v))), 400);
+        }
+        if let Err(e) = check_mirrors(h, &method, params.as_ref(), false) {
+          return (Some(rpc::failure(&Value::Null, &e)), 400);
+        }
       }
       tracing::debug!("MCP notification {method}");
       return (None, 202);
@@ -531,11 +589,11 @@ fn handle_one(
   }
 }
 
-/// Caching hints of a cacheable modern result: lists differ by caller
-/// when the server authenticates.
-fn cache_hints(st: &AppState, result: &mut Value, era: Era) {
+/// Caching hints of a cacheable modern result. `private` for answers
+/// that depend on the request (the tools offered depend on the caller's
+/// role and on the read-only request header).
+fn cache_hints(result: &mut Value, era: Era, private: bool) {
   if let Era::Modern(_) = era {
-    let private = st.cfg.api_key.is_some() || st.cfg.access.is_some();
     result["ttlMs"] = json!(300_000);
     result["cacheScope"] = json!(if private { "private" } else { "public" });
   }
@@ -551,7 +609,7 @@ fn dispatch(
   via: Via<'_>,
   era: Era,
   method: &str,
-  params: Map<String, Value>,
+  params: Members<'_>,
 ) -> Result<Value, RpcError> {
   let modern = matches!(era, Era::Modern(_));
   match method {
@@ -561,13 +619,12 @@ fn dispatch(
         "capabilities": capabilities(),
         "instructions": INSTRUCTIONS,
       });
-      cache_hints(st, &mut r, era);
+      // The same for every caller.
+      cache_hints(&mut r, era, false);
       Ok(r)
     }
     "initialize" if !modern => {
-      let Some(requested) =
-        params.get("protocolVersion").and_then(Value::as_str)
-      else {
+      let Some(requested) = rpc::member_str(&params, "protocolVersion") else {
         return Err(RpcError::params(
           "initialize needs params.protocolVersion (a string)",
         ));
@@ -575,7 +632,7 @@ fn dispatch(
       // The requested version if it is a legacy one; else the newest
       // legacy version (a client that wants a modern version does not
       // send initialize).
-      let version = known(LEGACY, requested).unwrap_or(LEGACY[0]);
+      let version = known(LEGACY, &requested).unwrap_or(LEGACY[0]);
       if let Via::Stdio(s) = via {
         s.set(version);
       }
@@ -588,30 +645,32 @@ fn dispatch(
     }
     "ping" if !modern => Ok(json!({})),
     "tools/list" => {
-      if params.get("cursor").is_some_and(|c| !c.is_null()) {
+      if rpc::has(&params, "cursor") {
         return Err(RpcError::params(
           "unknown cursor: this server lists every tool on one page",
         ));
       }
       let mut r = json!({"tools": tools::list(st, caller)});
-      cache_hints(st, &mut r, era);
+      cache_hints(&mut r, era, true);
       Ok(r)
     }
     "tools/call" => {
-      let Some(name) = params.get("name").and_then(Value::as_str) else {
+      let Some(name) = rpc::member_str(&params, "name") else {
         return Err(RpcError::params(
           "tools/call needs params.name (a string)",
         ));
       };
-      let empty = Map::new();
-      let args = match params.get("arguments") {
-        None | Some(Value::Null) => &empty,
-        Some(Value::Object(a)) => a,
+      let empty = RawValue::from_string("{}".into())
+        .map_err(|e| RpcError::new(rpc::INTERNAL_ERROR, e.to_string()))?;
+      let args: &RawValue = match params.get("arguments") {
+        None => &empty,
+        Some(a) if rpc::kind(a) == "null" => &empty,
+        Some(a) if rpc::kind(a) == "an object" => a,
         Some(_) => {
           return Err(RpcError::params("params.arguments must be an object"));
         }
       };
-      let out = tools::call(st, caller, name, args)?;
+      let out = tools::call(st, caller, &name, args)?;
       Ok(json!({
         "content": [{"type": "text", "text": out.text}],
         "isError": !out.ok,

@@ -456,7 +456,7 @@ pub fn unavailable_json(db: &muninn::Database) -> Value {
 // ---------------------------------------------------------------------
 
 /// A document id as JSON: a string or a non-negative integer.
-struct IdIn(Id);
+pub(crate) struct IdIn(pub(crate) Id);
 
 struct IdVisitor;
 
@@ -500,7 +500,7 @@ impl<'de> Deserialize<'de> for IdIn {
   }
 }
 
-fn de_ids<'de, D: Deserializer<'de>>(
+pub(crate) fn de_ids<'de, D: Deserializer<'de>>(
   d: D,
 ) -> std::result::Result<Vec<Id>, D::Error> {
   let v = Vec::<IdIn>::deserialize(d)?;
@@ -615,7 +615,7 @@ fn fast_vector<E: de::Error>(
     .map_err(|e| E::custom(format!("vector: {e}")))
 }
 
-fn de_fast_vector<'de, D: Deserializer<'de>>(
+pub(crate) fn de_fast_vector<'de, D: Deserializer<'de>>(
   d: D,
 ) -> std::result::Result<Option<Vec<f32>>, D::Error> {
   let raw = Option::<Box<RawValue>>::deserialize(d)?;
@@ -678,6 +678,14 @@ pub fn parse_upsert(bytes: &[u8]) -> Result<Vec<Document>> {
   serde_json::from_slice::<UpsertBody>(bytes)
     .map(|b| into_docs(b.documents))
     .map_err(|e| json_error("request body", e))
+}
+
+/// Parses a JSON array of documents (the `documents` of an upsert body)
+/// from its text.
+pub fn parse_documents(text: &str) -> Result<Vec<Document>> {
+  serde_json::from_str::<Vec<DocIn>>(text)
+    .map(into_docs)
+    .map_err(|e| json_error("documents", e))
 }
 
 #[derive(Deserialize)]
@@ -848,24 +856,6 @@ pub fn parse_path_id(segment: &str, id_type: Option<&str>) -> Result<Id> {
     Some("u64") => num(),
     Some(t) => Err(invalid(format!(
       "id_type must be \"string\" or \"u64\", got {t:?}"
-    ))),
-  }
-}
-
-/// Parses a document id from JSON: a string or a non-negative integer.
-pub fn parse_id_value(at: &str, v: &Value) -> Result<Id> {
-  match v {
-    Value::String(s) => Ok(Id::Str(s.clone())),
-    Value::Number(n) => n.as_u64().map(Id::U64).ok_or_else(|| {
-      invalid(format!(
-        "{at}: document id {n} is not a non-negative integer; ids are \
-         strings or non-negative integers"
-      ))
-    }),
-    v => Err(invalid(format!(
-      "{at} must be a document id (a string or a non-negative integer), got \
-       {}",
-      kind_of(v)
     ))),
   }
 }

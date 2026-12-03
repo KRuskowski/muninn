@@ -14,12 +14,13 @@
 //! drops its response. End of input ends the process once the requests in
 //! flight are answered.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, Write};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
+use serde_json::value::RawValue;
 
 use super::rpc::{self, RpcError};
 use super::{Caller, StdioSession, Via};
@@ -126,26 +127,18 @@ impl Remote {
       .clone()
   }
 
-  /// The MCP headers for `msg`.
-  fn headers(&self, msg: &Value) -> Vec<(&'static str, String)> {
+  /// The MCP headers for a message (`None`: a batch).
+  fn headers(&self, msg: Option<&rpc::Peek>) -> Vec<(&'static str, String)> {
     let mut h = Vec::new();
-    let method = msg.get("method").and_then(Value::as_str);
-    let modern = msg
-      .get("params")
-      .and_then(|p| p.get("_meta"))
-      .and_then(|m| m.get(super::META_VERSION))
-      .and_then(Value::as_str);
-    match (modern, method) {
+    let method = msg.and_then(|m| m.method.as_deref());
+    match (msg.and_then(|m| m.version.as_deref()), method) {
       (Some(v), _) => {
         h.push(("MCP-Protocol-Version", v.to_string()));
         if let Some(m) = method {
           h.push(("Mcp-Method", m.to_string()));
         }
         if method == Some("tools/call")
-          && let Some(name) = msg
-            .get("params")
-            .and_then(|p| p.get("name"))
-            .and_then(Value::as_str)
+          && let Some(name) = msg.and_then(|m| m.name.as_deref())
         {
           h.push(("Mcp-Name", super::encode_header_value(name)));
         }
@@ -165,28 +158,38 @@ impl Remote {
     }
     h
   }
+}
 
-  /// A JSON-RPC error for the request `msg` (none for a notification),
-  /// for a failure of the server or of the connection to it.
-  fn local_error(&self, msg: &Value, message: String) -> Option<Value> {
-    tracing::warn!("{message}");
-    let id = msg.get("id").filter(|i| !i.is_null())?;
-    msg.get("method")?;
-    let e = RpcError::new(rpc::INTERNAL_ERROR, message);
-    Some(rpc::failure(id, &e))
+/// JSON-RPC errors for the requests of `raw` (one message or a batch),
+/// for a failure of the server or of the connection to it; `None` when
+/// it holds no request (only notifications).
+fn local_errors(raw: &RawValue, message: String) -> Option<Value> {
+  tracing::warn!("{message}");
+  let e = RpcError::new(rpc::INTERNAL_ERROR, message);
+  let answer = |r: &RawValue| {
+    let p = rpc::peek(r)?;
+    p.method.as_ref()?;
+    Some(rpc::failure(p.id.as_ref()?, &e))
+  };
+  if rpc::kind(raw) == "an array" {
+    let items: Vec<&RawValue> = serde_json::from_str(raw.get()).ok()?;
+    let out: Vec<Value> = items.into_iter().filter_map(answer).collect();
+    return (!out.is_empty()).then_some(Value::Array(out));
   }
+  answer(raw)
 }
 
 impl Answer for Remote {
   fn answer(&self, line: &[u8]) -> Option<Value> {
-    let msg: Value = match serde_json::from_slice(line) {
+    let raw: &RawValue = match serde_json::from_slice(line) {
       Ok(v) => v,
       Err(e) => {
         let e = RpcError::new(rpc::PARSE_ERROR, format!("not JSON: {e}"));
         return Some(rpc::failure(&Value::Null, &e));
       }
     };
-    let headers = self.headers(&msg);
+    let msg = rpc::peek(raw);
+    let headers = self.headers(msg.as_ref());
     let h: Vec<(&str, &str)> =
       headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let url = &self.url;
@@ -208,7 +211,7 @@ impl Answer for Remote {
           }
           _ => "",
         };
-        return self.local_error(&msg, format!("{e}{hint}"));
+        return local_errors(raw, format!("{e}{hint}"));
       }
     };
     if r.status == 202 {
@@ -230,12 +233,12 @@ impl Answer for Remote {
         404 => " (start the server with --mcp to serve MCP)",
         _ => "",
       };
-      return self.local_error(
-        &msg,
+      return local_errors(
+        raw,
         format!("{url} answered {}: {detail}{hint}", r.status),
       );
     };
-    if msg.get("method").and_then(Value::as_str) == Some("initialize")
+    if msg.as_ref().and_then(|m| m.method.as_deref()) == Some("initialize")
       && let Some(v) = body["result"]["protocolVersion"].as_str()
     {
       *self.negotiated.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -245,24 +248,36 @@ impl Answer for Remote {
   }
 }
 
-/// Requests in flight, and the ids of those cancelled.
+/// Bytes of messages waiting for a worker; beyond it, reading waits.
+const MAX_QUEUED_BYTES: usize = 64 << 20;
+
+/// Messages read and not yet answered.
 #[derive(Default)]
 struct Flight {
-  running: usize,
+  /// Messages waiting for a worker, with their ids.
+  queue: VecDeque<(Option<String>, Vec<u8>)>,
+  queued_bytes: usize,
+  /// Ids of requests queued or running, with how many of each (a client
+  /// may reuse an id once it has its answer).
+  open: HashMap<String, usize>,
+  /// Ids cancelled while open: their answers are not sent.
   cancelled: HashSet<String>,
+  /// The input has ended.
+  closed: bool,
 }
 
-/// The id of a `notifications/cancelled` line, if it is one.
-fn cancelled_id(line: &[u8]) -> Option<String> {
-  // Cheap test first: most lines are not.
-  if !line.windows(23).any(|w| w == b"notifications/cancelled") {
-    return None;
+impl Flight {
+  /// Forgets one open request with `id`; whether it was cancelled (a
+  /// cancel of an id open twice holds for the first to finish).
+  fn finish(&mut self, id: &str) -> bool {
+    if let Some(n) = self.open.get_mut(id) {
+      *n -= 1;
+      if *n == 0 {
+        self.open.remove(id);
+      }
+    }
+    self.cancelled.remove(id)
   }
-  let v: Value = serde_json::from_slice(line).ok()?;
-  if v.get("method")? != "notifications/cancelled" || v.get("id").is_some() {
-    return None;
-  }
-  Some(v["params"]["requestId"].to_string())
 }
 
 /// Writes `v` as one line.
@@ -275,8 +290,50 @@ fn write_line(out: &Mutex<Box<dyn Write + Send>>, v: &Value) {
   }
 }
 
+/// Answers queued messages until the input has ended and the queue is
+/// empty.
+fn work(
+  answer: &dyn Answer,
+  flight: &(Mutex<Flight>, Condvar),
+  out: &Mutex<Box<dyn Write + Send>>,
+) {
+  let lock = || flight.0.lock().unwrap_or_else(|e| e.into_inner());
+  loop {
+    let (id, line) = {
+      let mut f = lock();
+      loop {
+        if let Some(job) = f.queue.pop_front() {
+          f.queued_bytes -= job.1.len();
+          break job;
+        }
+        if f.closed {
+          return;
+        }
+        f = flight.1.wait(f).unwrap_or_else(|e| e.into_inner());
+      }
+    };
+    // Room in the queue again.
+    flight.1.notify_all();
+    // Cancelled before it started: not run at all.
+    let skip = id.as_ref().is_some_and(|i| lock().cancelled.contains(i));
+    let reply = if skip { None } else { answer.answer(&line) };
+    let dropped = match &id {
+      Some(i) => lock().finish(i),
+      None => false,
+    };
+    if let Some(r) = reply
+      && !dropped
+    {
+      write_line(out, &r);
+    }
+  }
+}
+
 /// Reads messages from `input` until it ends and answers each on
-/// `output`, then returns once every answer is written.
+/// `output`, then returns once every answer is written. Up to
+/// [`MAX_IN_FLIGHT`] messages are answered at once; reading goes on
+/// meanwhile (until [`MAX_QUEUED_BYTES`] wait), so a cancel reaches a
+/// request that is still queued or running.
 pub(crate) fn run(
   answer: &dyn Answer,
   input: &mut dyn BufRead,
@@ -284,67 +341,68 @@ pub(crate) fn run(
 ) -> std::io::Result<()> {
   let out = Mutex::new(output);
   let flight = (Mutex::new(Flight::default()), Condvar::new());
+  let lock = || flight.0.lock().unwrap_or_else(|e| e.into_inner());
   std::thread::scope(|s| -> std::io::Result<()> {
-    loop {
-      let mut line = Vec::new();
-      let n = std::io::Read::take(&mut *input, MAX_LINE as u64 + 1)
-        .read_until(b'\n', &mut line)?;
-      if n == 0 {
-        break;
-      }
-      if line.len() > MAX_LINE && !line.ends_with(b"\n") {
-        // Too long: skip to its end, refuse it.
-        let mut rest = Vec::new();
-        while !rest.ends_with(b"\n") {
-          rest.clear();
-          let mut part = std::io::Read::take(&mut *input, 1 << 20);
-          if part.read_until(b'\n', &mut rest)? == 0 {
-            break;
+    for _ in 0..MAX_IN_FLIGHT {
+      s.spawn(|| work(answer, &flight, &out));
+    }
+    let r = (|| -> std::io::Result<()> {
+      loop {
+        let mut line = Vec::new();
+        let n = std::io::Read::take(&mut *input, MAX_LINE as u64 + 1)
+          .read_until(b'\n', &mut line)?;
+        if n == 0 {
+          return Ok(());
+        }
+        if line.len() > MAX_LINE && !line.ends_with(b"\n") {
+          // Too long: skip to its end, refuse it.
+          let mut rest = Vec::new();
+          while !rest.ends_with(b"\n") {
+            rest.clear();
+            let mut part = std::io::Read::take(&mut *input, 1 << 20);
+            if part.read_until(b'\n', &mut rest)? == 0 {
+              break;
+            }
           }
+          let e = RpcError::request(format!(
+            "message longer than {MAX_LINE} bytes refused"
+          ));
+          write_line(&out, &rpc::failure(&Value::Null, &e));
+          continue;
         }
-        let e = RpcError::request(format!(
-          "message longer than {MAX_LINE} bytes refused"
-        ));
-        write_line(&out, &rpc::failure(&Value::Null, &e));
-        continue;
-      }
-      if line.iter().all(u8::is_ascii_whitespace) {
-        continue;
-      }
-      if let Some(id) = cancelled_id(&line) {
-        let mut f = flight.0.lock().unwrap_or_else(|e| e.into_inner());
-        if f.running > 0 {
-          f.cancelled.insert(id);
+        if line.iter().all(u8::is_ascii_whitespace) {
+          continue;
         }
-        continue;
-      }
-      {
-        let mut f = flight.0.lock().unwrap_or_else(|e| e.into_inner());
-        while f.running >= MAX_IN_FLIGHT {
+        let peek = serde_json::from_slice::<&RawValue>(&line)
+          .ok()
+          .and_then(rpc::peek);
+        if let Some(c) = peek.as_ref().and_then(|p| p.cancels.as_ref()) {
+          // Only a request still open can be cancelled; a late cancel
+          // must not swallow a later request that reuses the id.
+          let c = c.to_string();
+          let mut f = lock();
+          if f.open.contains_key(&c) {
+            f.cancelled.insert(c);
+          }
+          continue;
+        }
+        let id = peek.and_then(|p| p.id).map(|i| i.to_string());
+        let mut f = lock();
+        while f.queued_bytes > MAX_QUEUED_BYTES {
           f = flight.1.wait(f).unwrap_or_else(|e| e.into_inner());
         }
-        f.running += 1;
-      }
-      let (out, flight) = (&out, &flight);
-      s.spawn(move || {
-        let reply = answer.answer(&line);
-        let mut f = flight.0.lock().unwrap_or_else(|e| e.into_inner());
-        f.running -= 1;
-        let dropped = reply.as_ref().is_some_and(|r| {
-          f.cancelled.remove(&rpc::response_id(r).to_string())
-        });
-        if f.running == 0 {
-          f.cancelled.clear();
+        if let Some(i) = &id {
+          *f.open.entry(i.clone()).or_default() += 1;
         }
+        f.queued_bytes += line.len();
+        f.queue.push_back((id, line));
         drop(f);
         flight.1.notify_all();
-        match reply {
-          Some(r) if !dropped => write_line(out, &r),
-          _ => {}
-        }
-      });
-    }
-    Ok(())
+      }
+    })();
+    lock().closed = true;
+    flight.1.notify_all();
+    r
   })
 }
 
@@ -404,6 +462,76 @@ mod tests {
     let got = lines(&sink);
     assert_eq!(got.len(), 1, "{got:?}");
     assert_eq!(got[0]["id"], 2);
+  }
+
+  /// Input that arrives in parts, with a pause before each.
+  struct Paced(VecDeque<(u64, Vec<u8>)>);
+
+  impl std::io::Read for Paced {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+      let Some((pause, mut part)) = self.0.pop_front() else {
+        return Ok(0);
+      };
+      std::thread::sleep(Duration::from_millis(pause));
+      let n = part.len().min(buf.len());
+      buf[..n].copy_from_slice(&part[..n]);
+      if n < part.len() {
+        part.drain(..n);
+        self.0.push_front((0, part));
+      }
+      Ok(n)
+    }
+  }
+
+  fn request(id: u64, method: &str) -> String {
+    format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"{method}\"}}\n")
+  }
+
+  fn cancel(id: u64) -> String {
+    format!(
+      "{{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\
+       \"params\":{{\"requestId\":{id}}}}}\n"
+    )
+  }
+
+  fn run_paced(parts: Vec<(u64, String)>) -> Vec<Value> {
+    let parts = parts
+      .into_iter()
+      .map(|(p, s)| (p, s.into_bytes()))
+      .collect();
+    let sink = Sink::default();
+    let mut r = std::io::BufReader::new(Paced(parts));
+    run(&Echo, &mut r, Box::new(sink.clone())).unwrap();
+    lines(&sink)
+  }
+
+  /// A cancel that arrives after its request was answered is ignored: a
+  /// later request reusing the id is answered.
+  #[test]
+  fn a_late_cancel_does_not_drop_a_reused_id() {
+    let got = run_paced(vec![
+      (0, request(1, "fast")),
+      (200, cancel(1)),
+      (100, request(1, "fast")),
+    ]);
+    let ones = got.iter().filter(|v| v["id"] == 1).count();
+    assert_eq!(ones, 2, "{got:?}");
+  }
+
+  /// With every worker busy, input is still read: a cancel reaches a
+  /// running request before it finishes.
+  #[test]
+  fn cancels_are_read_while_every_worker_is_busy() {
+    let mut parts: Vec<(u64, String)> = (1..=MAX_IN_FLIGHT as u64 + 1)
+      .map(|i| (0, request(i, "slow")))
+      .collect();
+    parts.push((50, cancel(1)));
+    let got = run_paced(parts);
+    let mut ids: Vec<u64> =
+      got.iter().filter_map(|v| v["id"].as_u64()).collect();
+    ids.sort_unstable();
+    let want: Vec<u64> = (2..=MAX_IN_FLIGHT as u64 + 1).collect();
+    assert_eq!(ids, want, "{got:?}");
   }
 
   #[test]

@@ -124,7 +124,7 @@ pub(crate) const ROUTES: &[Route] = &[
   ),
   route(
     "GET",
-    "/.well-known/oauth-protected-resource/mcp",
+    "/.well-known/oauth-protected-resource/{*path}",
     Need::Public,
     Server,
   ),

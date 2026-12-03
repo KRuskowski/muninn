@@ -597,8 +597,8 @@ impl TlsClientArgs {
 #[command(group(clap::ArgGroup::new("source").required(true)
   .args(["data", "url"])))]
 pub struct McpArgs {
-  /// Data directory to open directly (created if missing). No server may
-  /// have it open for writing; with --read-only, other readers may.
+  /// Data directory to open directly; it must exist. No server may have
+  /// it open for writing; with --read-only, other readers may.
   #[arg(long, value_name = "DIR")]
   pub data: Option<PathBuf>,
   /// Address of a running server to forward to instead, e.g.
@@ -956,6 +956,20 @@ pub fn mcp(a: McpArgs) -> CliResult {
   let Some(dir) = &a.data else {
     return Err("pass --data DIR or --url URL".into());
   };
+  // An agent started in another working directory would otherwise get a
+  // new, empty database (and it cannot create collections).
+  if !dir.is_dir() {
+    let abs = std::path::absolute(dir).unwrap_or_else(|_| dir.clone());
+    return Err(
+      format!(
+        "{} is not a data directory (it does not exist); pass the path of \
+         an existing database to --data, absolute if the client starts \
+         muninn in another working directory",
+        abs.display()
+      )
+      .into(),
+    );
+  }
   let data = DataArgs {
     data: dir.clone(),
     durability: a.durability,

@@ -24,11 +24,23 @@ use crate::error::{ApiError, ErrorCode};
 use crate::guard;
 use crate::server::{AppState, blocking, json_bytes, json_response};
 
-/// The paths of the protected resource metadata: at the root, and with
-/// the path of the MCP endpoint (RFC 9728 section 3.1).
+/// Where the protected resource metadata is served.
+const METADATA_ROOT: &str = "/.well-known/oauth-protected-resource";
+
+/// The routes of the protected resource metadata: at the root, and with
+/// the path of the MCP endpoint appended (RFC 9728 section 3.1), whatever
+/// that path is (`/mcp`, or the path of `--mcp-public-url`).
 pub(crate) const METADATA_PATHS: [&str; 2] = [
   "/.well-known/oauth-protected-resource",
-  "/.well-known/oauth-protected-resource/mcp",
+  "/.well-known/oauth-protected-resource/{*path}",
+];
+
+/// The MCP request headers, each of which may appear only once.
+const SINGLE_HEADERS: [&str; 4] = [
+  "mcp-protocol-version",
+  "mcp-method",
+  "mcp-name",
+  READ_ONLY_HEADER,
 ];
 
 /// The request header with which a client asks for the read tools only
@@ -66,6 +78,22 @@ pub(crate) async fn post(
     .get::<ConnectInfo<SocketAddr>>()
     .map(|c| c.0.ip().to_string());
   let headers = parts.headers;
+  // A second copy could make an intermediary and this server read
+  // different values.
+  if let Some(h) = SINGLE_HEADERS
+    .iter()
+    .find(|h| headers.get_all(**h).iter().count() > 1)
+  {
+    let e = super::rpc::RpcError::new(
+      super::rpc::HEADER_MISMATCH,
+      format!("the {h} header appears more than once"),
+    );
+    let body = super::rpc::failure(&serde_json::Value::Null, &e);
+    return Ok(json_bytes(
+      StatusCode::BAD_REQUEST,
+      body.to_string().into_bytes(),
+    ));
+  }
   let body = guard::read_json(&st, &headers, body).await?;
   let mcp = HttpHeaders {
     version: text(&headers, "mcp-protocol-version"),
@@ -85,6 +113,9 @@ pub(crate) async fn post(
 }
 
 fn into_response(r: Reply) -> Response {
+  if let Some(e) = r.refused {
+    return e.into_response();
+  }
   let status =
     StatusCode::from_u16(r.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
   match r.body {
@@ -172,7 +203,34 @@ pub(crate) fn challenge(
   };
   let base = e.challenge().to_string();
   let sep = if base.contains('=') { ", " } else { " " };
-  e.with_challenge(format!("{base}{sep}resource_metadata=\"{meta}\""))
+  let mut c = format!("{base}{sep}resource_metadata=\"{meta}\"");
+  let scopes = scopes(st);
+  if !scopes.is_empty() {
+    c += &format!(", scope=\"{}\"", scopes.join(" "));
+  }
+  e.with_challenge(c)
+}
+
+/// The scopes the access file's identity providers ask MCP clients to
+/// request (`scopes` of `[[oidc]]`), each once.
+fn scopes(st: &AppState) -> Vec<String> {
+  let mut out: Vec<String> = Vec::new();
+  if let Some(a) = &st.cfg.access {
+    for i in &a.current().issuers {
+      for s in &i.scopes {
+        if !out.contains(s) {
+          out.push(s.clone());
+        }
+      }
+    }
+  }
+  out
+}
+
+/// The path of a URL (`/db/mcp` of `https://host/db/mcp`).
+fn url_path(url: &str) -> &str {
+  let rest = url.split_once("://").map_or(url, |(_, r)| r);
+  rest.find('/').map_or("", |i| &rest[i..])
 }
 
 /// `GET /.well-known/oauth-protected-resource[/mcp]`: the OAuth 2.0
@@ -181,6 +239,7 @@ pub(crate) fn challenge(
 /// identity providers.
 pub(crate) async fn protected_resource(
   State(st): State<AppState>,
+  uri: axum::http::Uri,
   headers: HeaderMap,
 ) -> Result<Response, ApiError> {
   let issuers: Vec<String> = st
@@ -206,15 +265,27 @@ pub(crate) async fn protected_resource(
       "the Host header cannot name a URL; set --mcp-public-url",
     ));
   };
-  json_response(
-    StatusCode::OK,
-    &json!({
-      "resource": resource,
-      "authorization_servers": issuers,
-      "bearer_methods_supported": ["header"],
-      "resource_name": "muninn",
-    }),
-  )
+  // At the root, or with the resource's own path appended; `/mcp` is
+  // also accepted (a proxy that strips a path prefix forwards it so).
+  let suffix = uri.path().strip_prefix(METADATA_ROOT).unwrap_or("");
+  if !(suffix.is_empty() || suffix == url_path(&resource) || suffix == "/mcp") {
+    return Err(ApiError::not_found(format!(
+      "no protected resource at {suffix:?}; the metadata of /mcp is at \
+       {METADATA_ROOT}{}",
+      url_path(&resource)
+    )));
+  }
+  let mut doc = json!({
+    "resource": resource,
+    "authorization_servers": issuers,
+    "bearer_methods_supported": ["header"],
+    "resource_name": "muninn",
+  });
+  let scopes = scopes(&st);
+  if !scopes.is_empty() {
+    doc["scopes_supported"] = json!(scopes);
+  }
+  json_response(StatusCode::OK, &doc)
 }
 
 #[cfg(test)]
@@ -232,6 +303,8 @@ mod tests {
       Some("https://db.example/.well-known/oauth-protected-resource")
     );
     assert!(metadata_url("db.example/mcp").is_none());
+    assert_eq!(url_path("https://db.example/a/mcp"), "/a/mcp");
+    assert_eq!(url_path("https://db.example"), "");
     assert!(url_safe("127.0.0.1:7700"));
     assert!(url_safe("[::1]:7700"));
     assert!(!url_safe("evil\" x=\"y"));

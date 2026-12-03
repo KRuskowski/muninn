@@ -414,7 +414,11 @@ async fn every_route_is_classified_and_enforced() {
     .backup_dir(Some(env.dir.join("backups")))
     .mcp(crate::McpMode::ReadWrite);
   let app = env.app(cfg);
-  let concrete = |p: &str| p.replace("{name}", "docs").replace("{id}", "1");
+  let concrete = |p: &str| {
+    p.replace("{name}", "docs")
+      .replace("{id}", "1")
+      .replace("{*path}", "mcp")
+  };
   let below = |r: Role| match r {
     Role::Read => None,
     Role::Write => Some("k-read"),

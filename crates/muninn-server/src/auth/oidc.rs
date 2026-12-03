@@ -374,6 +374,7 @@ pub(crate) mod tests {
       max_key_age: Duration::from_secs(4 * 3600),
       tls: TlsClientConfig::default(),
       rules: Vec::new(),
+      scopes: Vec::new(),
     })
   }
 

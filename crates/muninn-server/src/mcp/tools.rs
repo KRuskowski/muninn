@@ -6,9 +6,12 @@
 //! `delete_documents`; offered only to callers that hold `write` on some
 //! collection, on a server whose MCP mode and database allow writes.
 //!
-//! The tools parse and validate through the same code as the HTTP API
-//! (`model::SearchRequest`, `model::ScanRequest`, `model::parse_upsert`,
-//! `model::parse_delete`) and use the same collection handles and
+//! Arguments are read straight from the request's text into typed
+//! structs (vectors with the HTTP API's fast parser, documents with its
+//! document parser), so a tool call takes about the memory of the
+//! matching `/v1` request. The tools validate through the same code as
+//! the HTTP API (`model::SearchRequest`, `model::ScanRequest`,
+//! `model::parse_documents`) and use the same collection handles and
 //! permission checks, so a tool call does exactly what the matching
 //! `/v1` request would. Results are compact JSON: search hits carry id,
 //! score and payload; every result has the time taken (`took_us`).
@@ -18,6 +21,9 @@ use std::sync::LazyLock;
 use std::time::Instant;
 
 use muninn::{Document, Id, IdFilter};
+use serde::Deserialize;
+use serde::de::{Deserializer, SeqAccess, Visitor};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 
 use super::rpc::RpcError;
@@ -41,7 +47,7 @@ pub(crate) struct Tool {
   pub write: bool,
   /// Its definition, as `tools/list` shows it.
   pub definition: Value,
-  run: fn(&AppState, &Principal, &Args<'_>) -> Result<Value, ApiError>,
+  run: fn(&AppState, &Principal, &str) -> Result<Value, ApiError>,
 }
 
 /// The outcome of a call: the text for the model, and whether it is an
@@ -80,13 +86,36 @@ fn filter_schema(what: &str) -> Value {
     "minProperties": 1,
     "maxProperties": 1,
     "properties": {
-      "eq": {"type": "object", "minProperties": 1, "maxProperties": 1},
-      "in": {"type": "object", "minProperties": 1, "maxProperties": 1},
-      "range": {"type": "object", "minProperties": 1, "maxProperties": 1},
-      "exists": {"type": "string"},
-      "and": {"type": "array", "items": {"type": "object"}},
-      "or": {"type": "array", "items": {"type": "object"}},
-      "not": {"type": "object"},
+      "eq": {
+        "type": "object", "minProperties": 1, "maxProperties": 1,
+        "description": "{\"FIELD\": VALUE}: the field equals VALUE.",
+      },
+      "in": {
+        "type": "object", "minProperties": 1, "maxProperties": 1,
+        "description": "{\"FIELD\": [VALUE, ...]}: the field equals one \
+          of the values.",
+      },
+      "range": {
+        "type": "object", "minProperties": 1, "maxProperties": 1,
+        "description": "{\"FIELD\": {\"gte\": N, \"lt\": N}}: bounds \
+          (gt, gte, lt, lte) on a number field.",
+      },
+      "exists": {
+        "type": "string",
+        "description": "FIELD: the payload has the field.",
+      },
+      "and": {
+        "type": "array", "items": {"type": "object"},
+        "description": "[FILTER, ...]: every filter matches.",
+      },
+      "or": {
+        "type": "array", "items": {"type": "object"},
+        "description": "[FILTER, ...]: some filter matches.",
+      },
+      "not": {
+        "type": "object",
+        "description": "FILTER: the filter does not match.",
+      },
     },
     "additionalProperties": false,
   })
@@ -177,7 +206,7 @@ fn define(
   input: Value,
   write: bool,
   destructive: bool,
-  run: fn(&AppState, &Principal, &Args<'_>) -> Result<Value, ApiError>,
+  run: fn(&AppState, &Principal, &str) -> Result<Value, ApiError>,
 ) -> Tool {
   Tool {
     name,
@@ -449,15 +478,23 @@ pub(crate) fn list(st: &AppState, caller: &Caller) -> Vec<Value> {
     .collect()
 }
 
+/// The longest tool name an audit line repeats.
+const AUDIT_NAME_MAX: usize = 128;
+
 /// Calls tool `name`. Tools `caller` is not offered are a protocol error
-/// (as unknown tools are); everything else is an [`Outcome`].
+/// (as unknown tools are); everything else is an [`Outcome`]. Every call
+/// is audited, refused and unknown ones included.
 pub(crate) fn call(
   st: &AppState,
   caller: &Caller,
   name: &str,
-  args: &Map<String, Value>,
+  args: &RawValue,
 ) -> Result<Outcome, RpcError> {
+  let start = Instant::now();
+  let collection = collection_of(args);
   let Some(tool) = TOOLS.iter().find(|t| t.name == name) else {
+    let e = ApiError::not_found(format!("unknown tool {name:?}"));
+    audit(st, caller, name, collection.as_deref(), &Err(e), start);
     return Err(RpcError::params(format!(
       "unknown tool {name:?}; tools/list shows the tools of this server"
     )));
@@ -465,14 +502,14 @@ pub(crate) fn call(
   if tool.write
     && let Some(why) = writes_refused(st, caller)
   {
+    let e = ApiError::new(ErrorCode::Forbidden, why.clone());
+    audit(st, caller, name, collection.as_deref(), &Err(e), start);
     return Err(RpcError::params(format!(
       "tool {name:?} is not available: {why}"
     )));
   }
-  let start = Instant::now();
-  let a = Args(args);
-  let r = (tool.run)(st, &caller.principal, &a);
-  audit(st, caller, name, a.collection_name(), &r, start);
+  let r = (tool.run)(st, &caller.principal, args.get());
+  audit(st, caller, name, collection.as_deref(), &r, start);
   Ok(match r {
     Ok(mut v) => {
       v["took_us"] = json!(micros(start.elapsed()));
@@ -488,8 +525,25 @@ pub(crate) fn call(
   })
 }
 
+/// The `collection` argument, for the audit log, if the arguments name
+/// one (other members are skipped without being parsed).
+fn collection_of(args: &RawValue) -> Option<String> {
+  #[derive(Deserialize)]
+  struct C {
+    #[serde(default)]
+    collection: Option<Value>,
+  }
+  let c: C = serde_json::from_str(args.get()).ok()?;
+  match c.collection {
+    Some(Value::String(s)) => Some(s),
+    _ => None,
+  }
+}
+
 /// One audit line per tool call, like the HTTP API's per request, when
-/// the access file turns the audit log on.
+/// the access file turns the audit log on. Refused calls are logged with
+/// the status the HTTP API gives such a refusal (403, 404 for an unknown
+/// tool).
 fn audit(
   st: &AppState,
   caller: &Caller,
@@ -513,6 +567,11 @@ fn audit(
     Ok(_) => 200,
     Err(e) => e.code.status().as_u16(),
   };
+  let mut short: String = tool.chars().take(AUDIT_NAME_MAX).collect();
+  if short.len() < tool.len() {
+    short.push_str("...");
+  }
+  let tool = short;
   tracing::info!(
     target: crate::auth::AUDIT_TARGET,
     kind = p.kind.name(),
@@ -534,144 +593,114 @@ fn audit(
 // Arguments
 // ---------------------------------------------------------------------
 
-/// A call's arguments, read with messages naming the argument.
-struct Args<'a>(&'a Map<String, Value>);
-
 fn invalid(message: impl Into<String>) -> ApiError {
   ApiError::invalid(message)
 }
 
-impl Args<'_> {
-  /// Refuses arguments other than `allowed`.
-  fn only(&self, allowed: &[&str]) -> Result<(), ApiError> {
-    match self.0.keys().find(|k| !allowed.contains(&k.as_str())) {
-      Some(k) => Err(invalid(format!(
-        "unknown argument {k:?}; this tool takes {}",
-        allowed.join(", ")
-      ))),
-      None => Ok(()),
-    }
-  }
+/// Reads a tool's arguments into `T`, with the argument at fault named.
+fn args<'a, T: Deserialize<'a>>(text: &'a str) -> Result<T, ApiError> {
+  serde_json::from_str(text).map_err(|e| invalid(format!("arguments: {e}")))
+}
 
-  fn get(&self, name: &str) -> Option<&Value> {
-    self.0.get(name).filter(|v| !v.is_null())
+/// `n` (default `default`) within 1 to `max`.
+fn count(
+  name: &str,
+  n: Option<u64>,
+  default: u64,
+  max: u64,
+) -> Result<usize, ApiError> {
+  let n = n.unwrap_or(default);
+  if !(1..=max).contains(&n) {
+    return Err(invalid(format!(
+      "{name} must be a whole number from 1 to {max}"
+    )));
   }
+  Ok(usize::try_from(n).unwrap_or(usize::MAX))
+}
 
-  fn collection_name(&self) -> Option<&str> {
-    self.0.get(COLLECTION).and_then(Value::as_str)
+/// An optional positive count.
+fn positive(name: &str, n: Option<u64>) -> Result<Option<usize>, ApiError> {
+  match n {
+    None => Ok(None),
+    Some(0) => Err(invalid(format!("{name} must be a positive integer"))),
+    Some(n) => Ok(Some(usize::try_from(n).unwrap_or(usize::MAX))),
   }
+}
 
-  fn string(&self, name: &str) -> Result<Option<String>, ApiError> {
-    match self.get(name) {
-      None => Ok(None),
-      Some(Value::String(s)) => Ok(Some(s.clone())),
-      Some(_) => Err(invalid(format!("{name} must be a string"))),
-    }
-  }
+/// A list of ids that stops reading after [`MAX_RESULTS`] of them.
+struct FewIds(Vec<Id>);
 
-  fn required_string(&self, name: &str) -> Result<String, ApiError> {
-    match self.string(name)? {
-      Some(s) if !s.is_empty() => Ok(s),
-      _ => Err(invalid(format!("{name} is required (a non-empty string)"))),
-    }
-  }
-
-  fn bool(&self, name: &str, default: bool) -> Result<bool, ApiError> {
-    match self.get(name) {
-      None => Ok(default),
-      Some(Value::Bool(b)) => Ok(*b),
-      Some(_) => Err(invalid(format!("{name} must be true or false"))),
-    }
-  }
-
-  fn count(
-    &self,
-    name: &str,
-    default: u64,
-    max: u64,
-  ) -> Result<usize, ApiError> {
-    let n = match self.get(name) {
-      None => default,
-      Some(v) => {
-        v.as_u64()
-          .filter(|n| (1..=max).contains(n))
-          .ok_or_else(|| {
-            invalid(format!("{name} must be a whole number from 1 to {max}"))
-          })?
+impl<'de> Deserialize<'de> for FewIds {
+  fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+    struct V;
+    impl<'de> Visitor<'de> for V {
+      type Value = FewIds;
+      fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "an array of at most {MAX_RESULTS} document ids")
       }
-    };
-    Ok(usize::try_from(n).unwrap_or(usize::MAX))
-  }
-
-  fn optional_count(&self, name: &str) -> Result<Option<usize>, ApiError> {
-    match self.get(name) {
-      None => Ok(None),
-      Some(v) => v
-        .as_u64()
-        .filter(|n| *n >= 1)
-        .and_then(|n| usize::try_from(n).ok())
-        .map(Some)
-        .ok_or_else(|| invalid(format!("{name} must be a positive integer"))),
+      fn visit_seq<A: SeqAccess<'de>>(
+        self,
+        mut a: A,
+      ) -> Result<FewIds, A::Error> {
+        let mut out = Vec::new();
+        while let Some(id) = a.next_element::<model::IdIn>()? {
+          if out.len() as u64 == MAX_RESULTS {
+            return Err(serde::de::Error::custom(format!(
+              "ids names more than {MAX_RESULTS} ids; at most \
+               {MAX_RESULTS} per call"
+            )));
+          }
+          out.push(id.0);
+        }
+        Ok(FewIds(out))
+      }
     }
+    d.deserialize_seq(V)
   }
+}
 
-  fn filter(&self) -> Option<Value> {
-    self.get("filter").cloned()
+fn required_collection(name: &str) -> Result<&str, ApiError> {
+  if name.is_empty() {
+    return Err(invalid("collection must name a collection"));
   }
-
-  fn ids(&self, name: &str, max: Option<u64>) -> Result<Vec<Id>, ApiError> {
-    let Some(Value::Array(a)) = self.get(name) else {
-      return Err(invalid(format!("{name} is required (an array of ids)")));
-    };
-    if a.is_empty() {
-      return Err(invalid(format!("{name} must name at least one id")));
-    }
-    if let Some(max) = max
-      && a.len() as u64 > max
-    {
-      return Err(invalid(format!(
-        "{name} names {} ids; at most {max} per call",
-        a.len()
-      )));
-    }
-    a.iter()
-      .enumerate()
-      .map(|(i, v)| Ok(model::parse_id_value(&format!("{name}[{i}]"), v)?))
-      .collect()
-  }
+  Ok(name)
 }
 
 // ---------------------------------------------------------------------
 // The tools
 // ---------------------------------------------------------------------
 
-/// The collection named by the call, after checking that `p` holds
-/// `role` on it (before looking it up, like the HTTP API: no hint
-/// whether a collection one may not use exists).
+/// The collection `name`, after checking that `p` holds `role` on it
+/// (before looking it up, like the HTTP API: no hint whether a collection
+/// one may not use exists).
 fn collection(
   st: &AppState,
   p: &Principal,
-  a: &Args<'_>,
+  name: &str,
   role: Role,
 ) -> Result<muninn::Collection, ApiError> {
-  let name = a.required_string(COLLECTION)?;
-  if !p.allows(role, Some(&name)) {
+  let name = required_collection(name)?;
+  if !p.allows(role, Some(name)) {
     return Err(crate::auth::forbidden(
       p,
       role,
       Target::Collection,
-      Some(&name),
+      Some(name),
     ));
   }
-  st.collection_blocking(&name)
+  st.collection_blocking(name)
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoArgs {}
 
 fn list_collections(
   st: &AppState,
   p: &Principal,
-  a: &Args<'_>,
+  a: &str,
 ) -> Result<Value, ApiError> {
-  a.only(&[])?;
+  let NoArgs {} = args(a)?;
   let mut out = Vec::new();
   let mut unavailable = Map::new();
   let mut names = st.db.list_collections()?;
@@ -721,79 +750,71 @@ fn run_search(
   Ok(json!({"hits": hits}))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SearchTextArgs {
+  collection: String,
+  query: String,
+  k: Option<u64>,
+  filter: Option<Value>,
+  fields: Option<Vec<String>>,
+  boost: Option<BTreeMap<String, f64>>,
+  with_payload: Option<bool>,
+}
+
 fn search_text(
   st: &AppState,
   p: &Principal,
-  a: &Args<'_>,
+  a: &str,
 ) -> Result<Value, ApiError> {
-  a.only(&[
-    COLLECTION,
-    "query",
-    "k",
-    "filter",
-    "fields",
-    "boost",
-    "with_payload",
-  ])?;
-  let fields = match a.get("fields") {
-    None => None,
-    Some(v) => Some(
-      serde_json::from_value::<Vec<String>>(v.clone())
-        .map_err(|_| invalid("fields must be an array of strings"))?,
-    ),
-  };
-  let boost = match a.get("boost") {
-    None => None,
-    Some(v) => Some(
-      serde_json::from_value::<BTreeMap<String, f64>>(v.clone()).map_err(
-        |_| invalid("boost must be an object of field names to numbers"),
-      )?,
-    ),
-  };
+  let a: SearchTextArgs = args(a)?;
+  if a.query.is_empty() {
+    return Err(invalid("query must not be empty"));
+  }
   let req = SearchRequest {
-    text: Some(a.required_string("query")?),
-    k: Some(a.count("k", 10, MAX_RESULTS)?),
-    filter: a.filter(),
-    fields,
-    boost,
-    with_payload: a.bool("with_payload", true)?,
+    text: Some(a.query),
+    k: Some(count("k", a.k, 10, MAX_RESULTS)?),
+    filter: a.filter,
+    fields: a.fields,
+    boost: a.boost,
+    with_payload: a.with_payload.unwrap_or(true),
     ..SearchRequest::default()
   };
-  let c = collection(st, p, a, Role::Read)?;
+  let c = collection(st, p, &a.collection, Role::Read)?;
   run_search(&c, req, None)
 }
 
-/// A vector argument: finite numbers.
-fn vector(v: Option<&Value>) -> Result<Vec<f32>, ApiError> {
-  let Some(Value::Array(a)) = v else {
-    return Err(invalid("vector is required (an array of numbers)"));
-  };
-  a.iter()
-    .enumerate()
-    .map(|(i, x)| {
-      x.as_f64()
-        .map(|f| f as f32)
-        .filter(|f| f.is_finite())
-        .ok_or_else(|| invalid(format!("vector[{i}] must be a finite number")))
-    })
-    .collect()
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SearchVectorArgs {
+  collection: String,
+  /// Parsed from its text like `/v1` vectors: no intermediate tree.
+  #[serde(default, deserialize_with = "model::de_fast_vector")]
+  vector: Option<Vec<f32>>,
+  k: Option<u64>,
+  filter: Option<Value>,
+  ef: Option<u64>,
+  with_payload: Option<bool>,
 }
 
 fn search_vector(
   st: &AppState,
   p: &Principal,
-  a: &Args<'_>,
+  a: &str,
 ) -> Result<Value, ApiError> {
-  a.only(&[COLLECTION, "vector", "k", "filter", "ef", "with_payload"])?;
+  let a: SearchVectorArgs = args(a)?;
+  let Some(vector) = a.vector else {
+    return Err(invalid("vector is required (an array of numbers)"));
+  };
   let req = SearchRequest {
-    vector: Some(vector(a.get("vector"))?),
-    k: Some(a.count("k", 10, MAX_RESULTS)?),
-    ef: a.optional_count("ef")?,
-    filter: a.filter(),
-    with_payload: a.bool("with_payload", true)?,
+    vector: Some(vector),
+    k: Some(count("k", a.k, 10, MAX_RESULTS)?),
+    ef: positive("ef", a.ef)?,
+    filter: a.filter,
+    with_payload: a.with_payload.unwrap_or(true),
     ..SearchRequest::default()
   };
-  let c = collection(st, p, a, Role::Read)?;
+  let c = collection(st, p, &a.collection, Role::Read)?;
   run_search(&c, req, None)
 }
 
@@ -804,22 +825,27 @@ fn id_text(id: &Id) -> String {
   }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FindSimilarArgs {
+  collection: String,
+  id: model::IdIn,
+  k: Option<u64>,
+  filter: Option<Value>,
+  ef: Option<u64>,
+  with_payload: Option<bool>,
+}
+
 fn find_similar(
   st: &AppState,
   p: &Principal,
-  a: &Args<'_>,
+  a: &str,
 ) -> Result<Value, ApiError> {
-  a.only(&[COLLECTION, "id", "k", "filter", "ef", "with_payload"])?;
-  let Some(id) = a.get("id") else {
-    return Err(invalid(
-      "id is required (a string or a non-negative integer)",
-    ));
-  };
-  let id = model::parse_id_value("id", id)?;
-  let k = a.count("k", 10, MAX_RESULTS)?;
-  let ef = a.optional_count("ef")?;
-  let with_payload = a.bool("with_payload", true)?;
-  let c = collection(st, p, a, Role::Read)?;
+  let a: FindSimilarArgs = args(a)?;
+  let id = a.id.0;
+  let k = count("k", a.k, 10, MAX_RESULTS)?;
+  let ef = positive("ef", a.ef)?;
+  let c = collection(st, p, &a.collection, Role::Read)?;
   if c.schema().vector.is_none() {
     return Err(invalid(format!(
       "collection {:?} has no vector field; use search_text",
@@ -840,8 +866,8 @@ fn find_similar(
     vector: Some(v),
     k: Some(k),
     ef,
-    filter: a.filter(),
-    with_payload,
+    filter: a.filter,
+    with_payload: a.with_payload.unwrap_or(true),
     ..SearchRequest::default()
   };
   run_search(&c, req, Some(id))
@@ -870,46 +896,64 @@ fn docs_json(docs: &[Document], with_vector: bool) -> Vec<Value> {
     .collect()
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GetArgs {
+  collection: String,
+  ids: FewIds,
+  with_vector: Option<bool>,
+}
+
 fn get_documents(
   st: &AppState,
   p: &Principal,
-  a: &Args<'_>,
+  a: &str,
 ) -> Result<Value, ApiError> {
-  a.only(&[COLLECTION, "ids", "with_vector"])?;
-  let ids = a.ids("ids", Some(MAX_RESULTS))?;
-  let with_vector = a.bool("with_vector", false)?;
-  let c = collection(st, p, a, Role::Read)?;
+  let a: GetArgs = args(a)?;
+  if a.ids.0.is_empty() {
+    return Err(invalid("ids must name at least one id"));
+  }
+  let c = collection(st, p, &a.collection, Role::Read)?;
   let mut found = Vec::new();
   let mut missing = Vec::new();
-  for id in &ids {
+  for id in &a.ids.0 {
     match c.get(id)? {
       Some(d) => found.push(d),
       None => missing.push(model::id_to_json(id)),
     }
   }
   Ok(json!({
-    "documents": docs_json(&found, with_vector),
+    "documents": docs_json(&found, a.with_vector.unwrap_or(false)),
     "missing": missing,
   }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScanArgs {
+  collection: String,
+  filter: Option<Value>,
+  limit: Option<u64>,
+  cursor: Option<String>,
+  with_vector: Option<bool>,
 }
 
 fn scan_documents(
   st: &AppState,
   p: &Principal,
-  a: &Args<'_>,
+  a: &str,
 ) -> Result<Value, ApiError> {
-  a.only(&[COLLECTION, "filter", "limit", "cursor", "with_vector"])?;
+  let a: ScanArgs = args(a)?;
   let req = ScanRequest {
-    filter: a.filter(),
-    limit: Some(a.count("limit", DEFAULT_SCAN_LIMIT, MAX_RESULTS)?),
-    cursor: a.string("cursor")?,
+    filter: a.filter,
+    limit: Some(count("limit", a.limit, DEFAULT_SCAN_LIMIT, MAX_RESULTS)?),
+    cursor: a.cursor,
   };
-  let with_vector = a.bool("with_vector", false)?;
   let (filter, cursor, limit) = req.into_parts()?;
-  let c = collection(st, p, a, Role::Read)?;
+  let c = collection(st, p, &a.collection, Role::Read)?;
   let page = c.scan_page(filter.as_ref(), cursor.as_ref(), limit)?;
   Ok(json!({
-    "documents": docs_json(&page.documents, with_vector),
+    "documents": docs_json(&page.documents, a.with_vector.unwrap_or(false)),
     "next": page.next.as_ref().map(|c| c.to_string()),
   }))
 }
@@ -919,41 +963,55 @@ fn scan_documents(
 fn writable(
   st: &AppState,
   p: &Principal,
-  a: &Args<'_>,
+  name: &str,
 ) -> Result<muninn::Collection, ApiError> {
   st.check_writable()?;
-  collection(st, p, a, Role::Write)
+  collection(st, p, name, Role::Write)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpsertArgs<'a> {
+  collection: String,
+  /// Kept as text and parsed by the HTTP API's document parser.
+  #[serde(borrow)]
+  documents: &'a RawValue,
 }
 
 fn upsert_documents(
   st: &AppState,
   p: &Principal,
-  a: &Args<'_>,
+  a: &str,
 ) -> Result<Value, ApiError> {
-  a.only(&[COLLECTION, "documents"])?;
-  let Some(Value::Array(docs)) = a.get("documents") else {
-    return Err(invalid("documents is required (an array of documents)"));
-  };
+  let a: UpsertArgs<'_> = args(a)?;
+  let c = writable(st, p, &a.collection)?;
+  // Exactly as the documents of a POST to /v1/collections/{name}/documents.
+  let docs = model::parse_documents(a.documents.get())?;
   if docs.is_empty() {
     return Err(invalid("documents must hold at least one document"));
   }
-  let c = writable(st, p, a)?;
-  // The HTTP API's parser, so documents are read exactly like a POST to
-  // /v1/collections/{name}/documents.
-  let body = json!({"documents": docs}).to_string();
-  let docs = model::parse_upsert(body.as_bytes())?;
   c.upsert(&docs)?;
   Ok(json!({"upserted": docs.len()}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeleteArgs {
+  collection: String,
+  #[serde(deserialize_with = "model::de_ids")]
+  ids: Vec<Id>,
 }
 
 fn delete_documents(
   st: &AppState,
   p: &Principal,
-  a: &Args<'_>,
+  a: &str,
 ) -> Result<Value, ApiError> {
-  a.only(&[COLLECTION, "ids"])?;
-  let ids = a.ids("ids", None)?;
-  let c = writable(st, p, a)?;
-  let deleted = c.delete_counted(&ids)?;
-  Ok(json!({"requested": ids.len(), "deleted": deleted}))
+  let a: DeleteArgs = args(a)?;
+  if a.ids.is_empty() {
+    return Err(invalid("ids must name at least one id"));
+  }
+  let c = writable(st, p, &a.collection)?;
+  let deleted = c.delete_counted(&a.ids)?;
+  Ok(json!({"requested": a.ids.len(), "deleted": deleted}))
 }

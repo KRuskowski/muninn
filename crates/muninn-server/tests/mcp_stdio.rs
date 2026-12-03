@@ -152,7 +152,11 @@ fn finish(mut child: Child, lines: &[String]) -> Answers {
     .map(|l| {
       let v: Value = serde_json::from_str(l)
         .unwrap_or_else(|e| panic!("stdout line is not JSON ({e}): {l}"));
-      assert_eq!(v["jsonrpc"], "2.0", "{l}");
+      let msgs = match &v {
+        Value::Array(a) => a.clone(),
+        v => vec![v.clone()],
+      };
+      assert!(msgs.iter().all(|m| m["jsonrpc"] == "2.0"), "{l}");
       v
     })
     .collect();
@@ -635,8 +639,10 @@ fn tool_calls_are_audited() {
     &access,
     format!(
       "[[key]]\nname = \"agent\"\nrole = \"write\"\ncollections = \
-       [\"docs\"]\nsha256 = \"{}\"\n",
-      sha256_hex(KEY)
+       [\"docs\"]\nsha256 = \"{}\"\n\n[[key]]\nname = \"viewer\"\n\
+       role = \"read\"\nsha256 = \"{}\"\n",
+      sha256_hex(KEY),
+      sha256_hex(VIEWER)
     ),
   )
   .unwrap();
@@ -651,8 +657,9 @@ fn tool_calls_are_audited() {
     ],
     200,
   );
-  let auth = format!("Bearer {KEY}");
-  let call = |name: &str, args: Value| {
+  let addr = s.addr;
+  let call_as = move |key: &str, name: &str, args: Value| {
+    let auth = format!("Bearer {key}");
     let body = tool(1, name, args).to_string();
     let h = [
       ("Authorization", auth.as_str()),
@@ -660,8 +667,9 @@ fn tool_calls_are_audited() {
       ("Mcp-Method", "tools/call"),
       ("Mcp-Name", name),
     ];
-    http(s.addr, "POST", "/mcp", &h, &body)
+    http(addr, "POST", "/mcp", &h, &body)
   };
+  let call = |name: &str, args: Value| call_as(KEY, name, args);
   let (status, v) = call(
     "upsert_documents",
     json!({"collection": "docs", "documents": [{"id": 5, "vector": [1, 0]}]}),
@@ -686,7 +694,83 @@ fn tool_calls_are_audited() {
   let line = s.wait_for(&["tool=\"delete_documents\""]);
   assert!(line.contains("collection=\"private\""), "{line}");
   assert!(line.contains("status=403"), "{line}");
-  // The HTTP request itself is audited too; the key never is.
+  // Calls refused before they run are audited too: a write tool for a
+  // reader (403), and a tool that does not exist (404).
+  let (_, v) = call_as(
+    VIEWER,
+    "delete_documents",
+    json!({"collection": "docs", "ids": [5]}),
+  );
+  assert_eq!(v["error"]["code"], -32602, "{v}");
+  let line = s.wait_for(&["principal=\"viewer\"", "tool=\"delete_documents\""]);
+  assert!(line.contains("status=403"), "{line}");
+  assert!(line.contains("collection=\"docs\""), "{line}");
+  let (_, v) = call_as(VIEWER, "drop_everything", json!({}));
+  assert_eq!(v["error"]["code"], -32602, "{v}");
+  let line = s.wait_for(&["tool=\"drop_everything\""]);
+  assert!(line.contains("status=404"), "{line}");
+  // The HTTP request itself is audited too; the keys never are.
   s.wait_for(&["route=\"/mcp\"", "status=200"]);
-  assert!(s.log.iter().all(|l| !l.contains(KEY)));
+  assert!(
+    s.log
+      .iter()
+      .all(|l| !l.contains(KEY) && !l.contains(VIEWER))
+  );
+}
+
+const VIEWER: &str = "mcp-viewer-key-0123456789";
+
+#[test]
+fn stdio_refuses_a_missing_data_directory() {
+  let dir = TestDir::new("mcp-stdio-missing");
+  // Relative, as a client started in another directory would pass it.
+  let a = finish(
+    Command::new(env!("CARGO_BIN_EXE_muninn"))
+      .current_dir(dir.path())
+      .args(["mcp", "--data", "no-such-data"])
+      .stdin(Stdio::piped())
+      .stdout(Stdio::piped())
+      .stderr(Stdio::piped())
+      .spawn()
+      .unwrap(),
+    &[],
+  );
+  assert!(!a.ok);
+  let abs = dir.path().join("no-such-data");
+  assert!(a.stderr.contains(abs.to_str().unwrap()), "{}", a.stderr);
+  assert!(a.stderr.contains("does not exist"), "{}", a.stderr);
+  assert!(!abs.exists(), "the directory was created");
+}
+
+#[test]
+fn stdio_url_answers_every_request_when_the_server_is_down() {
+  // A port nothing listens on.
+  let port = std::net::TcpListener::bind("127.0.0.1:0")
+    .unwrap()
+    .local_addr()
+    .unwrap()
+    .port();
+  let url = format!("http://127.0.0.1:{port}");
+  let batch = json!([
+    legacy(1, "ping", json!({})),
+    {"jsonrpc": "2.0", "method": "notifications/initialized"},
+    legacy(2, "tools/list", json!({})),
+  ]);
+  let a = finish(
+    spawn_mcp(&["--url", &url], &[]),
+    &[legacy(3, "ping", json!({})).to_string(), batch.to_string()],
+  );
+  assert!(a.ok, "{}", a.stderr);
+  let mut answered: Vec<Value> = Vec::new();
+  for v in &a.by_id {
+    match v {
+      Value::Array(items) => answered.extend(items.iter().cloned()),
+      v => answered.push(v.clone()),
+    }
+  }
+  let mut ids: Vec<u64> =
+    answered.iter().filter_map(|v| v["id"].as_u64()).collect();
+  ids.sort_unstable();
+  assert_eq!(ids, [1, 2, 3], "{answered:?}");
+  assert!(answered.iter().all(|v| v["error"]["code"] == -32603));
 }

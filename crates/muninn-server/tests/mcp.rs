@@ -413,6 +413,9 @@ async fn modern_requests_carry_their_version() {
   .await;
   assert_eq!(r.body["result"]["resultType"], "complete");
   assert!(r.body["result"]["ttlMs"].as_u64().is_some());
+  // The tools offered depend on the request (role, read-only header):
+  // never for shared caches, also on a server without credentials.
+  assert_eq!(r.body["result"]["cacheScope"], "private", "{}", r.body);
   // An unsupported version: 400 with the supported ones.
   let mut body = modern(3, "tools/list", json!({}));
   body["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] =
@@ -508,6 +511,51 @@ async fn http_headers_must_match_the_body() {
   assert_eq!(r.body["result"]["isError"], false, "{}", r.body);
   let h = modern_headers("tools/call", Some("=?base64?!!!?="));
   check(post(&a, &h, call()).await, "bad base64");
+  // Earlier versions do not need the mirrored headers, but when sent
+  // they must match too: an intermediary may route or authorize by them.
+  let delete = legacy(
+    3,
+    "tools/call",
+    json!({"name": "delete_documents",
+           "arguments": {"collection": "docs", "ids": [1]}}),
+  );
+  for h in [
+    &[
+      ("mcp-protocol-version", "2025-11-25"),
+      ("mcp-method", "tools/list"),
+    ][..],
+    &[
+      ("mcp-protocol-version", "2025-11-25"),
+      ("mcp-method", "tools/call"),
+      ("mcp-name", "search_text"),
+    ][..],
+    &[("mcp-name", "search_text")][..],
+  ] {
+    check(post(&a, h, delete.clone()).await, "legacy mismatch");
+  }
+  let docs = db.collection("docs").unwrap();
+  assert!(docs.get(&1u64.into()).unwrap().is_some(), "deleted anyway");
+  let h = [
+    ("mcp-protocol-version", "2025-11-25"),
+    ("mcp-method", "tools/call"),
+    ("mcp-name", "list_collections"),
+  ];
+  let ok = legacy(4, "tools/call", json!({"name": "list_collections"}));
+  let r = post(&a, &h, ok.clone()).await;
+  assert_eq!(r.body["result"]["isError"], false, "{}", r.body);
+  // A header sent twice is refused: the copies could be read apart.
+  for dup in ["mcp-method", "mcp-name", "mcp-protocol-version"] {
+    let mut h = h.to_vec();
+    let v = h.iter().find(|(k, _)| *k == dup).unwrap().1;
+    h.push((dup, v));
+    let m = check(post(&a, &h, ok.clone()).await, dup);
+    assert!(m.contains("more than once"), "{m}");
+  }
+  let h = [
+    ("muninn-mcp-read-only", "true"),
+    ("muninn-mcp-read-only", "false"),
+  ];
+  check(post(&a, &h, ok).await, "read-only twice");
 }
 
 #[tokio::test]
@@ -940,13 +988,13 @@ async fn tool_failures_are_results_with_is_error() {
       reader,
       "search_text",
       json!({"collection": "docs"}),
-      "query is required",
+      "missing field `query`",
     ),
     (
       reader,
       "search_text",
       json!({"collection": "docs", "query": "x", "limit": 3}),
-      "unknown argument \"limit\"",
+      "unknown field `limit`",
     ),
     (
       reader,
@@ -1129,6 +1177,52 @@ async fn oauth_metadata_and_the_401_challenge() {
     "Bearer resource_metadata=\"https://search.example/.well-known/\
      oauth-protected-resource/db/mcp\""
   );
+  // The challenge's URL is served (with the prefix of the public URL),
+  // and so is /mcp's (a proxy that strips the prefix); nothing else.
+  for (path, status) in [
+    (
+      "/.well-known/oauth-protected-resource/db/mcp",
+      StatusCode::OK,
+    ),
+    ("/.well-known/oauth-protected-resource/mcp", StatusCode::OK),
+    (
+      "/.well-known/oauth-protected-resource/other",
+      StatusCode::NOT_FOUND,
+    ),
+  ] {
+    let r = send(&a, "GET", path, &[], String::new()).await;
+    assert_eq!(r.status, status, "{path}: {}", r.body);
+    if status == StatusCode::OK {
+      assert_eq!(r.body["resource"], "https://search.example/db/mcp");
+    }
+  }
+  // Scopes the provider should be asked for, so tokens carry the claims
+  // the rules map: published, and named in the challenge.
+  assert!(r.body.get("scopes_supported").is_none());
+  let scoped = oidc().replace(
+    "[[oidc.rule]]",
+    "scopes = [\"openid\", \"groups\"]\n[[oidc.rule]]",
+  );
+  let a = secured(&db, McpMode::ReadWrite, &scoped);
+  let r = send(
+    &a,
+    "GET",
+    "/.well-known/oauth-protected-resource",
+    &[],
+    String::new(),
+  )
+  .await;
+  assert_eq!(r.body["scopes_supported"], json!(["openid", "groups"]));
+  let r = post(&a, &[], legacy(1, "ping", json!({}))).await;
+  assert_eq!(
+    r.headers["www-authenticate"],
+    format!("Bearer resource_metadata=\"{meta}\", scope=\"openid groups\"")
+      .as_str()
+  );
+  let bad =
+    oidc().replace("[[oidc.rule]]", "scopes = [\"two words\"]\n[[oidc.rule]]");
+  let e = Access::from_toml(&(keys() + &bad)).unwrap_err().to_string();
+  assert!(e.contains("not a valid OAuth scope"), "{e}");
   // Only API keys: a plain challenge, and no metadata.
   let a = secured(&db, McpMode::ReadWrite, "");
   let r = post(&a, &[], legacy(1, "ping", json!({}))).await;
@@ -1163,12 +1257,93 @@ async fn origin_and_host_are_checked() {
   // A DNS-rebinding page's Host.
   let r = post(&a, &[("host", "evil.example")], ping()).await;
   assert_eq!(r.status, StatusCode::FORBIDDEN);
+  // Users signed in through a proxy ride on a browser session: writes
+  // through /mcp are refused unless they come from this site's own pages
+  // or a program, like every other change.
+  let proxy = "[proxy]\ntrusted = [\"10.0.0.0/8\"]\n[[proxy.rule]]\n\
+               claim = \"groups\"\nvalue = \"staff\"\nrole = \"write\"\n";
+  let access = Access::from_toml(proxy).unwrap();
+  let a = app(
+    &db,
+    ServerConfig::default()
+      .access(Some(access))
+      .mcp(McpMode::ReadWrite),
+  );
+  let user = [
+    ("x-authentik-username", "ann"),
+    ("x-authentik-groups", "staff"),
+  ];
+  let delete = legacy(
+    1,
+    "tools/call",
+    json!({"name": "delete_documents",
+           "arguments": {"collection": "docs", "ids": [1]}}),
+  );
+  let from_proxy = |extra: &'static [(&'static str, &'static str)]| {
+    let a = a.clone();
+    let delete = delete.clone();
+    async move {
+      let mut h = user.to_vec();
+      h.extend_from_slice(extra);
+      send_from(&a, "10.1.2.3:4000", &h, delete.to_string()).await
+    }
+  };
+  // Another allowed host's page: same-site check, not the host check.
+  let r = from_proxy(&[("origin", "http://localhost:7700")]).await;
+  assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+  let r = from_proxy(&[("sec-fetch-site", "cross-site")]).await;
+  assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+  // A form post: no JSON content type.
+  let r = from_proxy(&[("content-type", "text/plain")]).await;
+  assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+  let docs = db.collection("docs").unwrap();
+  assert!(docs.get(&1u64.into()).unwrap().is_some());
+  // The same user's program, or this site's own page, may.
+  let r = from_proxy(&[("origin", "http://127.0.0.1:7700")]).await;
+  assert_eq!(r.body["result"]["isError"], false, "{}", r.body);
+  assert!(docs.get(&1u64.into()).unwrap().is_none());
+}
+
+/// POSTs `body` to /mcp as if from `peer` (for proxy identities).
+async fn send_from(
+  app: &Router,
+  peer: &str,
+  headers: &[(&str, &str)],
+  body: String,
+) -> Resp {
+  let mut req = Request::builder()
+    .method("POST")
+    .uri("/mcp")
+    .header("host", "127.0.0.1:7700");
+  if !headers.iter().any(|(k, _)| *k == "content-type") {
+    req = req.header("content-type", "application/json");
+  }
+  for (k, v) in headers {
+    req = req.header(*k, *v);
+  }
+  let mut req = req.body(Body::from(body)).unwrap();
+  let addr: std::net::SocketAddr = peer.parse().unwrap();
+  req
+    .extensions_mut()
+    .insert(axum::extract::ConnectInfo(addr));
+  let resp = app.clone().oneshot(req).await.unwrap();
+  let status = resp.status();
+  let headers = resp.headers().clone();
+  let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+    .await
+    .unwrap();
+  Resp {
+    status,
+    body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    headers,
+  }
 }
 
 #[tokio::test]
 async fn request_limits_apply() {
   let dir = TestDir::new("mcp-limits");
   let db = database(&dir);
+  // The body limit.
   let a = app(
     &db,
     ServerConfig::default()
@@ -1178,10 +1353,95 @@ async fn request_limits_apply() {
   let big = "x".repeat(2000);
   let r = post(&a, &[], legacy(1, "ping", json!({"pad": big}))).await;
   assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE);
+  // The budget of request bodies in flight.
+  let a = app(
+    &db,
+    ServerConfig::default()
+      .mcp(McpMode::ReadWrite)
+      .max_body_bytes_in_flight(100),
+  );
+  let r =
+    post(&a, &[], legacy(1, "ping", json!({"pad": "x".repeat(200)}))).await;
+  assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE);
+  // Requests in flight: every tool call of a batch counts as a request
+  // of its own (this request holds one of the two; a batch of two calls
+  // fits, three do not).
+  let a = app(
+    &db,
+    ServerConfig::default()
+      .mcp(McpMode::ReadWrite)
+      .max_requests(2),
+  );
+  let calls = |n: u64| {
+    let v: Vec<Value> = (0..n)
+      .map(|i| legacy(i, "tools/call", json!({"name": "list_collections"})))
+      .chain([legacy(99, "ping", json!({}))])
+      .collect();
+    Value::Array(v)
+  };
+  let r = post(&a, &[], calls(2)).await;
+  assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+  assert_eq!(r.body.as_array().unwrap().len(), 3);
+  let r = post(&a, &[], calls(3)).await;
+  assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE, "{}", r.body);
+  assert_eq!(r.headers["retry-after"], "1");
+  assert_eq!(r.body["error"]["code"], "unavailable");
+  // The permits are given back.
+  let r = post(&a, &[], calls(2)).await;
+  assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}
+
+/// Checks one schema and everything below it: a type on every node,
+/// items on every array, a description on every named property, no
+/// argument outside `properties` where they are listed, `required` among
+/// them, sane bounds.
+fn check_schema(at: &str, s: &Value) {
+  let o = s
+    .as_object()
+    .unwrap_or_else(|| panic!("{at}: not an object"));
+  if let Some(any) = o.get("anyOf") {
+    for (i, x) in any.as_array().unwrap().iter().enumerate() {
+      check_schema(&format!("{at}.anyOf[{i}]"), x);
+    }
+    return;
+  }
+  let ty = o
+    .get("type")
+    .and_then(Value::as_str)
+    .unwrap_or_else(|| panic!("{at}: no type"));
+  match ty {
+    "object" => {
+      if let Some(props) = o.get("properties") {
+        assert_eq!(o["additionalProperties"], false, "{at}: open object");
+        for (k, v) in props.as_object().unwrap() {
+          assert!(v["description"].is_string(), "{at}.{k}: no description");
+          check_schema(&format!("{at}.{k}"), v);
+        }
+        for r in o
+          .get("required")
+          .and_then(Value::as_array)
+          .unwrap_or(&vec![])
+        {
+          assert!(props.get(r.as_str().unwrap()).is_some(), "{at}: {r}");
+        }
+      }
+      if let Some(extra @ Value::Object(_)) = o.get("additionalProperties") {
+        check_schema(&format!("{at}.*"), extra);
+      }
+    }
+    "array" => check_schema(&format!("{at}[]"), &o["items"]),
+    "integer" | "number" => {
+      if let (Some(lo), Some(hi)) = (o.get("minimum"), o.get("maximum")) {
+        assert!(lo.as_f64() <= hi.as_f64(), "{at}: bounds");
+      }
+    }
+    "string" | "boolean" => {}
+    t => panic!("{at}: unexpected type {t}"),
+  }
 }
 
 #[tokio::test]
-async fn the_schemas_are_strict_json_schema() {
+async fn tool_schemas_type_and_describe_every_argument() {
   let dir = TestDir::new("mcp-schemas");
   let db = database(&dir);
   let a = app(&db, ServerConfig::default().mcp(McpMode::ReadWrite));
@@ -1190,22 +1450,20 @@ async fn the_schemas_are_strict_json_schema() {
     let name = t["name"].as_str().unwrap();
     let s = &t["inputSchema"];
     assert_eq!(s["type"], "object", "{name}");
-    assert_eq!(s["additionalProperties"], false, "{name}");
     assert!(t["description"].as_str().unwrap().len() > 40, "{name}");
-    for (p, schema) in s["properties"].as_object().unwrap() {
-      assert!(
-        schema["description"].is_string(),
-        "{name}.{p} has no description"
-      );
-    }
-    for req in s["required"].as_array().unwrap() {
-      assert!(
-        s["properties"].get(req.as_str().unwrap()).is_some(),
-        "{name}"
-      );
-    }
+    check_schema(name, s);
     let write = WRITE_TOOLS.contains(&name);
     assert_eq!(t["annotations"]["readOnlyHint"], !write, "{name}");
+    // The schema and the server agree on the arguments: each one listed
+    // is known to the tool (null stands for "left out"), and one that is
+    // not listed is refused.
+    for p in s["properties"].as_object().unwrap().keys() {
+      let r = call_tool(&a, None, name, json!({p: null})).await;
+      let text = r.body["result"]["content"][0]["text"].to_string();
+      assert!(!text.contains("unknown field"), "{name}.{p}: {text}");
+    }
+    let r = call_tool(&a, None, name, json!({"bogus": 1})).await;
+    assert!(tool_err(&r).contains("unknown field `bogus`"), "{name}");
   }
   // The filter explains its language.
   let search = &r.body["result"]["tools"][1]["inputSchema"]["properties"];
