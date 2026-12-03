@@ -96,13 +96,13 @@ pub struct ServerConfig {
   pub tls: Option<TlsConfig>,
   /// The Model Context Protocol endpoint `/mcp`, for AI agents: off
   /// (the default), with only the read tools, or with the write tools
-  /// too. Added in 1.3.
+  /// too. Added in 1.2.
   pub mcp: McpMode,
   /// The URL clients use to reach `/mcp`, when it differs from what the
   /// server sees (behind a reverse proxy that terminates TLS or adds a
   /// path prefix): named as the protected resource in the OAuth metadata
   /// of `/.well-known/oauth-protected-resource`. Default `None`: the
-  /// scheme the server speaks and the request's `Host`. Added in 1.3.
+  /// scheme the server speaks and the request's `Host`. Added in 1.2.
   pub mcp_public_url: Option<String>,
 }
 
