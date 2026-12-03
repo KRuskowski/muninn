@@ -730,7 +730,7 @@ async fn identify(
   ))
 }
 
-fn forbidden(
+pub(crate) fn forbidden(
   p: &Principal,
   role: Role,
   target: Target,
@@ -818,6 +818,12 @@ pub(crate) async fn authenticate(
   let (principal, per_principal) = match identify(&st, &parts).await {
     Ok(p) => p,
     Err(e) => {
+      // MCP clients learn where to sign in from the 401 (RFC 9728).
+      let e = if route.path == "/mcp" {
+        crate::mcp::http::challenge(&st, &parts.headers, e)
+      } else {
+        e
+      };
       let info = AuditInfo {
         principal: NOBODY.clone(),
         collection,

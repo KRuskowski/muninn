@@ -7,7 +7,9 @@
 //! [user guide](https://kruskowski.github.io/muninn/) covers running and
 //! operating the server. Set [`ServerConfig::tls`] to a [`TlsConfig`]
 //! to serve HTTPS (rustls, with certificate reload and optional client
-//! certificates).
+//! certificates), and [`ServerConfig::mcp`] to a [`McpMode`] to let AI
+//! agents use the database through the Model Context Protocol at `/mcp`
+//! (`muninn mcp` serves the same over standard input and output).
 //!
 //! ```no_run
 //! use std::sync::Arc;
@@ -37,6 +39,7 @@ mod client;
 mod error;
 mod guard;
 mod linger;
+mod mcp;
 mod metrics;
 mod model;
 mod paths;
@@ -57,6 +60,7 @@ use tokio::task::JoinSet;
 
 pub use auth::{Access, AccessError};
 pub use error::{ApiError, ErrorCode};
+pub use mcp::McpMode;
 pub use server::{AppState, MAX_BULK_BATCH, ServerConfig, router};
 pub use tls::TlsConfig;
 

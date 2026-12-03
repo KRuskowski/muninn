@@ -411,7 +411,8 @@ async fn every_route_is_classified_and_enforced() {
   std::fs::create_dir_all(env.dir.join("backups")).unwrap();
   let cfg = ServerConfig::default()
     .access(Some(access))
-    .backup_dir(Some(env.dir.join("backups")));
+    .backup_dir(Some(env.dir.join("backups")))
+    .mcp(crate::McpMode::ReadWrite);
   let app = env.app(cfg);
   let concrete = |p: &str| p.replace("{name}", "docs").replace("{id}", "1");
   let below = |r: Role| match r {
@@ -433,8 +434,15 @@ async fn every_route_is_classified_and_enforced() {
     };
     match r.need {
       Need::Public => {
-        let s = send(&app, r.method, &uri, &[], body).await.0;
-        assert_eq!(s, StatusCode::OK, "{} {}", r.method, r.path);
+        let (s, v, _) = send(&app, r.method, &uri, &[], body).await;
+        if r.path.starts_with("/.well-known/oauth-protected-resource") {
+          // Reached, and empty without identity providers.
+          assert_eq!(s, StatusCode::NOT_FOUND, "{} {}", r.method, r.path);
+          let m = v["error"]["message"].as_str().unwrap();
+          assert!(m.contains("no identity provider"), "{m}");
+        } else {
+          assert_eq!(s, StatusCode::OK, "{} {}", r.method, r.path);
+        }
       }
       Need::Role(role) => {
         let s = send(&app, r.method, &uri, &[], body).await.0;
@@ -448,6 +456,11 @@ async fn every_route_is_classified_and_enforced() {
         let auth = format!("Bearer {}", key_of(role));
         let h = [("authorization", auth.as_str())];
         let (s, v, _) = send(&app, r.method, &uri, &h, body).await;
+        if r.path == "/mcp" && r.method != "POST" {
+          // No event stream, no sessions: 405 to whoever may use /mcp.
+          assert_eq!(s, StatusCode::METHOD_NOT_ALLOWED, "{} {v}", r.method);
+          continue;
+        }
         // Reached the handler: whatever it answers, it is not a refusal
         // of the guard nor "no such route".
         assert!(
@@ -498,7 +511,7 @@ async fn routes_cannot_bypass_the_table() {
   let access = Access::from_toml(&key_file(&keys)).unwrap();
   let st =
     AppState::new(env.db.clone(), ServerConfig::default().access(Some(access)));
-  let routes = crate::server::routes()
+  let routes = crate::server::routes(&ServerConfig::default())
     .route("/v1/unlisted", axum::routing::get(|| async { "made it" }));
   let app = crate::server::guarded(routes, st);
   let read = [("authorization", "Bearer k-read")];

@@ -4,6 +4,8 @@
 //! {"error": {"code": "not_found", "message": "collection \"docs\" not found"}}
 //! ```
 
+use std::borrow::Cow;
+
 use axum::http::header::{CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -91,7 +93,7 @@ pub struct ApiError {
   /// the server restarts, where retrying cannot help.
   retry_after: bool,
   /// The `WWW-Authenticate` value of a 401, if not plain `Bearer`.
-  challenge: Option<&'static str>,
+  challenge: Option<Cow<'static, str>>,
 }
 
 impl ApiError {
@@ -108,9 +110,17 @@ impl ApiError {
 
   /// Sends `challenge` as the `WWW-Authenticate` header of a 401 (for
   /// example `Bearer error="invalid_token"`).
-  pub(crate) fn with_challenge(mut self, challenge: &'static str) -> Self {
-    self.challenge = Some(challenge);
+  pub(crate) fn with_challenge(
+    mut self,
+    challenge: impl Into<Cow<'static, str>>,
+  ) -> Self {
+    self.challenge = Some(challenge.into());
     self
+  }
+
+  /// The `WWW-Authenticate` value a 401 carries.
+  pub(crate) fn challenge(&self) -> &str {
+    self.challenge.as_deref().unwrap_or("Bearer")
   }
 
   /// Whether the response carries `Retry-After`: true for a transient
@@ -171,6 +181,9 @@ impl IntoResponse for ApiError {
     if self.code == ErrorCode::Internal {
       tracing::error!("{}", self.message);
     }
+    let challenge = HeaderValue::from_str(self.challenge())
+      .unwrap_or_else(|_| HeaderValue::from_static("Bearer"));
+    let retry_after = self.retry_after();
     let body = serde_json::json!({
       "error": {"code": self.code.as_str(), "message": self.message}
     });
@@ -183,10 +196,9 @@ impl IntoResponse for ApiError {
     let h = resp.headers_mut();
     match self.code {
       ErrorCode::Unauthenticated => {
-        let c = self.challenge.unwrap_or("Bearer");
-        h.insert(WWW_AUTHENTICATE, HeaderValue::from_static(c));
+        h.insert(WWW_AUTHENTICATE, challenge);
       }
-      ErrorCode::Unavailable if self.retry_after() => {
+      ErrorCode::Unavailable if retry_after => {
         h.insert(RETRY_AFTER, HeaderValue::from_static("1"));
       }
       _ => {}

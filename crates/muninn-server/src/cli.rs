@@ -23,6 +23,8 @@ use serde_json::{Value, json};
 
 use crate::auth::Access;
 use crate::client::{ClientErrorKind, HttpClient, TlsClientConfig};
+use crate::mcp::McpMode;
+use crate::mcp::stdio::{Local, Remote};
 use crate::model::{self, SearchRequest, SearchResponse};
 use crate::server::{AppState, ServerConfig};
 use crate::tls::TlsConfig;
@@ -62,6 +64,10 @@ pub enum Command {
   /// Make API keys for the server's access file (--auth-config), and
   /// check access files.
   Auth(AuthArgs),
+  /// Let an AI agent (Claude Code, Claude Desktop, any MCP client) search
+  /// and edit a database: a Model Context Protocol server on standard
+  /// input and output, over a data directory or a running server.
+  Mcp(McpArgs),
 }
 
 /// When writes are acknowledged.
@@ -351,6 +357,40 @@ pub struct ServeArgs {
   #[arg(long, value_name = "S", default_value_t = 5,
         value_parser = clap::value_parser!(u64).range(0..=86_400))]
   pub tls_reload_interval: u64,
+  /// Let AI agents use the database through the Model Context Protocol
+  /// at /mcp (Streamable HTTP), with the same credentials, roles, limits
+  /// and audit log as /v1. Callers with the write role also get the
+  /// tools that add and delete documents.
+  #[arg(
+    long,
+    env = "MUNINN_MCP",
+    hide_env_values = true,
+    value_parser = clap::builder::BoolishValueParser::new(),
+    action = clap::ArgAction::SetTrue
+  )]
+  pub mcp: bool,
+  /// Offer only the MCP tools that read, whatever the caller's role.
+  #[arg(
+    long,
+    env = "MUNINN_MCP_READ_ONLY",
+    hide_env_values = true,
+    value_parser = clap::builder::BoolishValueParser::new(),
+    action = clap::ArgAction::SetTrue,
+    requires = "mcp"
+  )]
+  pub mcp_read_only: bool,
+  /// The URL MCP clients use for /mcp, when it differs from what this
+  /// server sees (behind a reverse proxy that terminates TLS), e.g.
+  /// https://search.example.com/mcp. Named as the resource in the OAuth
+  /// metadata at /.well-known/oauth-protected-resource.
+  #[arg(
+    long,
+    value_name = "URL",
+    env = "MUNINN_MCP_PUBLIC_URL",
+    hide_env_values = true,
+    requires = "mcp"
+  )]
+  pub mcp_public_url: Option<String>,
 }
 
 impl ServeArgs {
@@ -381,6 +421,12 @@ impl ServeArgs {
             .reload_interval(secs(self.tls_reload_interval))
             .handshake_timeout(secs(self.header_timeout))
         }),
+      mcp: match (self.mcp, self.mcp_read_only) {
+        (false, _) => McpMode::Off,
+        (true, true) => McpMode::ReadOnly,
+        (true, false) => McpMode::ReadWrite,
+      },
+      mcp_public_url: self.mcp_public_url.clone().filter(|u| !u.is_empty()),
       ..ServerConfig::default()
     };
     let host = crate::guard::host_of(&self.addr);
@@ -546,6 +592,48 @@ impl TlsClientArgs {
   }
 }
 
+/// `muninn mcp`.
+#[derive(Clone, Debug, Args)]
+#[command(group(clap::ArgGroup::new("source").required(true)
+  .args(["data", "url"])))]
+pub struct McpArgs {
+  /// Data directory to open directly (created if missing). No server may
+  /// have it open for writing; with --read-only, other readers may.
+  #[arg(long, value_name = "DIR")]
+  pub data: Option<PathBuf>,
+  /// Address of a running server to forward to instead, e.g.
+  /// http://127.0.0.1:7700 (its /mcp endpoint: start it with --mcp). The
+  /// server's API key, roles, limits and audit log apply.
+  #[arg(long, value_name = "URL")]
+  pub url: Option<String>,
+  /// Offer only the tools that read: list collections, search, fetch and
+  /// page through documents. With --data the database is opened
+  /// read-only, beside other readers.
+  #[arg(long)]
+  pub read_only: bool,
+  /// API key (or identity-provider token) for --url. Prefer the
+  /// environment variable.
+  #[arg(long, env = "MUNINN_API_KEY", hide_env_values = true)]
+  pub api_key: Option<String>,
+  /// HTTPS settings for --url.
+  #[command(flatten)]
+  pub tls: TlsClientArgs,
+  /// When writes are acknowledged (with --data).
+  #[arg(long, value_enum, default_value_t = DurabilityArg::Each)]
+  pub durability: DurabilityArg,
+  /// Longest delay before a write is on disk with --durability batch.
+  #[arg(long, value_name = "MS", default_value_t = 10)]
+  pub sync_interval_ms: u64,
+  /// If another process has the database open, wait up to this many
+  /// seconds for it to close it (with --data; default: fail at once).
+  #[arg(long, value_name = "S", default_value_t = 0.0)]
+  pub lock_timeout: f64,
+  /// Log verbosity (logs go to standard error; standard output carries
+  /// only protocol messages).
+  #[arg(long, value_enum, default_value_t = LogLevel::Warn)]
+  pub log_level: LogLevel,
+}
+
 /// `muninn restore`.
 #[derive(Clone, Debug, Args)]
 pub struct RestoreArgs {
@@ -666,6 +754,7 @@ pub fn main() -> ExitCode {
     Command::Restore(a) => restore(a),
     Command::Check(a) => return check(a),
     Command::Auth(a) => auth(a),
+    Command::Mcp(a) => mcp(a),
   };
   match r {
     Ok(()) => ExitCode::SUCCESS,
@@ -847,6 +936,62 @@ pub fn serve(a: ServeArgs) -> CliResult {
   });
   rt.shutdown_timeout(Duration::from_secs(1));
   r?;
+  Ok(())
+}
+
+/// `muninn mcp`: answers MCP messages on standard input and output until
+/// the input ends.
+pub fn mcp(a: McpArgs) -> CliResult {
+  init_logging(a.log_level);
+  let stdin = std::io::stdin();
+  let mut input = stdin.lock();
+  let output = Box::new(std::io::stdout());
+  if let Some(url) = &a.url {
+    let key = a.api_key.clone();
+    let remote = Remote::new(url, key, a.tls.config(), a.read_only)?;
+    tracing::info!("forwarding MCP messages to {url}");
+    crate::mcp::stdio::run(&remote, &mut input, output)?;
+    return Ok(());
+  }
+  let Some(dir) = &a.data else {
+    return Err("pass --data DIR or --url URL".into());
+  };
+  let data = DataArgs {
+    data: dir.clone(),
+    durability: a.durability,
+    sync_interval_ms: a.sync_interval_ms,
+    memtable_max_docs: None,
+    no_auto_compact: false,
+    lock_timeout: a.lock_timeout,
+  };
+  let opened = if a.read_only {
+    Database::open_read_only(dir, data.options())
+  } else {
+    data.open()
+  };
+  let db = Arc::new(opened.map_err(|e| {
+    format!(
+      "{}: {e} (to use a database a server has open, pass --url with the \
+       server's address)",
+      dir.display()
+    )
+  })?);
+  for (name, reason) in db.open_failures() {
+    tracing::error!("collection {name:?} is unavailable: {reason}");
+  }
+  let mode = if a.read_only {
+    McpMode::ReadOnly
+  } else {
+    McpMode::ReadWrite
+  };
+  let state = AppState::new(db.clone(), ServerConfig::default().mcp(mode));
+  let local = Local::new(state);
+  tracing::info!("serving {} over MCP", dir.display());
+  let r = crate::mcp::stdio::run(&local, &mut input, output);
+  drop(local.into_state());
+  let closed = crate::close(db, Duration::from_secs(30));
+  r?;
+  closed?;
   Ok(())
 }
 
