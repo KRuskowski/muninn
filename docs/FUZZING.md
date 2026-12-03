@@ -36,8 +36,9 @@ scripts/fuzz.sh -t 1800 -j 4 text    # 30 minutes on 4 cores
 | `schema_json` | collection schema JSON | the library, server and filter parsers; an accepted schema round-trips and creates a working collection |
 | `server` | HTTP request body | search, upsert, delete, NDJSON bulk import (delivered in chunks of a fuzzed size), collection creation and document lookup through the real router; a client's bytes must never get a 500, and accepted documents must be searchable, flushable and compactable |
 | `auth` | credentials | through the real router with an access file (API keys, an identity provider, a trusted proxy): any bearer credential, token payloads and headers signed with the provider's key (so they reach the claim checks and the role rules), proxy identity headers, and whole access files; never a 500, and an admin-only route is never reached without an admin group in the credentials |
+| `mcp` | MCP message | through `/mcp` of the real router with an access file: JSON-RPC messages and batches, both protocol eras (the `initialize` handshake, and 2026-07-28 requests with `_meta` and the matching headers, which the harness adds so fuzzed arguments reach the tools), every tool with fuzzed arguments, as a reader or a writer, with or without the read-only header; never a 500, every answer JSON, and a reader's call never changes the database |
 
-File-format targets run under AddressSanitizer, since they reach the unsafe zero-copy and SIMD code; the whole-database, server and auth targets run without it, which is about four times faster.
+File-format targets run under AddressSanitizer, since they reach the unsafe zero-copy and SIMD code; the whole-database, server, auth and mcp targets run without it, which is about four times faster.
 
 Every crash found is fixed and its input kept as a regression test in the affected crate's tests, so it runs in every `cargo test`.
 

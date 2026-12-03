@@ -20,7 +20,7 @@ muninn-filter = { path = "../crates/muninn-filter" }
 muninn-server = { path = "../crates/muninn-server" }
 muninn-store = { path = "../crates/muninn-store" }
 muninn-text = { path = "../crates/muninn-text" }
-# Signs the tokens of the auth target.
+# Signs the tokens of the auth target; key digests of the mcp target.
 ring = "0.17"
 muninn-vector = { path = "../crates/muninn-vector" }
 serde_json = "1"
@@ -148,6 +148,13 @@ bench = false
 [[bin]]
 name = "auth"
 path = "fuzz_targets/auth.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mcp"
+path = "fuzz_targets/mcp.rs"
 test = false
 doc = false
 bench = false
