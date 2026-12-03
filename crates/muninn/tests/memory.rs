@@ -19,6 +19,7 @@ mod common;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use common::{Rng, TestDir};
 use muninn::{
@@ -58,8 +59,14 @@ fn docs(from: u64, n: u64) -> Vec<Document> {
     .collect()
 }
 
+/// Options for every open here. The lock timeout rides out a lock a
+/// child process of another test still holds for a moment: a child
+/// forked while a database is open keeps a copy of its lock until it
+/// runs its program (see `Options::lock_timeout`).
 fn opts() -> Options {
-  Options::default().auto_compact(false)
+  Options::default()
+    .auto_compact(false)
+    .lock_timeout(Duration::from_secs(10))
 }
 
 /// A database in `dir` with `segments` segments of `per` documents each,
