@@ -1,0 +1,28 @@
+{
+  "name": "notes",
+  "schema": {
+    "analyzer": {
+      "english_stop_words": false,
+      "fold_diacritics": false,
+      "max_token_bytes": 255,
+      "stemmer": "none"
+    },
+    "filterable": [{"kind": "keyword", "name": "team"}],
+    "text_fields": ["title", "body"],
+    "vector": null
+  },
+  "stats": {
+    "checkpoint_lsn": 0,
+    "deleted_docs": 0,
+    "durable_lsn": 0,
+    "last_lsn": 0,
+    "live_docs": 0,
+    "locked_bytes": 0,
+    "mapped_bytes": 0,
+    "memtable_docs": 0,
+    "pending_flushes": 0,
+    "resident_bytes": null,
+    "segments": []
+  }
+}
+{"count": 2, "took_us": 406}

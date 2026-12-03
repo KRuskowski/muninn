@@ -4,6 +4,16 @@ All notable changes to muninn are recorded here, written for people who use muni
 
 ## Unreleased
 
+### AI agents (MCP)
+
+- AI assistants such as Claude Code, Claude Desktop and other tools that speak the Model Context Protocol (MCP) can now work with a muninn database themselves: list its collections, search by keywords, by a vector or for documents similar to a stored one, fetch documents, page through them with a filter, and, where allowed, add, replace and delete documents. Each answer is short and to the point, and when a request cannot be done (an unknown collection, a mistake in a filter, a missing permission) the assistant is told why, so it can correct itself.
+- On your own machine, let the assistant start `muninn mcp --data DIR`: it opens the database directly, no server needed. For example `claude mcp add muninn -- muninn mcp --data /path/to/data`. With `--read-only` the assistant can only read, and several assistants can read the same database at once.
+- On a server, `muninn serve --mcp` (or `MUNINN_MCP=1`) lets assistants connect over the network at `/mcp`. Everything that protects the server protects this too: HTTPS, API keys, single sign-on with your identity provider, roles per collection, host name checks, request limits and the audit log, which records every tool call. An assistant can do exactly what its key or its user may do: tools that change data are only offered to callers allowed to write. `--mcp-read-only` offers only the reading tools to everyone. The endpoint is off unless you turn it on.
+- Assistants can sign their users in with your identity provider: the server tells them which provider to use (as the MCP authorization rules ask), so tools like Claude Code open the provider's sign-in page by themselves. Behind a reverse proxy, `--mcp-public-url` gives the address assistants use.
+- `muninn mcp --url https://...` connects an assistant on another machine to a running server, with the same HTTPS and key options as `muninn backup`. This also works with assistants that can only start local programs, such as Claude Desktop.
+- Works with assistants of every current protocol version, from the newest (2026-07-28) back to 2025-03-26. Turning text into vectors is not part of this release: assistants search by keywords, or bring their own vectors.
+- The user guide has a new chapter, "AI agents (MCP)", with step-by-step setups for Claude Code and Claude Desktop.
+
 ## 1.2.0 - 2026-11-30
 
 This release makes the server ready to be shared on a network: it can encrypt its traffic itself, tell its users apart and give each of them only the rights they need, sign them in through your identity provider, and keep a database in memory for steady search times. The files on disk have not changed: databases written by 1.1 open unchanged, and 1.1 can open databases written by 1.2.

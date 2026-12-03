@@ -1,0 +1,17 @@
+{
+  "id": 1,
+  "jsonrpc": "2.0",
+  "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {"name": "muninn", "title": "muninn", "version": "1.2.0"}
+    },
+    "content": [
+      {
+        "text": "{\"collections\":[{\"deleted_documents\":0,\"documents\":2,\"name\":\"notes\",\"schema\":{\"analyzer\":{\"english_stop_words\":false,\"fold_diacritics\":false,\"max_token_bytes\":255,\"stemmer\":\"none\"},\"filterable\":[{\"kind\":\"keyword\",\"name\":\"team\"}],\"text_fields\":[\"title\",\"body\"],\"vector\":null},\"segments\":0}],\"took_us\":214,\"unavailable\":{}}",
+        "type": "text"
+      }
+    ],
+    "isError": false,
+    "resultType": "complete"
+  }
+}

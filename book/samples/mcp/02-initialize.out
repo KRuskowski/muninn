@@ -1,0 +1,10 @@
+{
+  "id": 1,
+  "jsonrpc": "2.0",
+  "result": {
+    "capabilities": {"tools": {"listChanged": false}},
+    "instructions": "muninn is a vector database and full-text search engine. Call list_collections first: it shows each collection's text fields, vector dimension and the payload fields that filters may use. Then search with search_text (keywords), search_vector (an embedding you have) or find_similar (documents like a stored one), fetch documents with get_documents, and page through them with scan_documents.",
+    "protocolVersion": "2025-11-25",
+    "serverInfo": {"name": "muninn", "title": "muninn", "version": "1.2.0"}
+  }
+}

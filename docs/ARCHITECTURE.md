@@ -14,7 +14,7 @@ This document is the contract between workstreams. If you change a contract here
 | `muninn-text` | `TextSearcher` trait, analysis, inverted index, BM25, pruning | core |
 | `muninn-store` | WAL, mmap, id map, payloads, tombstones, manifest | core |
 | `muninn` | the engine: collections, segments, search, hybrid fusion | all above |
-| `muninn-server` (later) | HTTP API and the `muninn` CLI | muninn |
+| `muninn-server` | HTTP API, the MCP server for AI agents (`mcp/`: `/mcp` over Streamable HTTP and `muninn mcp` over stdio, one engine for both) and the `muninn` CLI | muninn |
 | `muninn-bench` (later) | datasets, recall/QPS harness, comparisons | muninn |
 | `muninn-python` | the Python extension module `muninn_db._muninn` (PyPI `muninn-vectordb`, built with maturin from `python/`, which holds the Python package, stubs and pytest suite); not published on crates.io | muninn |
 

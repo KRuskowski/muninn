@@ -1,6 +1,6 @@
 # muninn HTTP API
 
-`muninn serve --data <dir>` exposes one database over HTTP/1.1 with JSON bodies. Every endpoint is under `/v1`, except the Prometheus metrics at [`/metrics`](#metrics-get-metrics). Responses are `application/json`. Backups, restores, integrity checks and monitoring are covered in the user guide: [Backups and restore](https://kruskowski.github.io/muninn/operations/backups.html) and [Monitoring](https://kruskowski.github.io/muninn/operations/monitoring.html).
+`muninn serve --data <dir>` exposes one database over HTTP/1.1 with JSON bodies. Every endpoint is under `/v1`, except the Prometheus metrics at [`/metrics`](#metrics-get-metrics) and, with `--mcp`, the Model Context Protocol endpoint for AI agents at [`/mcp`](#mcp-post-mcp). Responses are `application/json`. Backups, restores, integrity checks and monitoring are covered in the user guide: [Backups and restore](https://kruskowski.github.io/muninn/operations/backups.html) and [Monitoring](https://kruskowski.github.io/muninn/operations/monitoring.html).
 
 Every request needs:
 
@@ -38,6 +38,8 @@ Roles, each including the ones before it:
 | `read` | `GET /v1/collections` and `GET /v1/stats` (both list only collections the caller may read), `GET /v1/collections/{name}`, `POST .../search`, `GET .../documents/{id}`, `GET .../documents`, `POST .../documents:scan` |
 | `write` | also `POST .../documents`, `DELETE .../documents`, `POST .../documents:bulk`, `POST .../documents:write`, `POST .../flush` |
 | `admin` | also `PUT` and `DELETE /v1/collections/{name}`, `POST .../compact`, `POST /v1/backup`, `GET /metrics` |
+
+`POST /mcp` needs some role on some collection; each MCP tool then needs `read` or `write` on the collection it names (see [MCP](#mcp-post-mcp)).
 
 A role limited to some collections allows routes with `{name}` only for those collections (403 for any other, whether or not it exists). `GET /metrics` and a backup of all collections need the role on all collections; a backup of named collections (`"collections": [...]`) needs `admin` on each of them. `GET /v1/health` is public.
 
@@ -313,6 +315,38 @@ The response comes when the backup is complete and on disk:
 - `skipped`: collections that could not be opened when the server started, or were deleted while the backup ran, with the reason; they are not in the backup.
 
 If the backup fails, or the server dies during it, the database is not affected and the directory holds a file named `INCOMPLETE`, which makes muninn refuse to open or restore it. Delete the directory and try again.
+
+## MCP: `POST /mcp`
+
+With `muninn serve --mcp` (or `MUNINN_MCP=1`), AI agents (Claude Code, Claude Desktop, other [Model Context Protocol](https://modelcontextprotocol.io) clients) use the database through tools at `/mcp`, MCP's Streamable HTTP transport. Without `--mcp` the endpoint does not exist (404). Setup for Claude Code and Claude Desktop: [AI agents (MCP)](https://kruskowski.github.io/muninn/operations/mcp.html). `muninn mcp` serves the same tools on standard input and output, over a data directory (`--data DIR`) or by forwarding to a server's `/mcp` (`--url URL`, with the HTTPS options of `muninn backup` and the key from `--api-key` or `MUNINN_API_KEY`).
+
+`/mcp` sits behind the same guards as `/v1`: HTTPS, the `Host` and `Origin` checks (an `Origin` of another host gets 403), `Content-Type: application/json`, API keys, tokens and proxy identities, `--body-limit` and the other limits, and the audit log, which writes one more line per tool call (`method=MCP`, the tool, the collection, and the status the matching `/v1` request would have had). A request needs some role on some collection; each tool needs its role on the collection it names, and is refused like the HTTP API refuses (a collection the caller may not use is refused whether or not it exists).
+
+Tools:
+
+| tool | role | arguments |
+|---|---|---|
+| `list_collections` | `read` | none; lists the collections the caller may read, with schema, `documents`, `deleted_documents` and `segments` |
+| `search_text` | `read` | `collection`, `query`, optional `k` (1 to 100, default 10), `filter`, `fields`, `boost`, `with_payload` (default true) |
+| `search_vector` | `read` | `collection`, `vector`, optional `k`, `filter`, `ef`, `with_payload` |
+| `find_similar` | `read` | `collection`, `id`, optional `k`, `filter`, `ef`, `with_payload`; searches with the stored document's vector, leaving the document out |
+| `get_documents` | `read` | `collection`, `ids` (1 to 100), optional `with_vector` (default false); returns `documents` and the `missing` ids |
+| `scan_documents` | `read` | `collection`, optional `filter`, `limit` (1 to 100, default 20), `cursor`, `with_vector`; returns `documents` and `next` |
+| `upsert_documents` | `write` | `collection`, `documents` (as for `POST .../documents`); all or nothing |
+| `delete_documents` | `write` | `collection`, `ids`; returns `requested` and `deleted` |
+
+Arguments are validated like the matching `/v1` requests (filters in the [filter language](#filters)). A tool's result is one text item holding compact JSON (search hits as `{"id", "score", "payload"}`, and `took_us`). A failure the caller can correct (an unknown collection, a bad filter or argument, a missing permission, a wrong vector dimension) is a tool result with `isError: true` and the text `<code>: <message>`, with the codes of [Errors](#errors).
+
+The write tools are listed by `tools/list`, and may be called, only by callers with the `write` role on some collection, on a server whose database is not read-only, unless the server runs with `--mcp-read-only` (`MUNINN_MCP_READ_ONLY=1`) or the request sends `Muninn-Mcp-Read-Only: true` (`muninn mcp --url --read-only` does). For anyone else they do not exist: calling one is a JSON-RPC error.
+
+Protocol versions: 2026-07-28, and 2025-11-25, 2025-06-18 and 2025-03-26.
+
+- **2026-07-28** has no handshake. Every request carries `_meta` with `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities` in its params, and the headers `MCP-Protocol-Version` (equal to the version in `_meta`), `Mcp-Method` (equal to the method) and, for `tools/call`, `Mcp-Name` (equal to the tool's name, possibly as `=?base64?...?=`). Methods: `server/discover` (supported versions, capabilities, instructions), `tools/list`, `tools/call`. A header that is missing or disagrees with the body gets 400 with error `-32020`; an unsupported version 400 with `-32022` and `data.supported`; a missing `_meta` field 400 with `-32602`; an unknown method 404 with `-32601`. Results carry `resultType`, `_meta.io.modelcontextprotocol/serverInfo`, and for `server/discover` and `tools/list` `ttlMs` and `cacheScope` (`private` when the server authenticates, since the tools offered depend on the caller).
+- **2025-11-25, 2025-06-18, 2025-03-26** start with `initialize`, which answers with the requested version if it is one of these, else with 2025-11-25; then `notifications/initialized`, `ping`, `tools/list`, `tools/call`. Later requests send `MCP-Protocol-Version` with the negotiated version; a request without it is served as 2025-03-26, and one with a version the server does not support gets 400 with `-32022`. No session id is issued. Only 2025-03-26 allows batches (a JSON array of up to 100 messages; `initialize` may not be part of one).
+
+Every POST is answered with `application/json`: 200 with the response, or 202 without a body for notifications. `GET /mcp` and `DELETE /mcp` answer 405 (`Allow: POST`): there is no server-initiated event stream and no session. Malformed JSON gets 400 with `-32700`, a message that is not a valid request 400 with `-32600`; parameter errors and unknown tools are `-32602`.
+
+With identity providers in the access file, `/mcp` is an OAuth 2.0 protected resource: `GET /.well-known/oauth-protected-resource` (also at `/.well-known/oauth-protected-resource/mcp`; public, 404 without identity providers) returns `{"resource": "<URL of /mcp>", "authorization_servers": [<issuers>], "bearer_methods_supported": ["header"], "resource_name": "muninn"}` (RFC 9728), and a 401 on `/mcp` carries `WWW-Authenticate: Bearer resource_metadata="<URL of that document>"` (with `error="invalid_token"` before it for a token that is not valid). The URL of `/mcp` is built from the scheme the server speaks and the request's `Host`; behind a reverse proxy, set it with `--mcp-public-url URL` (`MUNINN_MCP_PUBLIC_URL`).
 
 ## Metrics: `GET /metrics`
 

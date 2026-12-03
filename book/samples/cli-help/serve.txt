@@ -158,5 +158,20 @@ Options:
           
           [default: 5]
 
+      --mcp
+          Let AI agents use the database through the Model Context Protocol at /mcp (Streamable HTTP), with the same credentials, roles, limits and audit log as /v1. Callers with the write role also get the tools that add and delete documents
+          
+          [env: MUNINN_MCP]
+
+      --mcp-read-only
+          Offer only the MCP tools that read, whatever the caller's role
+          
+          [env: MUNINN_MCP_READ_ONLY]
+
+      --mcp-public-url <URL>
+          The URL MCP clients use for /mcp, when it differs from what this server sees (behind a reverse proxy that terminates TLS), e.g. https://search.example.com/mcp. Named as the resource in the OAuth metadata at /.well-known/oauth-protected-resource
+          
+          [env: MUNINN_MCP_PUBLIC_URL]
+
   -h, --help
           Print help (see a summary with '-h')
