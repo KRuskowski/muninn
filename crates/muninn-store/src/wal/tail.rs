@@ -19,7 +19,8 @@
 //! - Anything else that breaks the chain the tail was following (the
 //!   file it was reading is gone or shorter than what it read, a cut
 //!   before the end of a file that a newer file follows, a file that
-//!   does not continue the previous one) is reported in
+//!   does not continue the previous one, a first file that follows
+//!   records the tail needs but that are gone) is reported in
 //!   [`TailRead::lost`]: the caller starts over from a newer checkpoint.
 //!
 //! What a tail delivers is always a gap-free run of whole, checksummed
@@ -98,6 +99,21 @@ fn read_from(path: &Path, offset: u64) -> Result<Option<Vec<u8>>> {
   Ok(Some(buf))
 }
 
+/// What the header of a file must say about the log before it.
+#[derive(Clone, Copy, Debug)]
+enum Chain {
+  /// Anything (the first file read, starting at or before `from`).
+  Any,
+  /// It continues a log that ends exactly at this LSN.
+  Exactly(Lsn),
+  /// It continues a log that ended at or before this LSN: a first file
+  /// that starts after the LSN the tail starts from must not follow
+  /// records at or after it, or those records are gone (the writer
+  /// deleted the files holding them, after a newer checkpoint), even
+  /// when the file holds no record yet.
+  AtMost(Lsn),
+}
+
 /// How reading one whole file ended.
 enum FileEnd {
   /// Read up to `offset`; `torn` if bytes after it did not hold a whole
@@ -117,9 +133,11 @@ impl Tail {
   /// with an I/O error of kind `NotFound` if `dir` does not exist, and
   /// with any error `visit` returns.
   ///
-  /// Check [`Tail::scan_start_lsn`]: above `from`, with records read, the
-  /// log lacks the records in between (the writer truncated it after a
-  /// newer checkpoint, for example).
+  /// A log that lacks records from `from` on (the writer deleted the
+  /// files holding them after a newer checkpoint) is [`TailRead::lost`]:
+  /// the first file read then starts after `from` and its header says
+  /// that the log already held records at or after `from` when the file
+  /// was created, whether or not the file holds records yet.
   pub fn open<F>(dir: &Path, from: Lsn, visit: F) -> Result<(Tail, TailRead)>
   where
     F: FnMut(Lsn, &[u8]) -> Result<()>,
@@ -210,7 +228,8 @@ impl Tail {
         Err(e) => return Err(e.into()),
       }
       let prev_end = self.next_lsn - 1;
-      match self.read_file(&next_path, first_lsn, Some(prev_end), |l, p| {
+      let chain = Chain::Exactly(prev_end);
+      match self.read_file(&next_path, first_lsn, chain, |l, p| {
         out.records += 1;
         visit(l, p)
       })? {
@@ -256,28 +275,32 @@ impl Tail {
     if first {
       self.scan_start_lsn = segs[start].first_lsn;
     }
-    // Continuing a live state, a first file that starts after `from`
-    // must continue the log right before `from` (a deliberate skip), or
-    // records in between were lost; checked before any is visited.
-    let mut prev_end =
-      (!first && segs[start].first_lsn > from).then(|| from - 1);
+    // A first file that starts after `from` must not follow records at
+    // or after `from` (checked before any record is visited): those are
+    // gone. Continuing a live state, it must follow exactly the record
+    // before `from` (a deliberate skip ahead).
+    let gap = segs[start].first_lsn > from;
+    let mut chain = match (gap, first) {
+      (false, _) => Chain::Any,
+      (true, true) => Chain::AtMost(from - 1),
+      (true, false) => Chain::Exactly(from - 1),
+    };
     for (i, seg) in segs.iter().enumerate().skip(start) {
-      let end =
-        self.read_file(&seg.path, seg.first_lsn, prev_end, |l, p| {
-          if l >= from {
-            out.records += 1;
-            visit(l, p)
-          } else {
-            Ok(())
-          }
-        })?;
+      let end = self.read_file(&seg.path, seg.first_lsn, chain, |l, p| {
+        if l >= from {
+          out.records += 1;
+          visit(l, p)
+        } else {
+          Ok(())
+        }
+      })?;
       match end {
         FileEnd::Read { offset, torn } => {
           self.at = Some(At {
             first_lsn: seg.first_lsn,
             offset,
           });
-          prev_end = Some(self.next_lsn - 1);
+          chain = Chain::Exactly(self.next_lsn - 1);
           if torn {
             if i != last {
               out.lost = Some(format!(
@@ -289,7 +312,11 @@ impl Tail {
             return Ok(out);
           }
         }
-        FileEnd::Unborn if i == last => return Ok(out),
+        // Being created; unless it starts after `from` (then its header
+        // must show that nothing is missing before it).
+        FileEnd::Unborn if i == last && !(i == start && gap) => {
+          return Ok(out);
+        }
         FileEnd::Unborn => {
           out.lost = Some(format!(
             "{} has an incomplete header, and newer files follow it",
@@ -306,14 +333,14 @@ impl Tail {
     Ok(out)
   }
 
-  /// Reads the whole file `path`, which must start at `first_lsn` and,
-  /// with `prev_end`, continue a log that ends at that LSN; passes its
-  /// records to `visit` and moves `next_lsn` past them.
+  /// Reads the whole file `path`, which must start at `first_lsn` and
+  /// continue the log as `chain` says; passes its records to `visit` and
+  /// moves `next_lsn` past them.
   fn read_file<F>(
     &mut self,
     path: &Path,
     first_lsn: Lsn,
-    prev_end: Option<Lsn>,
+    chain: Chain,
     mut visit: F,
   ) -> Result<FileEnd>
   where
@@ -338,14 +365,26 @@ impl Tail {
         header.first_lsn
       )));
     }
-    if let Some(pe) = prev_end
-      && header.prev_lsn != pe
-    {
-      return Ok(FileEnd::Lost(format!(
-        "{} continues from LSN {}, but the log read ends at {pe}",
-        path.display(),
-        header.prev_lsn
-      )));
+    let broken = match chain {
+      Chain::Any => None,
+      Chain::Exactly(pe) => (header.prev_lsn != pe).then(|| {
+        format!(
+          "{} continues from LSN {}, but the log read ends at {pe}",
+          path.display(),
+          header.prev_lsn
+        )
+      }),
+      Chain::AtMost(pe) => (header.prev_lsn > pe).then(|| {
+        format!(
+          "{} continues from LSN {}: the records from LSN {} on are gone",
+          path.display(),
+          header.prev_lsn,
+          pe + 1
+        )
+      }),
+    };
+    if let Some(why) = broken {
+      return Ok(FileEnd::Lost(why));
     }
     let end =
       scan_records_from(&bytes, HEADER_LEN, first_lsn, Lsn::MAX, &mut visit)?;

@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
 
-use common::TestDir;
+use common::{TestDir, copy_dir};
 use muninn::{
   Collection, Database, Document, Error, Id, Metric, Options, Query, Schema,
   VectorField,
@@ -256,8 +256,70 @@ fn check_prefix(db: &Database, ctx: &str) -> Option<u64> {
   Some(last)
 }
 
+/// The race behind the first CI failure of the process test, rebuilt on
+/// disk. A flush persists deletes logged after its checkpoint `c` (here
+/// record `c + 1`, which deletes document 1 and writes document 6), so
+/// a reader of that manifest must replay the log from `c + 1`. If the
+/// writer meanwhile commits a newer checkpoint, deletes the log files
+/// holding `c + 1` and rotates to a file without records, the reader
+/// finds no record after `c`. It used to take that as "nothing after
+/// the checkpoint" and showed document 1 deleted without document 6:
+/// not the state after any write. It must see the gap and refuse.
+#[test]
+fn a_load_never_shows_persisted_deletes_without_their_log_records() {
+  let tmp = TestDir::new("beside-gap");
+  let wdir = tmp.path().join("w");
+  let w = Database::open(
+    &wdir,
+    Options::default()
+      .auto_compact(false)
+      .failpoint(Some(muninn::Failpoint::SlowFlush)),
+  )
+  .unwrap();
+  let c = w.create_collection("main", schema()).unwrap();
+  for i in 0..=5 {
+    step(&c, i).unwrap();
+  }
+  // The flush freezes at c, rotates the log and pauses 300 ms before it
+  // captures the tombstones: record c + 1 is logged meanwhile.
+  let f = std::thread::spawn({
+    let c = c.clone();
+    move || c.flush().unwrap()
+  });
+  std::thread::sleep(Duration::from_millis(120));
+  c.write(&[doc(6)], &[Id::from(1u64)]).unwrap();
+  f.join().unwrap();
+  // Generation G: checkpoint c, tombstones with document 1 deleted.
+  let snap = tmp.path().join("snap");
+  copy_dir(&wdir, &snap);
+  // The writer moves on: checkpoint c + 1, the log file holding c + 1
+  // deleted, the new one empty. The copy gets this log.
+  c.flush().unwrap();
+  let wal = Path::new("collections").join("main").join("wal");
+  std::fs::remove_dir_all(snap.join(&wal)).unwrap();
+  copy_dir(&wdir.join(&wal), &snap.join(&wal));
+  let r = Database::open_read_only(&snap, beside()).unwrap();
+  match r.collection("main") {
+    Ok(m) => {
+      let got = ids(&m);
+      assert!(
+        got == expected(5) || got == BTreeSet::from([0, 2, 3, 4, 5, 6]),
+        "not the state after any write: {got:?}"
+      );
+    }
+    Err(Error::Unavailable(m)) => assert!(m.contains("gone"), "{m}"),
+    Err(e) => panic!("{e}"),
+  }
+  // The writer's own directory is consistent and follows normally.
+  let r = Database::open_read_only(&wdir, beside()).unwrap();
+  assert_eq!(
+    ids(&r.collection("main").unwrap()),
+    BTreeSet::from([0, 2, 3, 4, 5, 6])
+  );
+}
+
 /// Readers that open while the writer flushes, merges and compacts (the
-/// pauses of `Failpoint::SlowFollow` and `SlowPublish` widen the
+/// pauses of `Failpoint::SlowFollowStale` and `SlowPublish` widen the
 /// windows) always see a prefix of the writes, and never go back.
 #[test]
 fn readers_opening_during_flushes_and_merges_see_a_prefix() {
@@ -301,7 +363,7 @@ fn readers_opening_during_flushes_and_merges_see_a_prefix() {
         while t0.elapsed() < Duration::from_secs(3) {
           let mut o = beside();
           if (opens + k as u64).is_multiple_of(2) {
-            o = o.failpoint(Some(muninn::Failpoint::SlowFollow));
+            o = o.failpoint(Some(muninn::Failpoint::SlowFollowStale));
           }
           let db = Database::open_read_only(&path, o).unwrap();
           opens += 1;
@@ -424,8 +486,11 @@ fn run_reader(dir: &Path, stop: &Path, out: &Path, reopen: bool) {
     let fresh = db.is_none() || (reopen && checks % 7 == 0);
     if fresh {
       let mut o = beside();
-      if reopen && opens % 2 == 0 {
-        o = o.failpoint(Some(muninn::Failpoint::SlowFollow));
+      // Pauses loads (so the writer moves on while they read) and makes
+      // them accept an older generation at once; the long-lived reader
+      // gets it at every reload.
+      if !reopen || opens % 2 == 0 {
+        o = o.failpoint(Some(muninn::Failpoint::SlowFollowStale));
       }
       db = None;
       match Database::open_read_only(dir, o) {
@@ -554,11 +619,15 @@ fn readers_in_other_processes_follow_a_writer_through_restarts_and_crashes() {
     }
   }
   std::fs::write(&rstop, b"").unwrap();
+  // Every reader is waited for before any result is judged: a failing
+  // assertion here deletes the database (`tmp`), which a reader still
+  // running would report as its own failure, hiding the first one.
+  let status: Vec<_> =
+    readers.0.iter_mut().map(|c| c.wait().unwrap()).collect();
   let mut seen = 0;
-  let kids = std::mem::take(&mut readers.0);
-  for ((_, out), mut child) in outs.into_iter().zip(kids) {
-    assert!(child.wait().unwrap().success(), "{} failed", out.display());
-    let s = std::fs::read_to_string(&out).unwrap();
+  for ((_, out), st) in outs.iter().zip(status) {
+    assert!(st.success(), "{} failed", out.display());
+    let s = std::fs::read_to_string(out).unwrap();
     let f: Vec<i64> = s.split(' ').map(|x| x.parse().unwrap()).collect();
     println!(
       "{}: checks {} opens {} changes {} unavailable {} last {}",
