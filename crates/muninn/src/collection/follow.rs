@@ -205,7 +205,12 @@ fn load(
       let pause = Duration::from_micros(250 << attempt.min(7));
       std::thread::sleep(pause.min(MAX_PAUSE));
     }
-    let stale_ok = attempt + 1 >= FRESH_ATTEMPTS;
+    let fresh = if opts.failpoint == Some(Failpoint::SlowFollowStale) {
+      1
+    } else {
+      FRESH_ATTEMPTS
+    };
+    let stale_ok = attempt + 1 >= fresh;
     match load_once(dir, opts, known, next_mem_id, stale_ok) {
       Ok(l) => return Ok(Outcome::Loaded(Box::new(l))),
       Err(Attempt::Gone) => return Ok(Outcome::Gone),
@@ -312,7 +317,10 @@ fn load_once(
   let version = Arc::new(Version { views, nseg });
   let current = RwLock::new(version.clone());
   let mut st = State::new(version, cp, next_mem_id + 1);
-  if opts.failpoint == Some(Failpoint::SlowFollow) {
+  if matches!(
+    opts.failpoint,
+    Some(Failpoint::SlowFollow | Failpoint::SlowFollowStale)
+  ) {
     std::thread::sleep(Duration::from_millis(20));
   }
   let (tail, read) = Tail::open(&dir.join(WAL_DIR), cp + 1, |lsn, rec| {

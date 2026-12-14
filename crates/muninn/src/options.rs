@@ -437,6 +437,12 @@ pub enum Failpoint {
   /// and reading its log, when opening and at each full refresh, so
   /// tests can make the writer move on in between.
   SlowFollow,
+  /// [`Failpoint::SlowFollow`], and a load that finds a newer manifest
+  /// generation committed while it read accepts the consistent state of
+  /// the older one at once, instead of trying again for the newest
+  /// (normally only after 10 tries), so that tests exercise that path
+  /// on machines too slow to reach it otherwise.
+  SlowFollowStale,
 }
 
 /// Test hook that stops a backup at a known point, so a test can change
