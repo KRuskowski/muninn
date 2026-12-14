@@ -22,7 +22,7 @@ use std::path::Path;
 use muninn_core::container::{Container, tag};
 use muninn_core::{BitSet, Error, Result};
 
-use crate::mmap::map_file;
+use crate::mmap::read_file;
 
 /// Container kind of a tombstone file.
 pub const TOMBSTONE_KIND: [u8; 8] = tag("tomb");
@@ -87,11 +87,12 @@ pub fn write_tombstones(
   Ok(name)
 }
 
-/// Reads and fully verifies a tombstone file.
+/// Reads and fully verifies a tombstone file. The file is read, not
+/// mapped, so nothing keeps it from being deleted afterwards.
 pub fn read_tombstones(path: &Path) -> Result<Tombstones> {
   // The checksum is checked before the version, so that a damaged version
   // field is reported as damage, not as a file from a newer muninn.
-  let c = Container::open(map_file(path)?)?;
+  let c = Container::open(read_file(path)?)?;
   if c.kind() != TOMBSTONE_KIND {
     return Err(Error::corrupt("not a tombstone file"));
   }

@@ -383,6 +383,42 @@ impl AppState {
     Ok(())
   }
 
+  /// Picks up what a writer in another process wrote, for a database
+  /// read beside it ([`muninn::Options::beside_writer`], the default of
+  /// `muninn serve --read-only` and `muninn mcp --read-only`); does
+  /// nothing for others. Called before each request: when nothing
+  /// changed it costs a few `stat` calls per collection. A refresh that
+  /// fails keeps serving the state before it (logged as a warning).
+  pub(crate) fn refresh(&self) {
+    if !self.db.is_read_only() {
+      return;
+    }
+    match self.db.refresh() {
+      Ok(false) => {}
+      // Collections may have been dropped or replaced: take handles
+      // anew.
+      Ok(true) => self.forget_all(),
+      Err(e) => {
+        tracing::warn!(
+          "reading the newest state of {} failed, serving the state \
+           before: {e}",
+          crate::paths::display(self.db.path()).display()
+        );
+        self.forget_all();
+      }
+    }
+  }
+
+  fn forget_all(&self) {
+    self.handles.generation.fetch_add(1, Ordering::AcqRel);
+    self
+      .handles
+      .map
+      .write()
+      .unwrap_or_else(|e| e.into_inner())
+      .clear();
+  }
+
   fn remember(&self, c: &Collection) {
     self
       .handles
@@ -487,11 +523,13 @@ pub(crate) fn routes(cfg: &ServerConfig) -> Router<AppState> {
 
 /// Wraps `routes` in the guards, outermost last: metrics, audit log,
 /// request log, Host and Origin check, authentication and permissions,
-/// the request cap.
+/// the request cap, and (innermost, for admitted requests only) the
+/// refresh of a database read beside a writer.
 pub(crate) fn guarded(routes: Router<AppState>, state: AppState) -> Router {
   routes
     .fallback(unknown_route)
     .method_not_allowed_fallback(wrong_method)
+    .layer(middleware::from_fn_with_state(state.clone(), refresh))
     .layer(middleware::from_fn_with_state(
       state.clone(),
       guard::limit_requests,
@@ -597,6 +635,24 @@ pub(crate) fn query_param<'a>(
     let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
     (k == key).then_some(v)
   })
+}
+
+/// Refreshes a database read beside a writer before the request (see
+/// [`AppState::refresh`]).
+async fn refresh(
+  State(st): State<AppState>,
+  req: Request,
+  next: Next,
+) -> Response {
+  if st.db.is_read_only() {
+    let s = st.clone();
+    let _ = blocking(move || {
+      s.refresh();
+      Ok(())
+    })
+    .await;
+  }
+  next.run(req).await
 }
 
 async fn log_request(req: Request, next: Next) -> Response {

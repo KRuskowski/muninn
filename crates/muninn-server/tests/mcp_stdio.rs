@@ -228,8 +228,16 @@ fn stdio_read_only_offers_read_tools_beside_other_readers() {
   let data = dir.path().join("data");
   make_data(&data);
   let d = data.to_str().unwrap();
-  // Two read-only processes share the database.
-  let ro = ["--data", d, "--read-only", "--lock-timeout", "10"];
+  // Two read-only processes share the database and, with
+  // --block-writers, keep writers out.
+  let ro = [
+    "--data",
+    d,
+    "--read-only",
+    "--block-writers",
+    "--lock-timeout",
+    "10",
+  ];
   let a = spawn_mcp(&ro, &[]);
   let b = spawn_mcp(&ro, &[]);
   let input = lines(&[
@@ -292,6 +300,69 @@ fn stdio_read_only_offers_read_tools_beside_other_readers() {
       .unwrap()
       .is_none()
   );
+}
+
+/// `muninn mcp --data --read-only` keeps no writer out: a writer opens
+/// the database while it runs, and every request sees what the writer
+/// wrote up to then (also after a flush, a compaction and a collection
+/// dropped).
+#[test]
+fn stdio_read_only_follows_a_writer() {
+  let dir = TestDir::new("mcp-stdio-follow");
+  let data = dir.path().join("data");
+  make_data(&data);
+  let d = data.to_str().unwrap();
+  let mut child = spawn_mcp(&["--data", d, "--read-only"], &[]);
+  let mut stdin = child.stdin.take().unwrap();
+  let mut stdout = BufReader::new(child.stdout.take().unwrap());
+  let mut ask = |v: Value| -> Value {
+    writeln!(stdin, "{v}").unwrap();
+    let mut line = String::new();
+    stdout.read_line(&mut line).unwrap();
+    serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line}"))
+  };
+  let text = |r: &Value| -> Value {
+    assert_eq!(r["result"]["isError"], false, "{r}");
+    serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap())
+      .unwrap()
+  };
+  assert!(ask(initialize(1, "2025-06-18"))["result"].is_object());
+  let get9 = |id| {
+    tool(
+      id,
+      "get_documents",
+      json!({"collection": "docs", "ids": [9]}),
+    )
+  };
+  let before = text(&ask(get9(2)));
+  assert!(!before.to_string().contains("green frog"), "{before}");
+  // The writer gets in while the reader runs.
+  let w = Database::open(&data, opts()).unwrap();
+  let c = w.collection("docs").unwrap();
+  c.upsert(&[muninn::Document::new(9u64)
+    .vector(vec![0.5, 0.5])
+    .text("title", "green frog")
+    .payload(json!({"lang": "en"}))])
+    .unwrap();
+  let after = text(&ask(get9(3)));
+  assert_eq!(
+    after["documents"][0]["text"]["title"], "green frog",
+    "{after}"
+  );
+  c.compact().unwrap();
+  c.delete(&[1u64.into()]).unwrap();
+  let r = text(&ask(tool(
+    4,
+    "get_documents",
+    json!({"collection": "docs", "ids": [1, 9]}),
+  )));
+  assert_eq!(r["documents"].as_array().unwrap().len(), 1, "{r}");
+  w.drop_collection("private").unwrap();
+  let r = text(&ask(tool(5, "list_collections", json!({}))));
+  assert!(!r.to_string().contains("private"), "{r}");
+  assert!(r.to_string().contains("docs"), "{r}");
+  drop(stdin);
+  assert!(child.wait().unwrap().success());
 }
 
 /// A `muninn serve` child on a free port of 127.0.0.1.

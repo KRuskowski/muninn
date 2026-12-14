@@ -4,6 +4,15 @@ All notable changes to muninn are recorded here, written for people who use muni
 
 ## Unreleased
 
+### Reading while another program writes
+
+- Programs that only read a database can now stay open while another program keeps writing it, and see what it writes. Before, a reader kept every writer out for as long as it was open, so a long-running reader (for example an AI assistant's `muninn mcp --read-only`, which stays open for hours) locked out the program that keeps the data up to date, and both had to close and reopen around every task.
+- `muninn mcp --data DIR --read-only` and `muninn serve --read-only` now work this way by themselves: an indexer or another program can open the same directory for writing at any time, and every request sees what was written up to then, with nothing to restart. Any number of such readers can be open at once.
+- Each request sees every collection in a consistent state: all changes the writer had made up to that moment, each one whole, never half of one. Collections the writer creates or drops appear and disappear. Searches that are running at that moment finish on what they started with. Checking for news costs almost nothing when nothing changed.
+- If you relied on read-only servers keeping writers out, start them with `--block-writers`: they then behave as before (writers are refused while they run, and they show the data as it was when they started).
+- In Rust, open with `Database::open_read_only(dir, Options::default().beside_writer(true))` and call `Database::refresh()` to see what was written since; in Python, `Database.open(path, read_only=True, beside_writer=True)` and `db.refresh()`. Without that setting, a read-only open works as before.
+- Such readers lock nothing and write nothing, so `muninn check`, offline backups and restores work as before. On Windows, a collection that is dropped while such a reader is using it can be created again under the same name only after that reader has looked for news once (its next request).
+
 ## 1.2.0 - 2026-12-04
 
 This release makes the server ready to be shared on a network: it can encrypt its traffic itself, tell its users apart and give each of them only the rights they need, sign them in through your identity provider, let AI assistants search and edit it within the same rights, and keep a database in memory for steady search times. The files on disk have not changed: databases written by 1.1 open unchanged, and 1.1 can open databases written by 1.2.

@@ -26,6 +26,11 @@
 //! the reader does not see the writer's changes). Backups and restores
 //! from 1.1 on carry their lock files, so this only concerns older ones.
 //!
+//! Readers that open beside a writer (`muninn::Options::beside_writer`)
+//! take neither lock nor turnstile: they coexist with the writer and
+//! with every other opener, and rely on how the writer changes files
+//! instead (see `docs/ARCHITECTURE.md`).
+//!
 //! # Waiting for a turn
 //!
 //! File locks are not fair: while readers keep opening and closing a

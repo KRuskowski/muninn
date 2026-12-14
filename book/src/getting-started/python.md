@@ -56,6 +56,8 @@ A float32 array is read directly from its memory; other arrays and lists are con
 
 The bindings release Python's global interpreter lock while they search and write, so searches from several Python threads run in parallel. A database directory can be open in one process at a time. A child process created with `fork` cannot use the parent's `Database` (it raises `ForkedProcessError`); open the database in the process that uses it, and start child processes with the `"spawn"` or `"forkserver"` method if they need it.
 
+Processes that only read can keep the database open while another process writes it: open with `Database.open(path, read_only=True, beside_writer=True)`, and call `db.refresh()` whenever you want to see what the writer wrote since (it returns whether anything changed, and is cheap when nothing did). Each refresh shows every collection in a consistent state, every write whole; a collection the writer dropped raises `NotFoundError` afterwards.
+
 ## Errors
 
 Failures raise exceptions derived from `muninn_db.MuninnError`, most also from the built-in exception that fits: `InvalidArgumentError` (a `ValueError`) for a vector of the wrong dimension or a filter on an undeclared field, `NotFoundError` (a `LookupError`) for an unknown collection, `AlreadyExistsError`, `CorruptionError`, `UnsupportedError` for data written by a newer muninn, `UnavailableError`, `DatabaseClosedError`, `ForkedProcessError`, and `StorageError` (an `OSError`) with `DatabaseLockedError` for a directory open elsewhere. Wrong Python types raise `TypeError`. The messages are the same as the [HTTP API's](../reference/errors.md).

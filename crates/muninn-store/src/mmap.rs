@@ -13,8 +13,13 @@
 //!
 //! - Segment, id-map, payload, tombstone and manifest files are written
 //!   once under a temporary name, renamed into place (see [`crate::fs`])
-//!   and afterwards only deleted.
-//! - WAL segments are mapped by recovery and by [`crate::Wal::replay`].
+//!   and afterwards only deleted. Of these, only segment files (id maps,
+//!   payloads and indexes) are mapped; manifests and tombstones are read
+//!   with [`read_file`], so no map keeps another process from deleting
+//!   them.
+//! - WAL segments are mapped by recovery, by [`crate::Wal::replay`] and
+//!   by [`crate::wal::inspect`], never by [`crate::Tail`], which follows a
+//!   log that another process may truncate.
 //!   The active segment is appended to while replay may have it mapped,
 //!   which never touches mapped bytes. Recovery truncates or rewrites a
 //!   segment only after dropping its own map, before the `Wal` exists, so
@@ -96,6 +101,15 @@ pub fn map_file(path: &Path) -> Result<Region> {
   // keeps the pages valid even if the file is unlinked.
   let map = unsafe { Mmap::map(&file)? };
   Ok(Region::new(MapOwner(map)))
+}
+
+/// Reads the whole of `path` into memory as a [`Region`], without
+/// mapping it. For small files that are read once (manifests,
+/// tombstones): no map stays behind, so another process may delete,
+/// rename or replace the file at any time, also on Windows, where a
+/// mapped file cannot be deleted.
+pub fn read_file(path: &Path) -> Result<Region> {
+  Ok(Region::copy_from(&std::fs::read(path)?))
 }
 
 /// [`map_file`], then applies `advice` to the whole map.

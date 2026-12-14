@@ -91,6 +91,32 @@ pub struct Options {
   /// program that starts processes and reopens a database right after
   /// closing it should therefore reopen with a short `lock_timeout`.
   pub lock_timeout: Duration,
+  /// Makes [`crate::Database::open_read_only`] open the database beside
+  /// a writer in another process instead of keeping writers out: the
+  /// directory lock is not taken at all, so a program that writes (an
+  /// indexer, `muninn serve`) can open the database, and keep writing,
+  /// while this reader is open, and any number of such readers can be
+  /// open at once. [`crate::Database::refresh`] picks up what the writer
+  /// wrote since: new and changed documents, deletes, flushes and merges,
+  /// collections created and dropped. Default false (a read-only open
+  /// keeps writers out while it lives, and sees the database as it was
+  /// when it opened).
+  ///
+  /// Each collection is read in one consistent state: everything the
+  /// writer had written up to some moment, every batch whole or not at
+  /// all, never part of one. Opening and refreshing retry for a moment
+  /// when the writer replaces files while they are being read, and fail
+  /// with [`crate::Error::Unavailable`] if they cannot get a consistent
+  /// state within about two seconds. A reader may see a write a moment
+  /// before the writer's call returns (it is in the writer's log by
+  /// then, and a crash of the writer keeps it).
+  ///
+  /// Nothing is written or locked: [`Options::lock_timeout`] does not
+  /// apply, and `muninn check`, offline backups and restores work as
+  /// without such readers (they only exclude writers). Only for
+  /// [`crate::Database::open_read_only`]; [`crate::Database::open`]
+  /// refuses it.
+  pub beside_writer: bool,
   /// Read every collection's segment files into RAM when the database
   /// is opened, so the first searches run as fast as later ones instead
   /// of waiting for the disk. Opening returns once everything is read
@@ -210,6 +236,7 @@ impl Default for Options {
       max_merge_docs: 4_000_000,
       wal_segment_size: 64 << 20,
       lock_timeout: Duration::ZERO,
+      beside_writer: false,
       preload: false,
       lock_memory: false,
       preload_progress: None,
@@ -225,6 +252,12 @@ impl Options {
   /// database (see [`Options::lock_timeout`]).
   pub fn lock_timeout(mut self, wait: Duration) -> Self {
     self.lock_timeout = wait;
+    self
+  }
+
+  /// Opens read-only beside a writer (see [`Options::beside_writer`]).
+  pub fn beside_writer(mut self, on: bool) -> Self {
+    self.beside_writer = on;
     self
   }
 
@@ -399,6 +432,11 @@ pub enum Failpoint {
   /// as if the process had been killed there: it returns an error and
   /// leaves the target as it is.
   CrashDuringBackup,
+  /// Not a crash: a reader beside a writer ([`Options::beside_writer`])
+  /// pauses 20 ms between reading a collection's manifest and segments
+  /// and reading its log, when opening and at each full refresh, so
+  /// tests can make the writer move on in between.
+  SlowFollow,
 }
 
 /// Test hook that stops a backup at a known point, so a test can change

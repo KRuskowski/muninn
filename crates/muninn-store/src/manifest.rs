@@ -31,7 +31,7 @@ use muninn_core::{Error, Region, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::fs::{TEMP_SUFFIX, sync_dir, write_atomic};
-use crate::mmap::map_file;
+use crate::mmap::read_file;
 
 /// Container kind of a manifest file.
 pub const MANIFEST_KIND: [u8; 8] = tag("manifest");
@@ -291,8 +291,11 @@ fn in_use(e: &std::io::Error) -> bool {
 }
 
 /// Reads one manifest file and checks it is the generation its name says.
+/// The file is read, not mapped, so that the writer can delete it at
+/// once even while readers in other processes load it (Windows refuses
+/// to delete a mapped file).
 fn read_manifest(path: &Path, generation: u64) -> Result<Manifest> {
-  let m = Manifest::decode(map_file(path)?)?;
+  let m = Manifest::decode(read_file(path)?)?;
   if m.generation != generation {
     return Err(Error::corrupt(format!(
       "{} holds generation {}",
@@ -374,6 +377,14 @@ impl ManifestStore {
     &self.dir
   }
 
+  /// The highest manifest generation found on disk when the store was
+  /// opened (valid or not), or committed since: the next commit writes
+  /// the generation after it. A reader that opened the store sees a
+  /// newer state once `MANIFEST-<max_generation + 1>` exists.
+  pub fn max_generation(&self) -> u64 {
+    self.max_generation
+  }
+
   /// The newest committed manifest, if any.
   pub fn current(&self) -> Option<&Manifest> {
     self.retained.last()
@@ -411,6 +422,9 @@ impl ManifestStore {
       match std::fs::remove_file(path) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        // Still open in another process (Windows): a superseded
+        // generation is garbage for `gc`, which removes it later.
+        Err(e) if in_use(&e) => {}
         Err(e) => return Err(e.into()),
       }
     }

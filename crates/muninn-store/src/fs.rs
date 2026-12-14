@@ -167,6 +167,111 @@ where
   })
 }
 
+/// Holds a directory open and tells whether a path still names it.
+///
+/// A reader that follows a writer in another process uses it to notice
+/// that a collection directory it opened was dropped (renamed aside or
+/// deleted) and perhaps created again under the same name: paths alone
+/// cannot tell, and neither can timestamps (coarse on some file
+/// systems). Holding the directory open keeps its identity from being
+/// reused while the holder lives: on Unix the inode cannot be freed, on
+/// Windows the file id is not reused while a handle is open.
+///
+/// The handle shares reading, writing and deleting (std's default on
+/// Windows), so the writer can still rename the directory aside and
+/// delete it; on Windows the directory itself is then removed when the
+/// last handle closes.
+#[derive(Debug)]
+pub struct DirIdentity {
+  _dir: File,
+  id: (u64, u64, u64),
+}
+
+impl DirIdentity {
+  /// Opens `dir`. Fails like opening it (`NotFound` if it is missing).
+  pub fn open(dir: &Path) -> Result<DirIdentity> {
+    let f = open_dir(dir)?;
+    let id = file_id(&f)?;
+    Ok(DirIdentity { _dir: f, id })
+  }
+
+  /// Whether `dir` names the directory held: false if it is missing or
+  /// another directory. Costs a `stat` on Unix, an open on Windows.
+  pub fn is_at(&self, dir: &Path) -> Result<bool> {
+    match path_id(dir) {
+      Ok(id) => Ok(id == self.id),
+      Err(e)
+        if e.kind() == std::io::ErrorKind::NotFound
+          || (cfg!(windows)
+            && e.kind() == std::io::ErrorKind::PermissionDenied) =>
+      {
+        Ok(false)
+      }
+      Err(e) => Err(e.into()),
+    }
+  }
+}
+
+#[cfg(unix)]
+fn open_dir(dir: &Path) -> std::io::Result<File> {
+  File::open(dir)
+}
+
+#[cfg(unix)]
+fn file_id(f: &File) -> std::io::Result<(u64, u64, u64)> {
+  use std::os::unix::fs::MetadataExt;
+  let m = f.metadata()?;
+  Ok((m.dev(), m.ino(), 0))
+}
+
+#[cfg(unix)]
+fn path_id(p: &Path) -> std::io::Result<(u64, u64, u64)> {
+  use std::os::unix::fs::MetadataExt;
+  let m = std::fs::metadata(p)?;
+  Ok((m.dev(), m.ino(), 0))
+}
+
+#[cfg(windows)]
+fn open_dir(dir: &Path) -> std::io::Result<File> {
+  use std::os::windows::fs::OpenOptionsExt;
+  use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+  // A directory opens only with backup semantics. std's share mode is
+  // read | write | delete, so the directory can still be renamed and
+  // deleted while held.
+  OpenOptions::new()
+    .read(true)
+    .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+    .open(dir)
+}
+
+#[cfg(windows)]
+fn file_id(f: &File) -> std::io::Result<(u64, u64, u64)> {
+  use std::os::windows::io::AsRawHandle;
+  use windows_sys::Win32::Storage::FileSystem::{
+    BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+  };
+  // SAFETY: BY_HANDLE_FILE_INFORMATION is plain data; all zeros is a
+  // valid value.
+  let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+  // SAFETY: the handle is open for the duration of the call (borrowed
+  // from `f`), and `info` is a valid, writable structure of the type the
+  // call fills in.
+  let ok = unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut info) };
+  if ok == 0 {
+    return Err(std::io::Error::last_os_error());
+  }
+  Ok((
+    u64::from(info.dwVolumeSerialNumber),
+    u64::from(info.nFileIndexHigh),
+    u64::from(info.nFileIndexLow),
+  ))
+}
+
+#[cfg(windows)]
+fn path_id(p: &Path) -> std::io::Result<(u64, u64, u64)> {
+  file_id(&open_dir(p)?)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -180,5 +285,24 @@ mod tests {
     let name = a.file_name().unwrap().to_str().unwrap();
     assert!(name.starts_with("MANIFEST.") && name.ends_with(TEMP_SUFFIX));
     assert_eq!(parent_dir(Path::new("x")), Path::new("."));
+  }
+
+  #[test]
+  fn dir_identity_tells_a_recreated_directory_apart() {
+    let base = std::env::temp_dir()
+      .join(format!("muninn-dir-identity-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let d = base.join("c");
+    std::fs::create_dir_all(&d).unwrap();
+    let held = DirIdentity::open(&d).unwrap();
+    assert!(held.is_at(&d).unwrap());
+    assert!(!held.is_at(&base).unwrap());
+    std::fs::rename(&d, base.join("aside")).unwrap();
+    assert!(!held.is_at(&d).unwrap());
+    assert!(held.is_at(&base.join("aside")).unwrap());
+    std::fs::create_dir(&d).unwrap();
+    assert!(!held.is_at(&d).unwrap());
+    drop(held);
+    let _ = std::fs::remove_dir_all(&base);
   }
 }

@@ -16,7 +16,7 @@ A database is a directory. A collection is a named set of documents with a fixed
 {{#include ../../../crates/muninn/examples/quickstart.rs:open}}
 ```
 
-`Database::open` takes the directory to itself: a second program (or a second `Database` in the same program) that opens it gets an "already open" error until the first one is dropped. The `match` creates the collection on the first run and reuses it afterwards.
+`Database::open` takes the directory to itself: a second program (or a second `Database` in the same program) that opens it gets an "already open" error until the first one is dropped. Programs that only read can open it beside the writer instead, with `Database::open_read_only(dir, Options::default().beside_writer(true))`, and call `refresh()` to see what the writer wrote since (see [Databases and collections](../concepts/collections.md)). The `match` creates the collection on the first run and reuses it afterwards.
 
 ## Add documents
 

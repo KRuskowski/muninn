@@ -59,7 +59,7 @@ pub use memory::{
   AvailableMemory, MemoryLock, available_memory, human_bytes, locked_bytes,
   page_size, preload, resident_bytes, skip_working_set_raise_for_tests,
 };
-pub use mmap::{Advice, advise, map_file, map_file_with};
+pub use mmap::{Advice, advise, map_file, map_file_with, read_file};
 pub use payload::{
   PAYLOAD_KIND, PAYLOAD_VERSION, PayloadBuilder, PayloadStore, write_payloads,
 };
@@ -68,5 +68,6 @@ pub use tombstone::{
   read_tombstones, tombstone_file_name, write_tombstones,
 };
 pub use wal::{
-  Durability, Inspection, Lsn, Recovery, Wal, WalOptions, WalSnapshot, WalStats,
+  Durability, Inspection, Lsn, Recovery, Tail, TailRead, Wal, WalOptions,
+  WalSnapshot, WalStats,
 };

@@ -47,6 +47,14 @@ class Options:
       (default 0: at once). Waiting is fair: a writer that waits goes
       ahead of readers that arrive after it, and while it waits, new
       readers wait (and may time out) behind it.
+    beside_writer: With `read_only=True`: open without keeping writers
+      out (default False). Another program can then open the database
+      for writing, and keep writing, while this one reads it, and
+      `Database.refresh()` shows what it wrote since. Every refresh shows
+      each collection in a consistent state: every batch the writer had
+      written by then, whole. Nothing is locked or written, so
+      `lock_timeout` does not apply. Raises InvalidArgumentError without
+      `read_only=True`.
     preload: Read every collection into RAM when the database opens, so
       the first searches are as fast as later ones (default False).
       Opening returns once everything is read; segments written later
@@ -75,6 +83,7 @@ class Options:
   max_merge_docs: Optional[int] = None
   wal_segment_size: Optional[int] = None
   lock_timeout: Optional[float] = None
+  beside_writer: Optional[bool] = None
   preload: Optional[bool] = None
   lock_memory: Optional[bool] = None
 

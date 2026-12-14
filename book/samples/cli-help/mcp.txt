@@ -10,7 +10,10 @@ Options:
           Address of a running server to forward to instead, e.g. http://127.0.0.1:7700 (its /mcp endpoint: start it with --mcp). The server's API key, roles, limits and audit log apply
 
       --read-only
-          Offer only the tools that read: list collections, search, fetch and page through documents. With --data the database is opened read-only, beside other readers
+          Offer only the tools that read: list collections, search, fetch and page through documents. With --data the database is opened read-only: writers (an indexer, a server) can keep writing it meanwhile, and every request sees what they wrote up to then
+
+      --block-writers
+          With --data --read-only: keep writers out while this process runs, and serve the database as it was when it started (how --read-only worked before 1.3)
 
       --api-key <API_KEY>
           API key (or identity-provider token) for --url. Prefer the environment variable
