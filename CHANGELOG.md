@@ -13,6 +13,10 @@ All notable changes to muninn are recorded here, written for people who use muni
 - In Rust, open with `Database::open_read_only(dir, Options::default().beside_writer(true))` and call `Database::refresh()` to see what was written since; in Python, `Database.open(path, read_only=True, beside_writer=True)` and `db.refresh()`. Without that setting, a read-only open works as before.
 - Such readers lock nothing and write nothing, so `muninn check`, offline backups and restores work as before. On Windows, a collection that is dropped while such a reader is using it can be created again under the same name only after that reader has looked for news once (its next request).
 
+### Fixed
+
+- A damaged vector index file that claims a dimension of 0 no longer crashes the program when vectors are added to it.
+
 ## 1.2.0 - 2026-12-04
 
 This release makes the server ready to be shared on a network: it can encrypt its traffic itself, tell its users apart and give each of them only the rights they need, sign them in through your identity provider, let AI assistants search and edit it within the same rights, and keep a database in memory for steady search times. The files on disk have not changed: databases written by 1.1 open unchanged, and 1.1 can open databases written by 1.2.
