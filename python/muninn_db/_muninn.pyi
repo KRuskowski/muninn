@@ -201,11 +201,23 @@ class Database:
     """Opens (creating if needed) the database in `path`; with
     `read_only=True` an existing one, for reading only, beside other
     readers. `lock_timeout=` (seconds) waits for other processes.
-    `preload=True` reads every collection into RAM before returning;
-    `lock_memory=True` also keeps it locked there (see `Options`)."""
+    With `read_only=True, beside_writer=True` it opens beside a writer
+    in another process instead of keeping writers out; `refresh()` then
+    shows what the writer wrote since. `preload=True` reads every
+    collection into RAM before returning; `lock_memory=True` also keeps
+    it locked there (see `Options`)."""
   @property
   def read_only(self) -> bool:
     """Whether the database was opened with `read_only=True`."""
+  def refresh(self) -> bool:
+    """Shows what a writer in another process wrote since the database
+    was opened or last refreshed (opened with `read_only=True,
+    beside_writer=True`); returns whether anything may have changed.
+    Collections the writer created appear, those it dropped disappear
+    (their `Collection` objects then raise NotFoundError); a search
+    running meanwhile finishes on the state it started with. Costs a few
+    file-system checks when nothing changed. Returns False at once for
+    other databases."""
   @property
   def path(self) -> pathlib.Path:
     """The database directory."""

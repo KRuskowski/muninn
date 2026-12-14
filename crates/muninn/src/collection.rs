@@ -115,6 +115,9 @@ use crate::types::{
 };
 use crate::version::{Source, Version, View};
 
+mod follow;
+pub(crate) use follow::Refreshed;
+
 /// Name of the WAL directory inside a collection directory.
 pub(crate) const WAL_DIR: &str = "wal";
 
@@ -181,6 +184,34 @@ pub(crate) struct State {
   bg_error: Option<String>,
   err_gen: u64,
   shutdown: bool,
+}
+
+impl State {
+  /// The state of a collection just loaded: `version` holds the segments
+  /// of the manifest with checkpoint `cp` and an empty active memtable;
+  /// memtables made from now on get ids from `next_mem_id` on.
+  fn new(version: Arc<Version>, cp: Lsn, next_mem_id: u64) -> State {
+    State {
+      version,
+      applied_lsn: cp,
+      checkpoint_lsn: cp,
+      frozen_upto: cp,
+      frozen: VecDeque::new(),
+      freeze_seq: 0,
+      flushed_seq: 0,
+      compact_req: 0,
+      compact_done: 0,
+      compact_failed: 0,
+      compact_error: None,
+      auto_compact_pending: true,
+      fold_waiting: None,
+      next_mem_id,
+      poisoned: None,
+      bg_error: None,
+      err_gen: 0,
+      shutdown: false,
+    }
+  }
 }
 
 /// What only the worker touches: the manifest store and which tombstones
@@ -261,6 +292,8 @@ pub(crate) struct Core {
   /// `memory::ReleaseQueue`). After `current`, so locks of segments
   /// dropped with the core are released here too.
   released: Arc<memory::ReleaseQueue>,
+  /// Set for a collection opened beside a writer (see `follow.rs`).
+  follow: Option<Mutex<follow::Follower>>,
   /// Must stay the last field: fields drop in declaration order, so this
   /// runs after the WAL and the segment maps owned above are released.
   remover: DirRemover,
@@ -933,26 +966,7 @@ impl Core {
     let version = Arc::new(Version { views, nseg });
     let current = RwLock::new(version.clone());
     let cp = m.wal_checkpoint_lsn;
-    let mut st = State {
-      version,
-      applied_lsn: cp,
-      checkpoint_lsn: cp,
-      frozen_upto: cp,
-      frozen: VecDeque::new(),
-      freeze_seq: 0,
-      flushed_seq: 0,
-      compact_req: 0,
-      compact_done: 0,
-      compact_failed: 0,
-      compact_error: None,
-      auto_compact_pending: true,
-      fold_waiting: None,
-      next_mem_id: 2,
-      poisoned: None,
-      bg_error: None,
-      err_gen: 0,
-      shutdown: false,
-    };
+    let mut st = State::new(version, cp, 2);
     if read_only {
       let insp = muninn_store::wal::inspect(
         &dir.join(WAL_DIR),
@@ -1087,6 +1101,7 @@ impl Core {
       pins: Mutex::new(Pins::default()),
       counters: Counters::default(),
       released: Arc::default(),
+      follow: None,
       remover: DirRemover(Mutex::new(None)),
     })
   }
@@ -2161,14 +2176,15 @@ impl std::fmt::Debug for Collection {
 pub(crate) struct Handle {
   pub core: Arc<Core>,
   worker: Mutex<Option<JoinHandle<()>>>,
-  /// Keeps the database directory locked while any handle lives.
-  _lock: Arc<muninn_store::DirLock>,
+  /// Keeps the database directory locked while any handle lives (none
+  /// for a reader beside a writer).
+  _lock: Option<Arc<muninn_store::DirLock>>,
 }
 
 impl Handle {
   pub(crate) fn start(
     core: Core,
-    lock: Arc<muninn_store::DirLock>,
+    lock: Option<Arc<muninn_store::DirLock>>,
   ) -> Result<Arc<Handle>> {
     let core = Arc::new(core);
     // A read-only collection never flushes or merges: no worker.

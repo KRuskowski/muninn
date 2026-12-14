@@ -39,6 +39,7 @@
 //! [`Recovery::discarded`].
 
 mod format;
+mod tail;
 
 use std::fs::{File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
@@ -58,6 +59,7 @@ use format::{
   newer_version, record_header, scan_records,
 };
 pub use format::{MAX_RECORD_LEN, SEGMENT_MAGIC, SEGMENT_VERSION};
+pub use tail::{Tail, TailRead};
 
 /// Log sequence number. The first record ever appended gets 1; 0 means
 /// "nothing".

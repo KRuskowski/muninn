@@ -144,6 +144,7 @@ pub struct Database {
 /// Every option name accepted by `Database.open`.
 const OPTION_NAMES: &[&str] = &[
   "lock_timeout",
+  "beside_writer",
   "durability",
   "sync_interval_ms",
   "memtable_max_docs",
@@ -210,6 +211,7 @@ fn parse_options(
         }
         o.lock_timeout = Duration::from_secs_f64(secs.min(1e9));
       }
+      "beside_writer" => o.beside_writer = v.extract().map_err(bad)?,
       "sync_interval_ms" => sync_interval_ms = ms()?,
       "memtable_max_docs" => o.memtable_max_docs = n(1)?,
       "memtable_max_bytes" => o.memtable_max_bytes = n(1)?,
@@ -353,6 +355,14 @@ impl Database {
   #[getter]
   fn read_only(&self) -> bool {
     self.st.read_only
+  }
+
+  /// Picks up what a writer in another process wrote since the database
+  /// was opened or last refreshed (opened with `read_only=True,
+  /// beside_writer=True`); returns whether anything may have changed.
+  /// Does nothing (returns False) for other databases.
+  fn refresh(&self, py: Python<'_>) -> PyResult<bool> {
+    self.st.with(py, |db| Ok(db.refresh()?))
   }
 
   /// The database directory.

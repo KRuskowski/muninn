@@ -36,11 +36,13 @@ Let Claude Code start muninn on a data directory:
 claude mcp add --transport stdio muninn -- muninn mcp --data /path/to/data
 ```
 
-`muninn mcp --data` opens the database itself, so no server may have the directory open for writing at the same time (it then fails and says so; see the next section). The directory must exist: give its absolute path, since the agent may start muninn in another working directory (a path that leads nowhere is refused with the absolute path it was taken for, rather than starting an empty database). With `--read-only` it opens the database for reading only, beside a read-only server and other readers, and offers only the read tools:
+`muninn mcp --data` opens the database itself, so no server may have the directory open for writing at the same time (it then fails and says so; see the next section), unless it only reads (`--read-only`, below). The directory must exist: give its absolute path, since the agent may start muninn in another working directory (a path that leads nowhere is refused with the absolute path it was taken for, rather than starting an empty database). With `--read-only` it opens the database for reading only and offers only the read tools:
 
 ```text
 claude mcp add --transport stdio muninn -- muninn mcp --data /path/to/data --read-only
 ```
+
+A read-only `muninn mcp` does not get in the way of the program that keeps the data up to date: an indexer (or a server) can open the same directory for writing while any number of agent sessions read it, and each request an agent makes sees what was written up to then. Nothing needs to be restarted or reopened. With `--block-writers` it keeps writers out instead, for as long as it runs, and shows the database as it was when it started.
 
 ### Through a running server
 

@@ -134,9 +134,29 @@ pub(crate) fn scan_records<E>(
   bytes: &[u8],
   first_lsn: Lsn,
   max_lsn: Lsn,
+  visit: impl FnMut(Lsn, &[u8]) -> Result<(), E>,
+) -> Result<ScanEnd, E> {
+  scan_records_from(
+    bytes,
+    HEADER_LEN.min(bytes.len()),
+    first_lsn,
+    max_lsn,
+    visit,
+  )
+}
+
+/// [`scan_records`] from offset `start` of `bytes`, where a record with
+/// LSN `first_lsn` begins: `bytes` may be a whole segment file or any
+/// part of one that starts at a record boundary (then `start` is 0).
+/// [`ScanEnd::offset`] counts from the start of `bytes`.
+pub(crate) fn scan_records_from<E>(
+  bytes: &[u8],
+  start: usize,
+  first_lsn: Lsn,
+  max_lsn: Lsn,
   mut visit: impl FnMut(Lsn, &[u8]) -> Result<(), E>,
 ) -> Result<ScanEnd, E> {
-  let mut off = HEADER_LEN.min(bytes.len());
+  let mut off = start.min(bytes.len());
   let mut lsn = first_lsn;
   let mut stop = None;
   while off < bytes.len() && lsn <= max_lsn {

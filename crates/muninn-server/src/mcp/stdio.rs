@@ -72,6 +72,8 @@ impl Local {
 
 impl Answer for Local {
   fn answer(&self, line: &[u8]) -> Option<Value> {
+    // A database read beside a writer shows what it wrote up to now.
+    self.state.refresh();
     let via = Via::Stdio(&self.session);
     super::handle(&self.state, &self.caller, via, line).body
   }

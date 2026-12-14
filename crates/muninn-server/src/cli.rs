@@ -315,12 +315,18 @@ pub struct ServeArgs {
   /// (created if missing). Without it the endpoint is turned off.
   #[arg(long, value_name = "DIR")]
   pub backup_dir: Option<PathBuf>,
-  /// Serve the database read-only: open it alongside other readers,
-  /// change nothing in it (it may be on read-only storage, a backup or a
-  /// snapshot) and answer every write with 403 read_only. The directory
-  /// must exist.
+  /// Serve the database read-only: change nothing in it (it may be on
+  /// read-only storage, a backup or a snapshot) and answer every write
+  /// with 403 read_only. The directory must exist. Writers (an indexer,
+  /// another server) can keep writing the database meanwhile; each
+  /// request sees what they wrote up to then.
   #[arg(long, conflicts_with = "backup_dir")]
   pub read_only: bool,
+  /// With --read-only: keep writers out while this server runs, and
+  /// serve the database as it was when the server started (how
+  /// --read-only worked before 1.3).
+  #[arg(long, requires = "read_only")]
+  pub block_writers: bool,
   /// Serve HTTPS with the certificate in this PEM file (the server's
   /// certificate first, then its intermediates). Needs --tls-key. The
   /// files are reloaded when they change and on SIGHUP (Unix).
@@ -608,9 +614,15 @@ pub struct McpArgs {
   pub url: Option<String>,
   /// Offer only the tools that read: list collections, search, fetch and
   /// page through documents. With --data the database is opened
-  /// read-only, beside other readers.
+  /// read-only: writers (an indexer, a server) can keep writing it
+  /// meanwhile, and every request sees what they wrote up to then.
   #[arg(long)]
   pub read_only: bool,
+  /// With --data --read-only: keep writers out while this process runs,
+  /// and serve the database as it was when it started (how --read-only
+  /// worked before 1.3).
+  #[arg(long, requires = "read_only")]
+  pub block_writers: bool,
   /// API key (or identity-provider token) for --url. Prefer the
   /// environment variable.
   #[arg(long, env = "MUNINN_API_KEY", hide_env_values = true)]
@@ -896,7 +908,10 @@ pub fn serve(a: ServeArgs) -> CliResult {
   let opts = a.memory.apply(a.data.options());
   let db = if a.read_only {
     tracing::info!("opening {} read-only", a.data.data.display());
-    Database::open_read_only(&a.data.data, opts)?
+    Database::open_read_only(
+      &a.data.data,
+      opts.beside_writer(!a.block_writers),
+    )?
   } else {
     tracing::info!("opening {}", a.data.data.display());
     Database::open(&a.data.data, opts)?
@@ -979,7 +994,10 @@ pub fn mcp(a: McpArgs) -> CliResult {
     lock_timeout: a.lock_timeout,
   };
   let opened = if a.read_only {
-    Database::open_read_only(dir, data.options())
+    Database::open_read_only(
+      dir,
+      data.options().beside_writer(!a.block_writers),
+    )
   } else {
     data.open()
   };

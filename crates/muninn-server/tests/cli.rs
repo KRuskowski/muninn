@@ -592,10 +592,11 @@ fn serve_needs_an_api_key_on_a_public_address() {
   assert!(!started, "{log}");
 }
 
-/// `muninn serve --read-only`: several servers share one database, each
-/// answers reads and refuses writes with 403 `read_only`, a writer is told
-/// that readers have the database, `muninn check` runs beside them, and
-/// on SIGTERM they close without flushing (there is nothing to flush).
+/// `muninn serve --read-only --block-writers`: several servers share one
+/// database, each answers reads and refuses writes with 403 `read_only`,
+/// a writer is told that readers have the database, `muninn check` runs
+/// beside them, and on SIGTERM they close without flushing (there is
+/// nothing to flush).
 #[cfg(unix)]
 #[test]
 fn read_only_servers_share_a_database() {
@@ -628,6 +629,7 @@ fn read_only_servers_share_a_database() {
       .args([
         "serve",
         "--read-only",
+        "--block-writers",
         "--data",
         data,
         "--addr",
@@ -701,4 +703,75 @@ fn read_only_servers_share_a_database() {
     String::from_utf8_lossy(&o.stderr).contains("holds no muninn database")
   );
   assert!(!missing.exists());
+}
+
+/// `muninn serve --read-only` keeps no writer out: a writer opens the
+/// database while the server runs, and each request sees what it wrote
+/// up to then, also collections it created and dropped.
+#[test]
+fn a_read_only_server_follows_a_writer() {
+  use std::io::{BufRead, BufReader};
+  use std::net::SocketAddr;
+
+  let dir = TestDir::new("serve-ro-follow");
+  let data = dir.path().join("data");
+  let schema = || muninn::Schema::text(["t"]);
+  let doc = |id: u64, t: &str| muninn::Document::new(id).text("t", t);
+  {
+    let db = muninn::Database::open(&data, muninn::Options::default()).unwrap();
+    db.create_collection("s", schema())
+      .unwrap()
+      .upsert(&[doc(1, "hello")])
+      .unwrap();
+  }
+  let mut child = Command::new(env!("CARGO_BIN_EXE_muninn"))
+    .args(["serve", "--read-only", "--addr", "127.0.0.1:0", "--data"])
+    .arg(&data)
+    .stderr(Stdio::piped())
+    .spawn()
+    .unwrap();
+  /// Kills the server when the test ends, also when it fails.
+  struct Kill(std::process::Child);
+  impl Drop for Kill {
+    fn drop(&mut self) {
+      let _ = self.0.kill();
+      let _ = self.0.wait();
+    }
+  }
+  let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+  let _server = Kill(child);
+  let addr: SocketAddr = loop {
+    let line = lines.next().expect("server exited early").unwrap();
+    if let Some((_, a)) = line.split_once("listening on http://") {
+      break a.trim().parse().unwrap();
+    }
+  };
+  std::thread::spawn(move || lines.for_each(drop));
+  let get = |path: &str| common::http(addr, "GET", path, None);
+  assert_eq!(get("/v1/collections/s/documents/2").0, 404);
+  // The writer gets in while the server runs.
+  let w = muninn::Database::open(&data, muninn::Options::default()).unwrap();
+  let c = w.collection("s").unwrap();
+  c.upsert(&[doc(2, "world")]).unwrap();
+  let r = get("/v1/collections/s/documents/2");
+  assert_eq!(r.0, 200, "{}", r.1);
+  assert_eq!(r.1["text"]["t"], "world", "{}", r.1);
+  c.compact().unwrap();
+  c.delete(&[1u64.into()]).unwrap();
+  assert_eq!(get("/v1/collections/s/documents/1").0, 404);
+  assert_eq!(get("/v1/collections/s/documents/2").0, 200);
+  w.create_collection("n", schema())
+    .unwrap()
+    .upsert(&[doc(5, "new")])
+    .unwrap();
+  w.drop_collection("s").unwrap();
+  let r = get("/v1/collections");
+  assert_eq!(r.0, 200, "{}", r.1);
+  let names = r.1.to_string();
+  assert!(
+    names.contains("\"n\"") && !names.contains("\"s\""),
+    "{names}"
+  );
+  assert_eq!(get("/v1/collections/n/documents/5").0, 200);
+  assert_eq!(get("/v1/collections/s/documents/2").0, 404);
 }

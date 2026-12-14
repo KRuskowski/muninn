@@ -20,7 +20,7 @@ use muninn_store::fs::sync_dir;
 
 use crate::backup::{BackupOptions, BackupReport, INCOMPLETE_MARKER};
 use crate::collection::{
-  Collection, Core, DROPPED_MARKER, Handle, remove_collection_dir,
+  Collection, Core, DROPPED_MARKER, Handle, Refreshed, remove_collection_dir,
 };
 use crate::options::Options;
 use crate::schema::Schema;
@@ -37,6 +37,42 @@ struct Failure {
   reason: String,
   /// The error was [`Error::Unsupported`].
   unsupported: bool,
+  /// The error was [`Error::Unavailable`]: a reader beside a writer
+  /// could not get a consistent state; [`Database::refresh`] tries again.
+  unavailable: bool,
+  /// Beside a writer: what the collection directory looked like when it
+  /// failed ([`fingerprint`]); [`Database::refresh`] tries it again once
+  /// that changes. `None`: try again at every refresh.
+  seen: Option<Vec<String>>,
+}
+
+impl Failure {
+  fn new(e: &Error, seen: Option<Vec<String>>) -> Failure {
+    Failure {
+      reason: e.to_string(),
+      unsupported: matches!(e, Error::Unsupported(_)),
+      unavailable: matches!(e, Error::Unavailable(_)),
+      // A writer that changed files while they were read: try again.
+      seen: seen.filter(|_| !matches!(e, Error::Unavailable(_))),
+    }
+  }
+}
+
+/// The names in a collection directory that change whenever its writer
+/// commits or records damage (manifests and markers), so that a failed
+/// collection is tried again only when something changed.
+fn fingerprint(dir: &Path) -> Option<Vec<String>> {
+  let mut v: Vec<String> = std::fs::read_dir(dir)
+    .ok()?
+    .filter_map(|e| e.ok()?.file_name().into_string().ok())
+    .filter(|n| {
+      n.starts_with(muninn_store::MANIFEST_PREFIX)
+        || n == crate::collection::WAL_DAMAGED
+        || n == DROPPED_MARKER
+    })
+    .collect();
+  v.sort();
+  Some(v)
 }
 
 /// An open database. Dropping it (and every [`Collection`] handle taken
@@ -50,12 +86,17 @@ struct Failure {
 pub struct Database {
   dir: PathBuf,
   opts: Options,
-  lock: Arc<DirLock>,
+  /// `None` beside a writer ([`Options::beside_writer`]).
+  lock: Option<Arc<DirLock>>,
   collections: Mutex<BTreeMap<String, Collection>>,
   /// Collections that failed to open, with the reason.
   failures: Mutex<BTreeMap<String, Failure>>,
   /// Opened with [`Database::open_read_only`].
   read_only: bool,
+  /// Opened read-only beside a writer ([`Options::beside_writer`]).
+  beside: bool,
+  /// One [`Database::refresh`] at a time.
+  refreshing: Mutex<()>,
 }
 
 impl std::fmt::Debug for Database {
@@ -103,6 +144,11 @@ impl Database {
   /// it open for writing; any number of read-only openers may have it at
   /// once, and [`Database::open`] fails while one does. Both fail at once
   /// by default; with [`Options::lock_timeout`] they wait their turn.
+  ///
+  /// With [`Options::beside_writer`] it takes no lock instead: it opens
+  /// whether or not a writer has the database open, writers can open it
+  /// meanwhile, and [`Database::refresh`] picks up what they write. The
+  /// rest of this description is about the default.
   /// Nothing in `dir` is written, deleted or repaired, so this works
   /// where the directory is read-only (a sandbox, a mounted snapshot, a
   /// backup on read-only media).
@@ -132,6 +178,13 @@ impl Database {
 
   fn open_with(dir: &Path, opts: Options, read_only: bool) -> Result<Database> {
     opts.validate()?;
+    if opts.beside_writer && !read_only {
+      return Err(Error::invalid(
+        "Options::beside_writer is for Database::open_read_only; a \
+         database opened for writing has no other writer to follow",
+      ));
+    }
+    let beside = read_only && opts.beside_writer;
     let dir = dir.to_path_buf();
     if dir.join(INCOMPLETE_MARKER).exists() {
       return Err(Error::corrupt(format!(
@@ -149,10 +202,17 @@ impl Database {
           format!("{} holds no muninn database", dir.display()),
         )));
       }
-      Arc::new(DirLock::acquire_shared_waiting(&dir, opts.lock_timeout)?)
+      if beside {
+        None
+      } else {
+        Some(Arc::new(DirLock::acquire_shared_waiting(
+          &dir,
+          opts.lock_timeout,
+        )?))
+      }
     } else {
       std::fs::create_dir_all(&dir)?;
-      Arc::new(DirLock::acquire_waiting(&dir, opts.lock_timeout)?)
+      Some(Arc::new(DirLock::acquire_waiting(&dir, opts.lock_timeout)?))
     };
     let cdir = dir.join(COLLECTIONS_DIR);
     if !cdir.exists() && !read_only {
@@ -174,6 +234,7 @@ impl Database {
       if !e.file_type()?.is_dir() {
         continue;
       }
+      let e_path = e.path();
       let Some(name) = e.file_name().to_str().map(String::from) else {
         continue;
       };
@@ -189,7 +250,14 @@ impl Database {
         leftovers.push(e.path());
         continue;
       }
-      let opened = if read_only {
+      let opened = if beside {
+        match Core::open_beside(&e.path(), &name, &opts) {
+          Ok(Some(core)) => Ok(core),
+          // Dropped by the writer meanwhile.
+          Ok(None) => continue,
+          Err(e) => Err(e),
+        }
+      } else if read_only {
         Core::open_read_only(&e.path(), &name, &opts)
       } else {
         Core::open(&e.path(), &name, &opts)
@@ -206,14 +274,8 @@ impl Database {
         Err(Error::Io(e)) => return Err(Error::Io(e)),
         Err(e @ Error::ResourceLimit(_)) => return Err(e),
         Err(e) => {
-          let unsupported = matches!(e, Error::Unsupported(_));
-          failures.insert(
-            name,
-            Failure {
-              reason: e.to_string(),
-              unsupported,
-            },
-          );
+          let seen = beside.then(|| fingerprint(&e_path)).flatten();
+          failures.insert(name, Failure::new(&e, seen));
         }
       }
     }
@@ -232,7 +294,127 @@ impl Database {
       collections: Mutex::new(collections),
       failures: Mutex::new(failures),
       read_only,
+      beside,
+      refreshing: Mutex::new(()),
     })
+  }
+
+  /// Picks up what a writer in another process wrote since the database
+  /// was opened or last refreshed, for a database opened with
+  /// [`Database::open_read_only`] and [`Options::beside_writer`]. Returns
+  /// whether anything may have changed. Without `beside_writer` there is
+  /// nothing to pick up (no writer can have the database open beside
+  /// this one) and it returns `Ok(false)` at once.
+  ///
+  /// Each collection then shows a newer consistent state: every batch
+  /// the writer had written by then, never part of one. Collections the
+  /// writer created appear, those it dropped disappear; a collection
+  /// dropped and created again under the same name is another one.
+  /// [`Collection`] handles taken before stay usable while their
+  /// collection lives, and show its newest state; handles of dropped
+  /// collections fail with [`Error::NotFound`], so take a new handle with
+  /// [`Database::collection`]. Searches running meanwhile finish on the
+  /// state they started with.
+  ///
+  /// When nothing changed it costs a few `stat` calls per collection and
+  /// one listing of the collections; otherwise it reads the new log
+  /// records, and, after the writer flushed or merged, the new segment
+  /// files (segments it has open already are kept). Refreshes run one at
+  /// a time. A collection that cannot be refreshed keeps serving the
+  /// state it had, and the first such error is returned after every
+  /// other collection was refreshed. Collections that could not be
+  /// opened are tried again once their files change.
+  pub fn refresh(&self) -> Result<bool> {
+    if !self.beside {
+      return Ok(false);
+    }
+    let _one = self.refreshing.lock().unwrap_or_else(|e| e.into_inner());
+    let mut changed = false;
+    let mut first_err: Option<Error> = None;
+    let cdir = self.dir.join(COLLECTIONS_DIR);
+    let held: Vec<(String, Collection)> = self
+      .map()?
+      .iter()
+      .map(|(n, c)| (n.clone(), c.clone()))
+      .collect();
+    for (name, c) in held {
+      match c.h.core.refresh() {
+        Ok(Refreshed::Unchanged) => {}
+        Ok(Refreshed::Changed) => changed = true,
+        Ok(Refreshed::Gone) => {
+          let mut map = self.map()?;
+          if map.get(&name).is_some_and(|m| Arc::ptr_eq(&m.h, &c.h)) {
+            map.remove(&name);
+          }
+          drop(map);
+          c.h.core.mark_dropped();
+          // Unmaps its files (once running searches let go), so that the
+          // writer can delete them on Windows.
+          c.h.core.release_files();
+          changed = true;
+        }
+        Err(e) => {
+          first_err.get_or_insert(e);
+        }
+      }
+    }
+    let on_disk = match std::fs::read_dir(&cdir) {
+      Ok(rd) => rd.collect::<std::io::Result<Vec<_>>>()?,
+      Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+      Err(e) => return Err(e.into()),
+    };
+    let mut names = Vec::new();
+    for e in on_disk {
+      let Ok(name) = e.file_name().into_string() else {
+        continue;
+      };
+      if check_name(&name).is_err() || !e.path().is_dir() {
+        continue;
+      }
+      names.push(name);
+    }
+    for name in &names {
+      if self.map()?.contains_key(name) {
+        continue;
+      }
+      let path = cdir.join(name);
+      let seen = fingerprint(&path);
+      if let Some(f) = self.failure(name)
+        && f.seen.is_some()
+        && f.seen == seen
+      {
+        continue;
+      }
+      match Core::open_beside(&path, name, &self.opts) {
+        Ok(Some(core)) => {
+          let c = Collection {
+            h: Handle::start(core, None)?,
+          };
+          self.map()?.insert(name.clone(), c);
+          if let Ok(mut f) = self.failures.lock() {
+            f.remove(name);
+          }
+          changed = true;
+        }
+        Ok(None) => {}
+        Err(e) => {
+          if let Ok(mut f) = self.failures.lock() {
+            changed |=
+              f.get(name).is_none_or(|old| old.reason != e.to_string());
+            f.insert(name.clone(), Failure::new(&e, seen));
+          }
+        }
+      }
+    }
+    if let Ok(mut f) = self.failures.lock() {
+      let before = f.len();
+      f.retain(|n, _| names.contains(n));
+      changed |= f.len() != before;
+    }
+    match first_err {
+      Some(e) => Err(e),
+      None => Ok(changed),
+    }
   }
 
   /// Whether the database was opened with [`Database::open_read_only`].
@@ -322,6 +504,10 @@ impl Database {
     match self.failure(name) {
       // Data from a newer muninn: say so, rather than call it damaged.
       Some(f) if f.unsupported => Err(Error::Unsupported(format!(
+        "collection {name:?} could not be opened: {}",
+        f.reason
+      ))),
+      Some(f) if f.unavailable => Err(Error::Unavailable(format!(
         "collection {name:?} could not be opened: {}",
         f.reason
       ))),
