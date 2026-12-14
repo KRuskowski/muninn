@@ -80,6 +80,11 @@ impl FlatIndex {
     let rows = check_rows(self.dim, vectors)?;
     let first = self.len();
     check_capacity(first, rows)?;
+    // Nothing to add: also the only batch an index of dimension 0 takes,
+    // which the row loops below cannot split (`chunks_exact_mut(0)`).
+    if rows == 0 {
+      return Ok(first as DocId..first as DocId);
+    }
     let data = self.data.to_mut();
     let start = data.len();
     data.extend_from_slice(vectors);
@@ -324,6 +329,22 @@ mod tests {
   use muninn_core::AlignedBuf;
 
   use super::*;
+
+  // Dimension 0 is an empty index (the engine never builds one, but a
+  // damaged file can say so): adding an empty batch must not panic, for
+  // any metric, fresh or opened from a file (fuzz, issue #55).
+  #[test]
+  fn an_empty_batch_of_dimension_zero_is_accepted() {
+    for metric in [Metric::Cosine, Metric::Dot, Metric::L2] {
+      let mut idx = FlatIndex::new(0, metric);
+      assert_eq!(idx.add_batch(&[]).unwrap(), 0..0);
+      assert!(idx.add_batch(&[1.0]).is_err());
+      let buf = idx.write_to(Vec::new()).unwrap();
+      let mut opened = FlatIndex::open(Region::copy_from(&buf)).unwrap();
+      assert_eq!(opened.add_batch(&[]).unwrap(), 0..0);
+      assert_eq!(opened.len(), 0);
+    }
+  }
 
   #[test]
   fn finds_exact_neighbours_with_filter() {
