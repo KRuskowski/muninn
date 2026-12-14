@@ -107,7 +107,11 @@ pub struct Options {
   /// all, never part of one. Opening and refreshing retry for a moment
   /// when the writer replaces files while they are being read, and fail
   /// with [`crate::Error::Unavailable`] if they cannot get a consistent
-  /// state within about two seconds. A reader may see a write a moment
+  /// state within about two seconds. That happens when the writer
+  /// replaces its log faster than a reader can load (a flush after every
+  /// single write, in a tight loop): each load then finds the log it
+  /// needs already truncated. Writers that flush when a memtable fills
+  /// or after a batch leave readers ample time. A reader may see a write a moment
   /// before the writer's call returns (it is in the writer's log by
   /// then, and a crash of the writer keeps it).
   ///
