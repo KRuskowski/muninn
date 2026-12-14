@@ -676,9 +676,12 @@ mod tests {
     wc.upsert(&[doc(1)]).unwrap();
     let cdir = t.0.join("collections").join("c");
     let opts = beside().failpoint(Some(Failpoint::SlowFollow));
-    // A writer that commits continuously: every load sees a newer
-    // generation, so the reader accepts a consistent older one in the
-    // end rather than retrying forever.
+    // A writer that commits again and again, a little slower than one
+    // slowed load (SlowFollow pauses 20 ms between the manifest and the
+    // log): loads keep seeing newer generations and start over, and
+    // still end with a consistent state. A writer that truncates its log
+    // faster than a load can read it starves the reader instead; see
+    // `a_reader_outrun_by_its_writer_fails_unavailable`.
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let flusher = std::thread::spawn({
       let (wc, stop) = (wc.clone(), stop.clone());
@@ -687,6 +690,7 @@ mod tests {
         while !stop.load(Ordering::Relaxed) {
           wc.upsert(&[doc(i)]).unwrap();
           wc.flush().unwrap();
+          std::thread::sleep(Duration::from_millis(30));
           i += 1;
         }
       }
@@ -704,5 +708,46 @@ mod tests {
     stop.store(true, Ordering::Relaxed);
     flusher.join().unwrap();
     assert!(retries >= 1, "no load saw the writer commit");
+  }
+
+  /// A writer that flushes after every write in a tight loop truncates
+  /// the log each slowed load needs before the load reads it. Such a
+  /// load must end with a consistent state or with `Unavailable`, never
+  /// with a state that leaves out logged writes.
+  #[test]
+  fn a_reader_outrun_by_its_writer_fails_unavailable() {
+    let t = Tmp::new("outrun");
+    let w = Database::open(&t.0, Options::default()).unwrap();
+    let wc = w.create_collection("c", schema()).unwrap();
+    wc.upsert(&[doc(1)]).unwrap();
+    let cdir = t.0.join("collections").join("c");
+    let opts = beside().failpoint(Some(Failpoint::SlowFollow));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let written = Arc::new(std::sync::atomic::AtomicU64::new(1));
+    let flusher = std::thread::spawn({
+      let (wc, stop, written) = (wc.clone(), stop.clone(), written.clone());
+      move || {
+        let mut i = 10;
+        while !stop.load(Ordering::Relaxed) {
+          wc.upsert(&[doc(i)]).unwrap();
+          written.fetch_add(1, Ordering::SeqCst);
+          wc.flush().unwrap();
+          i += 1;
+        }
+      }
+    });
+    for _ in 0..3 {
+      let before = written.load(Ordering::SeqCst);
+      match Core::open_beside(&cdir, "c", &opts) {
+        Ok(core) => {
+          let live = core.unwrap().stats(false).unwrap().live_docs;
+          assert!(live >= before, "a load left out writes: {live} < {before}");
+        }
+        Err(Error::Unavailable(_)) => {}
+        Err(e) => panic!("unexpected error: {e}"),
+      }
+    }
+    stop.store(true, Ordering::Relaxed);
+    flusher.join().unwrap();
   }
 }
