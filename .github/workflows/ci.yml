@@ -40,7 +40,12 @@ jobs:
       # `-D warnings` also makes the workspace's `missing_docs` lint fatal.
       # The API docs build with `-D warnings` in docs.yml.
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # The library without its `embed` feature (the workspace turns it
+      # on through the server), and muninn-embed without its runtime.
+      - run: cargo clippy -p muninn-db --all-targets -- -D warnings
+      - run: cargo clippy -p muninn-embed --no-default-features --all-targets -- -D warnings
       - run: cargo test --workspace
+      - run: cargo test -p muninn-db --test embed
 
   # The minimum supported Rust version (`rust-version` in Cargo.toml) builds
   # every published crate (see docs/COMPATIBILITY.md).

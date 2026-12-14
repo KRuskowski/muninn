@@ -22,11 +22,22 @@ muninn-vector.workspace = true
 muninn-text.workspace = true
 muninn-store.workspace = true
 muninn-filter.workspace = true
+# The known embedding models and their settings, which schemas name
+# (small: no model runtime unless the `embed` feature is on).
+muninn-embed.workspace = true
 # Parallel fan-out of one search over segments (already used by
 # muninn-vector, so no new dependency in the build).
 rayon = "1.10"
 # Document payloads are arbitrary JSON (already used by muninn-store).
 serde_json = "1"
+
+[features]
+# Collections that embed text themselves: documents without a vector get
+# one from their text, and searches take plain text (Query::semantic,
+# Query::hybrid_text). Brings the model runtime (muninn-embed's
+# `runtime`: the tokenizers crate and gemm, pure Rust). Off by default;
+# the muninn server, its Docker image and the Python package have it on.
+embed = ["muninn-embed/runtime"]
 
 [target.'cfg(unix)'.dev-dependencies]
 # Tests drop files from the page cache and lower RLIMIT_MEMLOCK (already

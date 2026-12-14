@@ -38,6 +38,28 @@ It prints:
 
 `search` takes a `vector`, a `text` or both (hybrid), plus `k`, a `filter` in the [filter language](../concepts/filters.md), `fusion`, `fields`, `with_payload`, and the [tuning](../tuning.md) parameters `ef`, `rerank` and `candidates`. Each hit has `id`, `score`, `vector_score`, `text_score` and, on request, `payload`.
 
+## Search by meaning
+
+A collection with an [embedding model](../concepts/embeddings.md) makes the vectors from the text, and searches take a string:
+
+```python
+import muninn_db
+
+muninn_db.fetch_model("bge-small-en-v1.5")   # once, about 130 MB
+with muninn_db.Database.open("data") as db:
+  notes = db.get_or_create_collection("notes", {
+    "text_fields": ["body"],
+    "embedding": {"model": "bge-small-en-v1.5"},
+  })
+  notes.upsert([{"id": 1, "text": {"body": "The meeting moved to Thursday."}}])
+  for hit in notes.search(text="when do we meet?", mode="hybrid", k=5):
+    print(hit.id, hit.score)
+
+vectors = muninn_db.embed(["any text"], model="bge-small-en-v1.5")
+```
+
+`mode` is `"semantic"` (by meaning), `"hybrid"` (meaning and keywords) or `"keyword"` (the default). `muninn_db.embed` and `muninn_db.Embedder` turn text into numpy vectors without a collection. This sample needs the model, so the guide's tests do not run it.
+
 ## numpy arrays
 
 Vectors can be numpy arrays. For many documents, pass columns instead of dicts: the ids, a 2-D `float32` array with one row per document, and optionally `texts` and `payloads`. `search_batch` runs one search per row in parallel:

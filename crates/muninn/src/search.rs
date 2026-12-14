@@ -249,6 +249,33 @@ fn with_locked<R>(
 }
 
 pub(crate) fn search(core: &Core, q: &Query) -> Result<Vec<SearchHit>> {
+  if let Some(text) = &q.embed {
+    if q.vector.is_some() {
+      return Err(Error::invalid(
+        "a query has a vector or text to embed, not both",
+      ));
+    }
+    // Validate what needs no model first: a bad filter or field fails
+    // before the costly part.
+    text_fields(core, q)?;
+    if let Some(f) = &q.filter {
+      core.filter_schema.check(f)?;
+    }
+    if q.k == 0 {
+      return Ok(Vec::new());
+    }
+    let v = crate::embedder::query_vector(
+      &core.name,
+      &core.schema,
+      &core.opts,
+      &core.model,
+      text,
+    )?;
+    let mut q = q.clone();
+    q.embed = None;
+    q.vector = Some(v);
+    return search(core, &q);
+  }
   if let Some(v) = &q.vector {
     let f = core
       .schema

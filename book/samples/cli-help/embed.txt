@@ -1,0 +1,14 @@
+Turn text into vectors with an embedding model and print them as JSON
+
+Usage: muninn embed [OPTIONS] --model <MODEL> [TEXTS]...
+
+Arguments:
+  [TEXTS]...  The texts; without any, one text per line of standard input
+
+Options:
+      --models <DIR>       Directory holding the embedding models that collections use, one subdirectory per model (default: muninn/models in the user's data directory, e.g. ~/.local/share/muninn/models) [env: MUNINN_MODELS=]
+      --embed-threads <N>  Threads that compute embeddings (default: half the processors, at most 8) [default: 0]
+      --model <MODEL>      The model: a known model's name, or a directory under the models directory (then --pooling is needed)
+      --query              Embed the texts as search queries (with the model's query prefix); by default they are embedded as documents
+      --pooling <POOLING>  Pooling of a model muninn does not know: cls or mean
+  -h, --help               Print help

@@ -42,6 +42,7 @@ mod linger;
 mod mcp;
 mod metrics;
 mod model;
+mod models;
 mod paths;
 mod server;
 mod tls;

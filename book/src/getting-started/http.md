@@ -80,6 +80,27 @@ Both at once (hybrid), only English documents, with their payloads:
 
 `score` is always "higher is better". In a hybrid search it is the fused score, and `vector_score` and `text_score` show what each side found (`null` if that side did not find the document). [Hybrid search and fusion](../concepts/hybrid.md) explains the numbers.
 
+## Search by meaning
+
+A collection can turn text into vectors itself, with an [embedding model](../concepts/embeddings.md) running inside the server. Fetch a model once (into `~/.local/share/muninn/models`, or the directory in `--models` / `MUNINN_MODELS`):
+
+```sh
+muninn model fetch bge-small-en-v1.5
+```
+
+Then name it in the schema; documents need only their text, and a search takes a string with a `mode`:
+
+```sh
+curl -X PUT localhost:7700/v1/collections/notes -H 'Content-Type: application/json' \
+  -d '{"text_fields": ["body"], "embedding": {"model": "bge-small-en-v1.5"}}'
+curl -X POST localhost:7700/v1/collections/notes/documents -H 'Content-Type: application/json' \
+  -d '{"documents": [{"id": 1, "text": {"body": "The meeting moved to Thursday."}}]}'
+curl -X POST localhost:7700/v1/collections/notes/search -H 'Content-Type: application/json' \
+  -d '{"text": "when do we meet?", "mode": "hybrid", "k": 5}'
+```
+
+`mode` is `semantic` (by meaning), `hybrid` (meaning and keywords, fused) or `keyword` (the default). These commands need the model, so the guide's tests do not run them.
+
 ## Fetch and delete documents
 
 ```sh

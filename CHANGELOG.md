@@ -16,6 +16,22 @@ All notable changes to muninn are recorded here, written for people who use muni
 ### Fixed
 
 - A damaged vector index file that claims a dimension of 0 no longer crashes the program when vectors are added to it.
+muninn can now turn text into vectors itself. Give a collection an embedding model, and you store documents with nothing but their text and search them with a plain question: muninn finds the documents that mean the same thing, even when they use other words. The model runs inside muninn, on the processor; there is no separate service, no Python and no API key involved.
+
+### New
+
+- **Collections with an embedding model.** Name a model in the schema (for example `{"text_fields": ["body"], "embedding": {"model": "bge-small-en-v1.5"}}`), and every document written without a vector gets one computed from its text. Vectors you provide are still stored as they are. With a known model you can leave out the vector field: it gets the model's size by itself.
+- **Search by meaning from one string.** Search a collection with a model by meaning (`"mode": "semantic"`) or by meaning and keywords together (`"mode": "hybrid"`, usually the best), over HTTP, on the command line (`muninn search --text ... --mode hybrid`), in Python (`collection.search(text=..., mode="hybrid")`) and in Rust (`Query::semantic`, `Query::hybrid_text`). A text search without a mode is a keyword search, as before.
+- **AI agents search by meaning.** Through muninn's MCP server, `search_text` now finds documents by meaning and keywords together in every collection that has a model, agents can store documents with text only, and `list_collections` tells them which collections can be searched this way. Agents never have to produce vectors.
+- **Models on your machine, on your command.** `muninn model list` shows the models muninn knows (`bge-small-en-v1.5`, `bge-base-en-v1.5`, `all-MiniLM-L6-v2`) and `muninn model fetch <name>` downloads one from Hugging Face, checking every file against its published fingerprint (SHA-256). muninn never downloads anything by itself. Other models of the same kind (BERT encoders in the Hugging Face format) work too: put them in the models directory and give their settings. Models are kept in `~/.local/share/muninn/models` on Linux (`%LOCALAPPDATA%\muninn\models` on Windows), or wherever `MUNINN_MODELS` or `--models` points; in the Docker image in `/models`.
+- **Turn text into vectors without a collection**: `muninn embed`, `muninn_db.embed(...)` and `muninn_db.Embedder` in Python, and the new Rust crate `muninn-embed`.
+- **One collection, one model.** A collection remembers the fingerprint of the model it was created with and refuses to work with any other file under that name, so its search results are never spoiled by a mix of two models. If the model is missing, everything else keeps working (searches by keywords and by vector, reading documents, writing documents that carry a vector), and the error says how to get the model; once it is there, the collection embeds again without a restart. Recovering after a crash or restoring a backup never needs the model.
+- **Faithful and fast.** The vectors match those of the reference implementation (Hugging Face `transformers` and `sentence-transformers`) and do not depend on the number of threads. Embedding uses half the processors by default (at most 8), so a large import leaves room for searches; `--embed-threads` and `Options::embed_threads` change that.
+
+### Please read when upgrading
+
+- Collections created with an embedding model cannot be opened by earlier versions of muninn: they refuse them as written by a newer version and leave them unchanged. Collections without a model are not affected and stay readable by earlier 1.x versions.
+- The `muninn` program, the Docker image and the Python package now contain the model runtime and are larger. In the Rust library it is the new `embed` feature of `muninn-db`, off by default, so programs that do not use it build as before.
 
 ## 1.2.0 - 2026-12-04
 

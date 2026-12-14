@@ -97,6 +97,7 @@ docs = db.create_collection("docs", schema)
 | `text_fields` | names of the full-text fields | none |
 | `analyzer` | `"default"` (lowercase only), `"english"` (accent folding, stop words, stemming), or `Analyzer(...)` | `"default"` |
 | `filterable` | payload fields usable in filters: `{name: "keyword" \| "integer" \| "float" \| "bool"}`; dotted names reach nested objects | none |
+| `embedding` | the model that turns the documents' text into their vectors: `Embedding("bge-small-en-v1.5", fields=["body"])` or `{"model": ..., "fields": [...]}` (see "Embeddings" below); with a known model `vector` may be left out | none |
 
 A schema needs a vector field, at least one text field, or both. Other collection calls:
 
@@ -161,15 +162,16 @@ A scan reads one snapshot, taken when it starts: writes made while you iterate a
 ## Searching
 
 ```python
-hits = docs.search(vector=None, text=None, *, k=10, filter=None, ids=None,
-                   fusion=None, fields=None, with_payload=False, ef=None,
-                   rerank=None, candidates=None, boost=None)
+hits = docs.search(vector=None, text=None, *, mode=None, k=10, filter=None,
+                   ids=None, fusion=None, fields=None, with_payload=False,
+                   ef=None, rerank=None, candidates=None, boost=None)
 ```
 
-A `vector` alone is a nearest-neighbour search, `text` alone a keyword search (a document matches if it contains any of the words), both a hybrid search.
+A `vector` alone is a nearest-neighbour search, `text` alone a keyword search (a document matches if it contains any of the words), both a hybrid search. In a collection with an embedding model, `mode="semantic"` searches `text` by meaning and `mode="hybrid"` by meaning and keywords together.
 
 | argument | meaning | default |
 |---|---|---|
+| `mode` | how `text` alone is searched: `"keyword"`, `"semantic"` or `"hybrid"` (the last two need an embedding model) | `"keyword"` |
 | `k` | number of results | 10 |
 | `filter` | payload filter (below) | none |
 | `ids` | only these document ids | all |
@@ -216,6 +218,35 @@ Filters are dicts in the same language as the HTTP API. Fields must be declared 
 ```
 
 A field holding a list matches when any element matches. A payload value of the wrong kind (text where a number is declared) counts as missing. Filters are applied during the search, so `k` hits come back whenever `k` documents match.
+
+## Embeddings
+
+A collection with an embedding model computes the vector of every document written without one from its text, and searches take a plain string (`mode="semantic"` or `"hybrid"`). The model runs inside muninn; it is read from the models directory (option `models_dir`, the `MUNINN_MODELS` environment variable, or by default `muninn/models` in your data directory, `muninn_db.models_dir()`), and muninn never downloads it by itself:
+
+```python
+muninn_db.known_models()                 # names, dimensions, settings, files
+muninn_db.fetch_model("bge-small-en-v1.5")   # downloads and checks it (~130 MB)
+
+db = muninn_db.Database.open("data", embed_threads=4)   # threads: default half the CPUs, at most 8
+notes = db.create_collection("notes", {
+  "text_fields": ["title", "body"],
+  "embedding": {"model": "bge-small-en-v1.5", "fields": ["body"]},
+})
+notes.upsert([{"id": 1, "text": {"title": "Plans", "body": "The meeting moved to Thursday."}}])
+notes.search(text="when do we meet?", mode="hybrid", k=5)
+```
+
+The collection records the SHA-256 of the model's weights and raises `UnavailableError` rather than embed with other files, or when the model is missing (searches by keyword and vector, and documents with vectors, still work). Another BERT-family model works too: put its directory (`config.json`, `tokenizer.json`, `model.safetensors`) in the models directory and give `Embedding("my-model", pooling="mean", ...)` the settings of its model card.
+
+Without a collection:
+
+```python
+v = muninn_db.embed(["first text", "second"], model="bge-small-en-v1.5")   # (2, 384) float32
+q = muninn_db.embed("a question", model="bge-small-en-v1.5", query=True)  # (384,), query prefix added
+e = muninn_db.Embedder("bge-small-en-v1.5", threads=2)
+e.embed_documents(texts); e.embed_query(text); e.embed(texts)   # embed: no prefix
+e.dim, e.weights_sha256
+```
 
 ## Maintenance
 

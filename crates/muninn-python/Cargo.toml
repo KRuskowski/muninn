@@ -19,7 +19,8 @@ test = false
 doctest = false
 
 [dependencies]
-muninn.workspace = true
+# embed: collections that embed text, and muninn_db.Embedder.
+muninn = { workspace = true, features = ["embed"] }
 # Stable ABI for CPython 3.9 and later: one wheel per platform.
 pyo3 = { version = "0.30", features = ["abi3-py39"] }
 # Reads numpy arrays in place.

@@ -32,11 +32,29 @@ Options:
           
           [default: 0]
 
+      --models <DIR>
+          Directory holding the embedding models that collections use, one subdirectory per model (default: muninn/models in the user's data directory, e.g. ~/.local/share/muninn/models)
+          
+          [env: MUNINN_MODELS=]
+
+      --embed-threads <N>
+          Threads that compute embeddings (default: half the processors, at most 8)
+          
+          [default: 0]
+
       --collection <COLLECTION>
           Collection to search
 
       --text <TEXT>
           Query text
+
+      --mode <MODE>
+          How --text is searched without --vector-file: keyword (BM25, the default), semantic (by meaning) or hybrid (both); the last two need a collection with an embedding model
+
+          Possible values:
+          - keyword:  The words of the text (BM25)
+          - semantic: The meaning of the text (its embedding)
+          - hybrid:   Both, fused
 
       --vector-file <FILE>
           JSON file holding the query vector: `[0.1, ...]` or `{"vector": [0.1, ...]}`

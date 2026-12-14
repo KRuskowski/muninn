@@ -116,6 +116,7 @@ mod check;
 mod codec;
 mod collection;
 mod database;
+mod embedder;
 mod idfilter;
 mod memory;
 mod memtable;
@@ -132,6 +133,10 @@ mod version;
 // kernels, the log). Everything a database user needs is re-exported at
 // the crate root below.
 pub use muninn_core as core;
+/// Text embedding models: the known models and, with the `embed`
+/// feature, [`embed::Embedder`] to turn text into vectors without a
+/// collection.
+pub use muninn_embed as embed;
 pub use muninn_filter as filter;
 pub use muninn_simd as simd;
 pub use muninn_store as store;
@@ -152,11 +157,14 @@ pub use options::{BackupHold, Failpoint};
 pub use options::{Durability, Options, PreloadCallback, PreloadProgress};
 pub use query::{Fusion, Query};
 pub use scan::{Scan, ScanCursor, ScanPage};
-pub use schema::{FieldKind, FieldSpec, IndexKind, Schema, VectorField};
+pub use schema::{
+  Embedding, FieldKind, FieldSpec, IndexKind, Schema, VectorField,
+};
 pub use types::{
   CollectionMetrics, CollectionStats, Document, Id, SearchHit, SegmentStats,
 };
 
 pub use muninn_core::{Error, Metric, Result};
+pub use muninn_embed::Pooling;
 pub use muninn_text::{AnalyzerConfig, StemmerChoice};
 pub use muninn_vector::Quantization;

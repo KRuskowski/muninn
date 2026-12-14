@@ -9,6 +9,7 @@ This part explains what muninn stores and how it searches, so you can design a s
 - [Text fields and analyzers](text.md): keyword search and how words are matched.
 - [Payloads and filters](filters.md): the filter language.
 - [Hybrid search and fusion](hybrid.md): combining vector and keyword results.
+- [Embeddings](embeddings.md): letting muninn turn text into vectors, and searching by meaning with plain text.
 - [Quantization](quantization.md): compressed vectors for faster search.
 - [Durability](durability.md): when a write is safe, and what a crash can lose.
 - [Segments, flushes and compaction](storage.md): what happens to data after it is written.

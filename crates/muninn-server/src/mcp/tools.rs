@@ -1,8 +1,9 @@
 //! The MCP tools: what an agent can do with the database.
 //!
 //! Read tools (role `read` on the collection): `list_collections`,
-//! `search_text`, `search_vector`, `find_similar`, `get_documents`,
-//! `scan_documents`. Write tools (role `write`): `upsert_documents`,
+//! `search_text` (by meaning and keywords in collections with an
+//! embedding model, by keywords elsewhere), `search_vector`,
+//! `find_similar`, `get_documents`, `scan_documents`. Write tools (role `write`): `upsert_documents`,
 //! `delete_documents`; offered only to callers that hold `write` on some
 //! collection, on a server whose MCP mode and database allow writes.
 //!
@@ -230,9 +231,11 @@ pub(crate) static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
       "List collections",
       "Lists the collections you may read, with their settings and sizes: \
        the text fields (searchable with search_text), the vector dimension \
-       and metric (for search_vector), the filterable payload fields and \
-       their kinds (for filters), and the number of documents. Call this \
-       first.",
+       and metric (for search_vector), the embedding model if any \
+       (\"semantic_search\": true means search_text finds documents by \
+       meaning, not only by their words), the filterable payload fields \
+       and their kinds (for filters), and the number of documents. Call \
+       this first.",
       object(json!({}), &[]),
       false,
       false,
@@ -240,18 +243,31 @@ pub(crate) static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
     ),
     define(
       "search_text",
-      "Full-text search",
-      "Searches a collection's text fields for keywords (BM25 ranking, \
-       words are matched after lowercasing; no phrase or boolean syntax). \
-       Returns the best hits with id, score and payload. Use get_documents \
-       to read a hit's text.",
+      "Text search",
+      "Searches a collection with a text query. In a collection with an \
+       embedding model (list_collections shows \"semantic_search\": true) \
+       it finds documents by meaning as well as by their words (mode \
+       \"hybrid\", the default there): write the query as a question or \
+       a description of what you look for. Elsewhere it matches keywords \
+       (BM25 ranking, words matched after lowercasing; no phrase or \
+       boolean syntax). Returns the best hits with id, score and payload. \
+       Use get_documents to read a hit's text.",
       object(
         json!({
           "collection": collection_schema(),
           "query": {
             "type": "string",
             "minLength": 1,
-            "description": "The words to search for.",
+            "description": "What to search for: words, or (with an \
+              embedding model) a question or description.",
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["hybrid", "semantic", "keyword"],
+            "description": "Optional: \"hybrid\" (meaning and words, \
+              fused; the default in collections with an embedding model), \
+              \"semantic\" (meaning only), \"keyword\" (words only, BM25; \
+              the default elsewhere and the only mode there).",
           },
           "k": k_schema(),
           "filter": filter_schema("documents"),
@@ -259,8 +275,8 @@ pub(crate) static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "type": "array",
             "items": {"type": "string"},
             "minItems": 1,
-            "description": "Optional: search only these text fields \
-              (default: all of the collection's text fields).",
+            "description": "Optional: match words only in these text \
+              fields (default: all of the collection's text fields).",
           },
           "boost": {
             "type": "object",
@@ -395,8 +411,10 @@ pub(crate) static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
                   "type": "array",
                   "items": {"type": "number"},
                   "description": "The document's embedding, exactly the \
-                    collection's dimension. Required if the collection has \
-                    a vector field.",
+                    collection's dimension. Leave it out in a collection \
+                    with an embedding model: muninn computes it from the \
+                    text. Required in other collections with a vector \
+                    field.",
                 },
                 "text": {
                   "type": "object",
@@ -716,6 +734,7 @@ fn list_collections(
         "deleted_documents": s.deleted_docs,
         "segments": s.segments.len(),
         "schema": model::schema_to_json(c.schema()),
+        "semantic_search": c.schema().embedding.is_some(),
       })),
       // Dropped since the listing.
       Err(e) if e.code == ErrorCode::NotFound => {}
@@ -755,6 +774,7 @@ fn run_search(
 struct SearchTextArgs {
   collection: String,
   query: String,
+  mode: Option<String>,
   k: Option<u64>,
   filter: Option<Value>,
   fields: Option<Vec<String>>,
@@ -771,16 +791,36 @@ fn search_text(
   if a.query.is_empty() {
     return Err(invalid("query must not be empty"));
   }
+  let k = count("k", a.k, 10, MAX_RESULTS)?;
+  let c = collection(st, p, &a.collection, Role::Read)?;
+  let semantic = c.schema().embedding.is_some();
+  let mode = match a.mode.as_deref() {
+    None if semantic => "hybrid",
+    None | Some("keyword") => "keyword",
+    Some(m @ ("semantic" | "hybrid")) if semantic => m,
+    Some("semantic" | "hybrid") => {
+      return Err(invalid(format!(
+        "collection {:?} has no embedding model, so it can be searched by \
+         keywords only (mode \"keyword\")",
+        c.name()
+      )));
+    }
+    Some(m) => {
+      return Err(invalid(format!(
+        "mode must be \"hybrid\", \"semantic\" or \"keyword\", got {m:?}"
+      )));
+    }
+  };
   let req = SearchRequest {
     text: Some(a.query),
-    k: Some(count("k", a.k, 10, MAX_RESULTS)?),
+    mode: Some(mode.to_string()),
+    k: Some(k),
     filter: a.filter,
     fields: a.fields,
     boost: a.boost,
     with_payload: a.with_payload.unwrap_or(true),
     ..SearchRequest::default()
   };
-  let c = collection(st, p, &a.collection, Role::Read)?;
   run_search(&c, req, None)
 }
 

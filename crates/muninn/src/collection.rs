@@ -288,6 +288,8 @@ pub(crate) struct Core {
   dropped: AtomicBool,
   pins: Mutex<Pins>,
   counters: Counters,
+  /// The embedding model, once loaded (see `embedder.rs`).
+  pub(crate) model: crate::embedder::ModelSlot,
   /// Locks of dropped segments, released by the worker (see
   /// `memory::ReleaseQueue`). After `current`, so locks of segments
   /// dropped with the core are released here too.
@@ -1100,6 +1102,7 @@ impl Core {
       dropped: AtomicBool::new(false),
       pins: Mutex::new(Pins::default()),
       counters: Counters::default(),
+      model: Default::default(),
       released: Arc::default(),
       follow: None,
       remover: DirRemover(Mutex::new(None)),
@@ -1277,8 +1280,31 @@ impl Core {
     if docs.is_empty() {
       return Ok(());
     }
+    let filled = self.embed_missing(docs)?;
+    let docs = filled.as_deref().unwrap_or(docs);
     self.write(codec::encode_upsert(&self.schema, docs)?)?;
     Ok(())
+  }
+
+  /// `docs` with the vectors of those that have none computed from their
+  /// text, if the collection has an embedding model and any lacks one.
+  /// Runs before anything is logged, so the log holds the vectors.
+  fn embed_missing(&self, docs: &[Document]) -> Result<Option<Vec<Document>>> {
+    if self.schema.embedding.is_none()
+      || docs.iter().all(|d| d.vector.is_some())
+    {
+      return Ok(None);
+    }
+    // Refuse what would be refused anyway before the costly part.
+    self.check_live()?;
+    self.check_writable()?;
+    crate::embedder::fill_vectors(
+      &self.name,
+      &self.schema,
+      &self.opts,
+      &self.model,
+      docs,
+    )
   }
 
   pub(crate) fn delete(&self, ids: &[Id]) -> Result<usize> {
@@ -1300,6 +1326,8 @@ impl Core {
       (false, true) => self.upsert(docs).map(|()| 0),
       (true, false) => self.delete(ids),
       (false, false) => {
+        let filled = self.embed_missing(docs)?;
+        let docs = filled.as_deref().unwrap_or(docs);
         self.write(codec::encode_write(&self.schema, docs, ids)?)
       }
     }

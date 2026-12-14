@@ -29,15 +29,20 @@ COPY dist/docker/${TARGETARCH}/muninn /out/muninn
 
 FROM ${BINARY} AS binary
 
-# An empty /data for the volume, owned by the runtime user (distroless
-# has no shell to create it).
+# An empty /data for the volume and /models for embedding models, owned
+# by the runtime user (distroless has no shell to create them).
 FROM scratch AS datadir
 WORKDIR /data
+WORKDIR /models
 
 # Pinned by digest (Dependabot updates it); tag cc-debian13:nonroot.
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2
 COPY --from=binary --chmod=0755 /out/muninn /usr/local/bin/muninn
 COPY --from=datadir --chown=65532:65532 /data /data
+COPY --from=datadir --chown=65532:65532 /models /models
+# Where collections find their embedding models (`muninn model fetch`
+# downloads into it); mount a volume there to keep them.
+ENV MUNINN_MODELS=/models
 USER 65532:65532
 VOLUME /data
 EXPOSE 7700

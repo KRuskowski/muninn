@@ -19,7 +19,7 @@ muninn follows [Semantic Versioning](https://semver.org/). All published crates 
 |---|---|
 | `muninn-db` (imported as `muninn`) | the database: start here |
 | `muninn-server` | the `muninn` command and the HTTP server, also usable as a library |
-| `muninn-core`, `muninn-simd`, `muninn-vector`, `muninn-text`, `muninn-store`, `muninn-filter` | the building blocks `muninn-db` is made of: the file container, distance kernels, vector indexes, text indexes, storage and payload filters |
+| `muninn-core`, `muninn-simd`, `muninn-vector`, `muninn-text`, `muninn-store`, `muninn-filter`, `muninn-embed` | the building blocks `muninn-db` is made of: the file container, distance kernels, vector indexes, text indexes, storage, payload filters and text embedding models |
 
 `muninn-bench` is not published. The Python package `muninn-db` (import `muninn_db`) runs the same engine and reads and writes the same files, so the data guarantees below apply to it as well; its Python API is described in its own documentation.
 
@@ -45,9 +45,9 @@ Some types are marked `#[non_exhaustive]` so that later 1.x versions can extend 
 
 | kind | types | what this means for your code |
 |---|---|---|
-| settings and requests | `Options`, `Schema`, `VectorField`, `FieldSpec`, `Document`, `muninn_server::ServerConfig`, and in the building blocks `HnswParams`, `SearchParams`, `AnalyzerConfig`, `WalOptions`, `SegmentEntry`, `Manifest` | build them with their constructors and builder methods (`Options::default().memtable_max_docs(100_000)`, `Document::new(id).vector(v)`, `FieldSpec::new(name, kind)`) or by assigning fields (`opts.auto_compact = false`); struct literals and `..Default::default()` do not compile outside muninn |
-| results and statistics | `SearchHit`, `CollectionStats`, `SegmentStats`, `HnswStats`, `Recovery`, `Truncation`, `WalStats`, `Tombstones` | read fields freely; new fields may appear |
-| choices | `Error`, `Fusion`, `IndexKind`, `FieldKind`, `Quantization`, `StemmerChoice`, `Durability`, `Filter`, `filter::Value`, `filter::FieldType`, `FilterStrategy`, `Isa`, `Advice`, `muninn_server::ErrorCode` | a `match` needs a `_ =>` arm; constructing variants works as usual |
+| settings and requests | `Options`, `Schema`, `VectorField`, `FieldSpec`, `Embedding`, `embed::ModelSettings`, `Document`, `muninn_server::ServerConfig`, and in the building blocks `HnswParams`, `SearchParams`, `AnalyzerConfig`, `WalOptions`, `SegmentEntry`, `Manifest` | build them with their constructors and builder methods (`Options::default().memtable_max_docs(100_000)`, `Document::new(id).vector(v)`, `FieldSpec::new(name, kind)`) or by assigning fields (`opts.auto_compact = false`); struct literals and `..Default::default()` do not compile outside muninn |
+| results and statistics | `embed::KnownModel`, `embed::ModelFile`, `SearchHit`, `CollectionStats`, `SegmentStats`, `HnswStats`, `Recovery`, `Truncation`, `WalStats`, `Tombstones` | read fields freely; new fields may appear |
+| choices | `Error`, `Fusion`, `Pooling`, `IndexKind`, `FieldKind`, `Quantization`, `StemmerChoice`, `Durability`, `Filter`, `filter::Value`, `filter::FieldType`, `FilterStrategy`, `Isa`, `Advice`, `muninn_server::ErrorCode` | a `match` needs a `_ =>` arm; constructing variants works as usual |
 | `IndexKind::Hnsw` | its fields | build it with `IndexKind::hnsw(m, ef_construction)`; patterns need `..` (`IndexKind::Hnsw { m, .. }`) |
 
 Before 1.0.0 these types could be built with struct literals; see the changelog for the replacements. Result types have constructors too, for code that wants to build them in its own tests: `SearchHit::new(id, score)` with `vector_score`, `text_score` and `payload` setters, and `Default` for `CollectionStats`, `SegmentStats` and `HnswStats`.
@@ -77,7 +77,7 @@ A change that would break `/v1` clients needs a new prefix (`/v2`), served next 
 
 ## Command line
 
-The `muninn` command's subcommands, options, environment variables (`MUNINN_API_KEY`, `MUNINN_AUTH_CONFIG`, `MUNINN_ISA`) and exit codes (0 for success, 1 for errors, 2 for usage errors, 130 when `serve` is stopped by a third Ctrl-C) keep working within 1.x; new options may appear. JSON printed by `muninn search` and `muninn stats` follows the HTTP API's rules (fields may be added). Progress and log messages are for people and may change. The access file (`--auth-config`, see `docs/access.example.toml`) keeps its meaning within 1.x: later versions may add settings, and a file that loads keeps granting the same permissions. The fields of the audit log lines (target `muninn::audit`) may grow but keep their names.
+The `muninn` command's subcommands, options, environment variables (`MUNINN_API_KEY`, `MUNINN_AUTH_CONFIG`, `MUNINN_ISA`, `MUNINN_MODELS`) and exit codes (0 for success, 1 for errors, 2 for usage errors, 130 when `serve` is stopped by a third Ctrl-C) keep working within 1.x; new options may appear. JSON printed by `muninn search` and `muninn stats` follows the HTTP API's rules (fields may be added). Progress and log messages are for people and may change. The access file (`--auth-config`, see `docs/access.example.toml`) keeps its meaning within 1.x: later versions may add settings, and a file that loads keeps granting the same permissions. The fields of the audit log lines (target `muninn::audit`) may grow but keep their names.
 
 ## Data files
 
@@ -94,6 +94,10 @@ Back up before upgrading: run `flush` (or stop the server), then copy the data d
 Going back to an older version is not supported in general. It works as long as the newer version wrote nothing in a newer format; the changelog says when a release starts writing a new format ("older versions cannot open ..."). If the data contains a file or a log record in a newer format, every release from 1.0.0 on refuses to open that collection with an `unsupported` error naming the collection and what is newer ("written by a newer muninn"): open it with the newer version again, or restore the backup. Other collections of the database open normally. Nothing the collection's data consists of is changed: from 1.1 on the refusal comes before anything on disk is touched; 1.0 may first delete files that an interrupted flush or merge left behind uncommitted (files no saved state refers to, which the newer version would delete as well).
 
 Data written by 1.1 that 1.0 cannot open: a collection whose write-ahead log still holds a combined write (`Collection::write` with both deletes and upserts, `POST .../documents:write`). The log only holds what was written since the last flush, and closing a database does not flush: before going back to 1.0, call `flush` (or `compact`) on every collection that received combined writes, then close it. 1.0's `muninn check` reports such a log record as a problem (a record it cannot decode); 1.1's says the record is from a newer format and nothing is damaged. The segment metadata 1.1 adds (`first_lsn`, see `docs/FORMAT.md`) and the turnstile file `LOCK.turn` are ignored by 1.0.
+
+Data written by 1.3 that earlier versions cannot open: a collection with an embedding model (its schema has format 2). Every earlier release refuses that collection as written by a newer muninn and leaves it unchanged; collections without a model keep schema format 1 and open as before.
+
+What 1.x does not promise about embeddings: the last bits of computed vectors may differ between processors (other SIMD instructions) and between releases (faster kernels), as with stored cosine vectors; their agreement with the reference implementation (cosine at least 0.999 on muninn's test texts) is kept. The table of known models may grow, and a known model's pinned files never change within 1.x.
 
 ### Guards
 

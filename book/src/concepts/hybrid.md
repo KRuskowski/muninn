@@ -1,6 +1,6 @@
 # Hybrid search and fusion
 
-A hybrid query has both a vector and keywords. muninn runs the vector search and the keyword search, then combines (fuses) the two result lists into one. This usually finds more of what users mean than either side alone: the vector side understands meaning and paraphrases, the keyword side catches exact names, codes and rare terms that embeddings blur.
+A hybrid query has both a vector and keywords. muninn runs the vector search and the keyword search, then combines (fuses) the two result lists into one. In a collection with an [embedding model](embeddings.md), one string is enough: muninn embeds it for the vector side and searches its words on the keyword side (`Query::hybrid_text(text)`, `"mode": "hybrid"`). This usually finds more of what users mean than either side alone: the vector side understands meaning and paraphrases, the keyword side catches exact names, codes and rare terms that embeddings blur.
 
 ```rust,ignore
 {{#include ../../../crates/muninn/examples/search.rs:hybrid}}

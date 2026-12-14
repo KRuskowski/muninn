@@ -1,0 +1,60 @@
+[package]
+name = "muninn-embed"
+description = "Text embedding models (BERT family) for the muninn database, in pure Rust."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+homepage.workspace = true
+keywords = ["embeddings", "bert", "sentence-embeddings", "vector-database"]
+categories = ["science", "text-processing"]
+readme = "README.md"
+
+[features]
+default = ["runtime"]
+# Running models (Embedder). Without it the crate holds only the table of
+# known models and their settings, which muninn-db always uses to read
+# schemas.
+runtime = ["dep:gemm", "dep:muninn-simd", "dep:rayon", "dep:sha2", "dep:tokenizers"]
+
+[dependencies]
+muninn-core.workspace = true
+muninn-simd = { workspace = true, optional = true }
+# Matrix products of the encoder: pure Rust, runtime-dispatched SIMD
+# kernels (the crate candle uses on CPUs). x86-v4 adds its AVX-512
+# kernels; without it AVX-512 processors run the AVX2 ones. No rayon:
+# muninn-embed parallelises across tiles itself, on its own pool.
+gemm = { version = "0.19", optional = true, default-features = false, features = [
+  "std",
+  "x86-v4",
+] }
+# One pool per embedder, so its thread count is the embedder's (already
+# used by the engine).
+rayon = { version = "1.10", optional = true }
+# config.json and the safetensors header (already used by the engine).
+serde_json = "1"
+# SHA-256 of model files: pure Rust (with SHA-NI where the processor has
+# it), no C toolchain.
+sha2 = { version = "0.10", optional = true }
+# Hugging Face's tokenizers, without their C/C++ parts: no Oniguruma
+# (fancy-regex, pure Rust, instead) and no C++ suffix arrays (esaxx-rs
+# without its `cpp` feature, which only training uses).
+tokenizers = { version = "0.23", optional = true, default-features = false, features = [
+  "fancy-regex",
+] }
+
+[[example]]
+name = "embed_bench"
+required-features = ["runtime"]
+
+[[test]]
+name = "parity"
+required-features = ["runtime"]
+
+[[test]]
+name = "tiny"
+required-features = ["runtime"]
+
+[lints]
+workspace = true

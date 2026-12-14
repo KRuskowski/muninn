@@ -10,9 +10,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use muninn::{
-  AnalyzerConfig, CollectionStats, Document, Error, FieldKind, FieldSpec,
-  Filter, Fusion, Id, IdFilter, IndexKind, Metric, Quantization, Query, Result,
-  Schema, SearchHit, StemmerChoice, VectorField,
+  AnalyzerConfig, CollectionStats, Document, Embedding, Error, FieldKind,
+  FieldSpec, Filter, Fusion, Id, IdFilter, IndexKind, Metric, Quantization,
+  Query, Result, Schema, SearchHit, StemmerChoice, VectorField,
 };
 use rayon::prelude::*;
 use serde::de::{self, Deserializer, Visitor};
@@ -335,10 +335,30 @@ pub fn schema_from_json(v: &Value) -> Result<Schema> {
   check_keys(
     "schema",
     o,
-    &["vector", "text_fields", "analyzer", "filterable"],
+    &[
+      "vector",
+      "text_fields",
+      "analyzer",
+      "filterable",
+      "embedding",
+    ],
   )?;
+  // A known embedding model fixes the vector field's dimension: it may
+  // be left out, and so may the whole field (cosine, HNSW).
+  let known = o
+    .get("embedding")
+    .and_then(|e| e.get("model"))
+    .and_then(Value::as_str)
+    .and_then(muninn::embed::known_model);
   let vector = match o.get("vector") {
-    None | Some(Value::Null) => None,
+    None | Some(Value::Null) => {
+      known.map(|m| VectorField::hnsw(m.dim, Metric::Cosine))
+    }
+    Some(Value::Object(f)) if !f.contains_key("dim") && known.is_some() => {
+      let mut f = f.clone();
+      f.insert("dim".into(), known.map(|m| m.dim).into());
+      Some(parse_vector_field(&Value::Object(f))?)
+    }
     Some(f) => Some(parse_vector_field(f)?),
   };
   let text_fields: Vec<String> = match o.get("text_fields") {
@@ -367,9 +387,12 @@ pub fn schema_from_json(v: &Value) -> Result<Schema> {
     Some(v) => Schema::vector(v),
     None => Schema::text(Vec::<String>::new()),
   }
-  .text_fields(text_fields)
+  .text_fields(text_fields.clone())
   .analyzer(analyzer);
   s.filterable = filterable;
+  if let Some(e) = o.get("embedding").filter(|e| !e.is_null()) {
+    s.embedding = Some(Embedding::from_json(e, &text_fields)?);
+  }
   s.validate()?;
   Ok(s)
 }
@@ -402,7 +425,7 @@ pub fn schema_to_json(s: &Schema) -> Value {
     StemmerChoice::Custom(name) => name.clone(),
     _ => "unsupported".to_string(),
   };
-  json!({
+  let mut out = json!({
     "vector": vector,
     "text_fields": s.text_fields,
     "analyzer": {
@@ -414,7 +437,16 @@ pub fn schema_to_json(s: &Schema) -> Value {
     "filterable": s.filterable.iter().map(|f| json!({
       "name": f.name, "kind": kind_name(f.kind)
     })).collect::<Vec<_>>(),
-  })
+  });
+  // Only collections with a model show the key.
+  if let Some(e) = &s.embedding {
+    let mut e = e.clone();
+    if e.fields.is_empty() {
+      e.fields = s.text_fields.clone();
+    }
+    out["embedding"] = e.to_json();
+  }
+  out
 }
 
 /// The JSON form of collection statistics.
@@ -904,6 +936,11 @@ pub struct SearchRequest {
   pub vector: Option<Vec<f32>>,
   /// Query text.
   pub text: Option<String>,
+  /// How `text` is searched without a vector: `"keyword"` (BM25, the
+  /// default), `"semantic"` (by meaning: the text's embedding) or
+  /// `"hybrid"` (both, fused); the last two need a collection with an
+  /// embedding model.
+  pub mode: Option<String>,
   /// Number of results, 1 to [`MAX_K`]; default 10.
   pub k: Option<usize>,
   /// HNSW candidate-list size.
@@ -995,12 +1032,35 @@ impl SearchRequest {
     if !(1..=MAX_K).contains(&k) {
       return Err(invalid(format!("k must be between 1 and {MAX_K}, got {k}")));
     }
-    let mut q = match (self.vector, self.text) {
-      (Some(v), Some(t)) => Query::hybrid(v, t),
-      (Some(v), None) => Query::vector(v),
-      (None, Some(t)) => Query::text(t),
-      (None, None) => {
+    let mode = match self.mode.as_deref() {
+      None => None,
+      Some(m @ ("keyword" | "semantic" | "hybrid")) => Some(m),
+      Some(m) => {
+        return Err(invalid(format!(
+          "mode must be \"keyword\", \"semantic\" or \"hybrid\", got {m:?}"
+        )));
+      }
+    };
+    let mut q = match (self.vector, self.text, mode) {
+      (Some(v), Some(t), None | Some("hybrid")) => Query::hybrid(v, t),
+      (Some(v), None, None) => Query::vector(v),
+      (None, Some(t), None | Some("keyword")) => Query::text(t),
+      (None, Some(t), Some("semantic")) => Query::semantic(t),
+      (None, Some(t), Some("hybrid")) => Query::hybrid_text(t),
+      (None, None, _) => {
         return Err(invalid("a search needs \"vector\", \"text\" or both"));
+      }
+      (_, None, Some(_)) => {
+        return Err(invalid("mode needs \"text\""));
+      }
+      (Some(_), Some(_), Some(m)) => {
+        return Err(invalid(format!(
+          "mode {m:?} searches the text alone: leave out \"vector\" (a \
+           search with both is hybrid)"
+        )));
+      }
+      (None, Some(_), Some(m)) => {
+        unreachable!("mode {m:?} was checked above")
       }
     };
     q = q.k(k).with_payload(self.with_payload);

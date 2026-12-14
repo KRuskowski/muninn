@@ -69,7 +69,9 @@ impl Fusion {
   }
 }
 
-/// A search request: vector, text, or both (hybrid).
+/// A search request: by vector, by keywords, by the meaning of text (in
+/// a collection with an embedding model), or by a vector and keywords
+/// at once (hybrid).
 ///
 /// ```
 /// use muninn::{Filter, Fusion, Query};
@@ -83,6 +85,8 @@ impl Fusion {
 #[derive(Clone, Debug)]
 pub struct Query {
   pub(crate) vector: Option<Vec<f32>>,
+  /// Text whose embedding is the vector (with the query prefix).
+  pub(crate) embed: Option<String>,
   pub(crate) text: Option<String>,
   pub(crate) text_fields: Option<Vec<String>>,
   /// Per-field multipliers of the BM25 score.
@@ -101,6 +105,7 @@ impl Query {
   fn new(vector: Option<Vec<f32>>, text: Option<String>) -> Self {
     Self {
       vector,
+      embed: None,
       text,
       text_fields: None,
       boosts: Vec::new(),
@@ -130,6 +135,27 @@ impl Query {
   /// Both, fused (see [`Fusion`]).
   pub fn hybrid(v: impl Into<Vec<f32>>, q: impl Into<String>) -> Self {
     Self::new(Some(v.into()), Some(q.into()))
+  }
+
+  /// Documents whose meaning is closest to `q`: a vector search with the
+  /// embedding of `q` (the model's query prefix put in front), in a
+  /// collection with an embedding model ([`crate::Embedding`]). Fails
+  /// with `InvalidArgument` in other collections.
+  pub fn semantic(q: impl Into<String>) -> Self {
+    let mut s = Self::new(None, None);
+    s.embed = Some(q.into());
+    s
+  }
+
+  /// Keywords and meaning at once from one string: a hybrid query whose
+  /// text side searches the words of `q` (BM25) and whose vector side is
+  /// the embedding of `q`, as [`Query::semantic`]. The usual way to
+  /// search a collection with an embedding model.
+  pub fn hybrid_text(q: impl Into<String>) -> Self {
+    let q = q.into();
+    let mut s = Self::new(None, Some(q.clone()));
+    s.embed = Some(q);
+    s
   }
 
   /// Number of results (default 10).
@@ -234,7 +260,7 @@ impl Query {
 
   /// Candidates per side for a hybrid query.
   pub(crate) fn side_k(&self) -> usize {
-    if self.vector.is_some() && self.text.is_some() {
+    if (self.vector.is_some() || self.embed.is_some()) && self.text.is_some() {
       match self.candidates {
         0 => Query::hybrid_candidates(self.k),
         n => n.max(self.k),

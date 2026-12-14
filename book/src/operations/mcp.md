@@ -5,7 +5,7 @@ AI agents such as Claude Code, Claude Desktop and other assistants can search an
 - **On the agent's machine**: the agent starts `muninn mcp`, which opens a data directory directly (no server needed) or forwards to a running server. This is the simplest setup for one person.
 - **In the server**: `muninn serve --mcp` adds the endpoint `/mcp`, which agents reach over HTTP(S) with an API key or by signing in with your identity provider. Everything that protects the HTTP API protects it too: HTTPS, API keys, single sign-on, roles, host name checks, request limits and the audit log. An agent can do exactly what its key or its user may do.
 
-Agents never turn text into vectors through muninn: `search_vector` takes a vector the agent already has. Keyword search, filters and searches for documents similar to a stored one need no vectors from the agent.
+Agents search by meaning with text alone: in a collection with an [embedding model](../concepts/embeddings.md), `search_text` turns the query into a vector inside muninn and finds documents that mean the same thing even when they use other words, and documents the agent writes get their vectors from their text. Agents never need to produce vectors themselves; `search_vector` is there for those that have them.
 
 ## What an agent can do
 
@@ -13,13 +13,13 @@ The server offers tools; the agent decides when to call them.
 
 | tool | role needed | what it does |
 |---|---|---|
-| `list_collections` | `read` | the collections the caller may read, with their text fields, vector dimension, filterable fields and number of documents |
-| `search_text` | `read` | keyword search (BM25) over the text fields, with an optional filter, a choice of fields and per-field weights |
+| `list_collections` | `read` | the collections the caller may read, with their text fields, vector dimension, embedding model (`semantic_search`), filterable fields and number of documents |
+| `search_text` | `read` | search with a text query: by meaning and keywords together in a collection with an embedding model (`mode` `hybrid`, the default there; `semantic` for meaning only, `keyword` for words only), by keywords (BM25) elsewhere; with an optional filter, a choice of fields and per-field weights |
 | `search_vector` | `read` | the documents nearest to a vector, with an optional filter |
 | `find_similar` | `read` | the documents most similar to a stored document (by its vector) |
 | `get_documents` | `read` | documents by id: text fields and payload, and the vector if asked |
 | `scan_documents` | `read` | all documents, or those matching a filter, page by page |
-| `upsert_documents` | `write` | adds documents, or replaces those with the same id; all of one call or none |
+| `upsert_documents` | `write` | adds documents, or replaces those with the same id; all of one call or none (in a collection with an embedding model, text is enough: muninn makes the vectors) |
 | `delete_documents` | `write` | deletes documents by id |
 
 Results are short JSON: search hits carry the id, the score and the payload, and every result says how long it took. When a call cannot be done (an unknown collection, a filter with a mistake, a collection the caller may not use), the agent gets the reason as the tool's result, so it can correct itself.
@@ -43,6 +43,8 @@ claude mcp add --transport stdio muninn -- muninn mcp --data /path/to/data --rea
 ```
 
 A read-only `muninn mcp` does not get in the way of the program that keeps the data up to date: an indexer (or a server) can open the same directory for writing while any number of agent sessions read it, and each request an agent makes sees what was written up to then. Nothing needs to be restarted or reopened. With `--block-writers` it keeps writers out instead, for as long as it runs, and shows the database as it was when it started.
+
+For collections with an embedding model, `muninn mcp --data` reads the model from the models directory (`--models DIR` or `MUNINN_MODELS`, default `~/.local/share/muninn/models` on Linux); fetch it once with `muninn model fetch bge-small-en-v1.5`. Without it the agent still has keyword search, and `search_text` by meaning explains what is missing.
 
 ### Through a running server
 

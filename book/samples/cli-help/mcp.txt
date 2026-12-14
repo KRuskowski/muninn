@@ -66,5 +66,15 @@ Options:
           
           [default: warn]
 
+      --models <DIR>
+          Directory holding the embedding models that collections use, one subdirectory per model (default: muninn/models in the user's data directory, e.g. ~/.local/share/muninn/models)
+          
+          [env: MUNINN_MODELS=]
+
+      --embed-threads <N>
+          Threads that compute embeddings (default: half the processors, at most 8)
+          
+          [default: 0]
+
   -h, --help
           Print help (see a summary with '-h')

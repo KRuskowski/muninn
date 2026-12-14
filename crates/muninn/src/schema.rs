@@ -1,12 +1,17 @@
 //! Collection schemas and their stored (JSON) form.
 
 use muninn_core::{Error, Metric, Result};
+use muninn_embed::Pooling;
 use muninn_text::{AnalyzerConfig, StemmerChoice};
 use muninn_vector::Quantization;
 use serde_json::{Value, json};
 
-/// Version of the schema JSON stored in every manifest.
-const SCHEMA_FORMAT: u64 = 1;
+/// Version of the schema JSON stored in every manifest: 1 for schemas
+/// without an embedding model (readable by every 1.x release), 2 for
+/// those with one ([`Schema::embedding`], from 1.3).
+const SCHEMA_FORMAT: u64 = 2;
+/// The format of schemas without an embedding model.
+const SCHEMA_FORMAT_V1: u64 = 1;
 
 /// What a collection stores and how it is indexed. Fixed at creation.
 ///
@@ -30,6 +35,9 @@ pub struct Schema {
   /// path into the payload (`"meta.lang"`); arrays along the path are
   /// flattened, so fields can hold several values.
   pub filterable: Vec<FieldSpec>,
+  /// The model that turns the documents' text into their vectors, if the
+  /// collection embeds text itself (see [`Embedding`]).
+  pub embedding: Option<Embedding>,
 }
 
 impl Schema {
@@ -40,6 +48,7 @@ impl Schema {
       text_fields: Vec::new(),
       analyzer: AnalyzerConfig::default(),
       filterable: Vec::new(),
+      embedding: None,
     }
   }
 
@@ -50,6 +59,7 @@ impl Schema {
       text_fields: fields.into_iter().map(Into::into).collect(),
       analyzer: AnalyzerConfig::default(),
       filterable: Vec::new(),
+      embedding: None,
     }
   }
 
@@ -71,6 +81,14 @@ impl Schema {
   /// Declares a filterable payload field.
   pub fn filterable(mut self, field: FieldSpec) -> Self {
     self.filterable.push(field);
+    self
+  }
+
+  /// Sets the embedding model: documents written without a vector get
+  /// one from their text, and searches can take text alone (see
+  /// [`Embedding`]).
+  pub fn embedding(mut self, e: Embedding) -> Self {
+    self.embedding = Some(e);
     self
   }
 
@@ -152,6 +170,73 @@ impl Schema {
       )));
     }
     muninn_text::Analyzer::new(self.analyzer.clone())?;
+    if let Some(e) = &self.embedding {
+      self.validate_embedding(e)?;
+    }
+    Ok(())
+  }
+
+  fn validate_embedding(&self, e: &Embedding) -> Result<()> {
+    let bad = |m: String| Err(Error::invalid(format!("embedding: {m}")));
+    let Some(v) = &self.vector else {
+      return bad("an embedding model needs a vector field".into());
+    };
+    check_model_name(&e.model)?;
+    if self.text_fields.is_empty() {
+      return bad(
+        "needs at least one text field to embed (the schema has none)".into(),
+      );
+    }
+    for (i, f) in e.fields.iter().enumerate() {
+      if self.text_field(f).is_none() {
+        return bad(format!("{f:?} is not a text field of the schema"));
+      }
+      if e.fields[..i].contains(f) {
+        return bad(format!("field {f:?} is listed twice"));
+      }
+    }
+    if !(2..=MAX_TOKENS).contains(&e.max_tokens) {
+      return bad(format!(
+        "max_tokens must be in 2..={MAX_TOKENS}, got {}",
+        e.max_tokens
+      ));
+    }
+    if !(e.weights_sha256.is_empty() || is_sha256(&e.weights_sha256)) {
+      return bad(
+        "weights_sha256 must be 64 lowercase hexadecimal digits".into(),
+      );
+    }
+    if let Some(m) = muninn_embed::known_model(&e.model) {
+      if m.dim != v.dim {
+        return bad(format!(
+          "model {} makes vectors of {} dimensions, the vector field has {}",
+          m.name, m.dim, v.dim
+        ));
+      }
+      if !e.weights_sha256.is_empty() && e.weights_sha256 != m.weights().sha256
+      {
+        return bad(format!(
+          "weights_sha256 {} is not that of {} ({})",
+          e.weights_sha256,
+          m.name,
+          m.weights().sha256
+        ));
+      }
+      if e.max_tokens > m.max_tokens.max(512) {
+        return bad(format!(
+          "max_tokens {} is more than {} can read ({})",
+          e.max_tokens, m.name, m.max_tokens
+        ));
+      }
+    }
+    for (what, p) in [
+      ("query_prefix", &e.query_prefix),
+      ("document_prefix", &e.document_prefix),
+    ] {
+      if p.len() > 4096 {
+        return bad(format!("{what} is longer than 4096 bytes"));
+      }
+    }
     Ok(())
   }
 
@@ -174,7 +259,9 @@ impl Schema {
   /// `metric` is `l2`, `dot` or `cosine`; `index.kind` is `hnsw` or
   /// `flat`; `quantization` is `none`, `sq8` or `binary`; `stemmer` is
   /// `none` or `porter_english`; a filterable `kind` is `keyword`,
-  /// `integer`, `float` or `bool`. [`Schema::from_json`] reads it back.
+  /// `integer`, `float` or `bool`. A schema with an embedding model has
+  /// format 2 and an `embedding` object (see [`Embedding::to_json`]).
+  /// [`Schema::from_json`] reads it back.
   pub fn to_json(&self) -> Value {
     let vector = self.vector.as_ref().map(|v| {
       let index = match v.index {
@@ -198,8 +285,12 @@ impl Schema {
       // Rejected by validate().
       _ => "unsupported",
     };
-    json!({
-      "format": SCHEMA_FORMAT,
+    let mut out = json!({
+      "format": if self.embedding.is_some() {
+        SCHEMA_FORMAT
+      } else {
+        SCHEMA_FORMAT_V1
+      },
       "vector": vector,
       "text_fields": self.text_fields,
       "analyzer": {
@@ -211,7 +302,17 @@ impl Schema {
       "filterable": self.filterable.iter().map(|f| json!({
         "name": f.name, "kind": f.kind.name()
       })).collect::<Vec<_>>(),
-    })
+    });
+    // Only schemas with a model have the key (and format 2), so other
+    // collections stay readable by releases before 1.3.
+    if let Some(e) = &self.embedding {
+      let mut e = e.clone();
+      if e.fields.is_empty() {
+        e.fields = self.text_fields.clone();
+      }
+      out["embedding"] = e.to_json();
+    }
+    out
   }
 
   /// Parses the JSON form written by [`Schema::to_json`] and validates
@@ -219,7 +320,8 @@ impl Schema {
   /// `vector` (none), `text_fields` and `filterable` (empty), `analyzer`
   /// and each of its settings ([`AnalyzerConfig::default`]),
   /// `vector.index` (HNSW with `m = 16`, `ef_construction = 200`) and
-  /// `vector.quantization` (`none`). Unknown keys are refused, so a typo
+  /// `vector.quantization` (`none`), `embedding` (none; see
+  /// [`Embedding::from_json`]). Unknown keys are refused, so a typo
   /// does not silently fall back to a default. Errors are
   /// [`Error::InvalidArgument`] naming the offending key.
   pub fn from_json(v: &Value) -> Result<Self> {
@@ -227,14 +329,29 @@ impl Schema {
     known(
       o,
       "schema",
-      &["format", "vector", "text_fields", "analyzer", "filterable"],
+      &[
+        "format",
+        "vector",
+        "text_fields",
+        "analyzer",
+        "filterable",
+        "embedding",
+      ],
     )?;
-    match o.get("format") {
+    let has_embedding = !matches!(o.get("embedding"), None | Some(Value::Null));
+    match o.get("format").map(Value::as_u64) {
       None => {}
-      Some(f) if f.as_u64() == Some(SCHEMA_FORMAT) => {}
-      Some(f) => {
+      Some(Some(SCHEMA_FORMAT_V1)) if !has_embedding => {}
+      Some(Some(SCHEMA_FORMAT)) if has_embedding => {}
+      Some(_) => {
+        let want = if has_embedding {
+          SCHEMA_FORMAT
+        } else {
+          SCHEMA_FORMAT_V1
+        };
         return Err(Error::invalid(format!(
-          "schema.format {f} is not supported (expected {SCHEMA_FORMAT})"
+          "schema.format {} is not supported (expected {want})",
+          o["format"]
         )));
       }
     }
@@ -274,11 +391,16 @@ impl Schema {
         return Err(Error::invalid("schema.filterable must be an array"));
       }
     };
+    let embedding = match o.get("embedding") {
+      None | Some(Value::Null) => None,
+      Some(e) => Some(Embedding::parse(e, &text_fields)?),
+    };
     let s = Schema {
       vector,
       text_fields,
       analyzer,
       filterable,
+      embedding,
     };
     s.validate()?;
     Ok(s)
@@ -295,13 +417,23 @@ impl Schema {
         SCHEMA_FORMAT as u32,
       ));
     }
-    if format != Some(SCHEMA_FORMAT) {
+    if format != Some(SCHEMA_FORMAT) && format != Some(SCHEMA_FORMAT_V1) {
       return Err(Error::corrupt("schema: bad format version"));
     }
-    Self::from_json(v).map_err(|e| match e {
+    let s = Self::from_json(v).map_err(|e| match e {
       Error::InvalidArgument(m) => Error::corrupt(format!("stored {m}")),
       e => e,
-    })
+    })?;
+    if s
+      .embedding
+      .as_ref()
+      .is_some_and(|e| e.weights_sha256.is_empty())
+    {
+      return Err(Error::corrupt(
+        "stored schema: embedding without weights_sha256",
+      ));
+    }
+    Ok(s)
   }
 }
 
@@ -502,6 +634,333 @@ fn parse_quant(s: &str) -> Option<Quantization> {
     "binary" => Some(Quantization::Binary),
     _ => None,
   }
+}
+
+/// The longest `max_tokens` an embedding may set.
+const MAX_TOKENS: usize = 8192;
+
+fn is_sha256(s: &str) -> bool {
+  s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Model names are directory names under the models directory.
+fn check_model_name(name: &str) -> Result<()> {
+  let ok = !name.is_empty()
+    && name.len() <= 255
+    && name != "."
+    && name != ".."
+    && !name.contains(['/', '\\', ':', '\0']);
+  if !ok {
+    return Err(Error::invalid(format!(
+      "embedding: model name {name:?} must be 1 to 255 bytes, a directory \
+       name under the models directory (no '/', '\\', ':')"
+    )));
+  }
+  Ok(())
+}
+
+/// The embedding model of a collection: documents written without a
+/// vector get one computed from their text, and searches can take text
+/// alone ([`crate::Query::semantic`], [`crate::Query::hybrid_text`]).
+///
+/// The model is a directory named [`Embedding::model`] under the models
+/// directory ([`crate::Options::models_dir`]), in the Hugging Face layout
+/// (`config.json`, `tokenizer.json`, `model.safetensors`). A collection
+/// records the SHA-256 of the weights it was created with and refuses to
+/// embed with any other file, so its vectors always come from one model.
+/// Vectors given with a document are stored as they are.
+///
+/// Embedding needs the `embed` feature of this crate (the `muninn`
+/// server, its Docker image and the Python package have it). Without it
+/// such a collection still opens and serves searches by vector and
+/// keywords; writes must then carry their vectors.
+///
+/// ```
+/// use muninn::{Embedding, Metric, Schema, VectorField};
+/// let schema = Schema::vector(VectorField::hnsw(384, Metric::Cosine))
+///   .text_fields(["title", "body"])
+///   .embedding(Embedding::known("bge-small-en-v1.5")?.fields(["body"]));
+/// # schema.validate()?;
+/// # Ok::<(), muninn::Error>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Embedding {
+  /// The model's name: a known model ([`crate::embed::known_models`]) or
+  /// the name of a directory under the models directory.
+  pub model: String,
+  /// SHA-256 of the model's `model.safetensors`, lowercase hex. Known
+  /// models bring theirs; for other models it is empty until the
+  /// collection is created, which reads it from the file.
+  pub weights_sha256: String,
+  /// The text fields whose text is embedded, joined by a line break in
+  /// this order (fields a document leaves out are skipped). Empty means
+  /// all text fields of the schema (the stored schema lists them).
+  pub fields: Vec<String>,
+  /// How the model's token vectors become one vector.
+  pub pooling: Pooling,
+  /// Scale vectors to length 1.
+  pub normalize: bool,
+  /// Tokens per text; longer texts are cut at the end.
+  pub max_tokens: usize,
+  /// Put in front of search queries before they are embedded.
+  pub query_prefix: String,
+  /// Put in front of each document's text before it is embedded.
+  pub document_prefix: String,
+}
+
+impl Embedding {
+  /// A known model (see [`crate::embed::known_models`]) with the settings
+  /// its authors prescribe, embedding every text field. Fails with
+  /// `InvalidArgument` for a name muninn does not know; use
+  /// [`Embedding::custom`] for other models.
+  pub fn known(name: &str) -> Result<Embedding> {
+    let m = muninn_embed::known_model(name).ok_or_else(|| {
+      Error::invalid(format!(
+        "embedding: no known model is called {name:?} (known: {}); give \
+         the pooling of another model to use it",
+        known_names()
+      ))
+    })?;
+    Ok(Embedding {
+      model: m.name.to_string(),
+      weights_sha256: m.weights().sha256.to_string(),
+      fields: Vec::new(),
+      pooling: m.pooling,
+      normalize: m.normalize,
+      max_tokens: m.max_tokens,
+      query_prefix: m.query_prefix.to_string(),
+      document_prefix: m.document_prefix.to_string(),
+    })
+  }
+
+  /// Any other BERT-family model, in directory `name` under the models
+  /// directory, pooled with `pooling`: vectors normalised, 512 tokens, no
+  /// prefixes, unless set. The weights' hash is read from the model when
+  /// the collection is created.
+  pub fn custom(name: impl Into<String>, pooling: Pooling) -> Embedding {
+    Embedding {
+      model: name.into(),
+      weights_sha256: String::new(),
+      fields: Vec::new(),
+      pooling,
+      normalize: true,
+      max_tokens: 512,
+      query_prefix: String::new(),
+      document_prefix: String::new(),
+    }
+  }
+
+  /// Sets the text fields to embed.
+  pub fn fields<S: Into<String>>(
+    mut self,
+    fields: impl IntoIterator<Item = S>,
+  ) -> Self {
+    self.fields = fields.into_iter().map(Into::into).collect();
+    self
+  }
+
+  /// Sets the expected SHA-256 of `model.safetensors`.
+  pub fn weights_sha256(mut self, hex: impl Into<String>) -> Self {
+    self.weights_sha256 = hex.into();
+    self
+  }
+
+  /// Sets whether vectors are normalised.
+  pub fn normalize(mut self, on: bool) -> Self {
+    self.normalize = on;
+    self
+  }
+
+  /// Sets the tokens per text.
+  pub fn max_tokens(mut self, n: usize) -> Self {
+    self.max_tokens = n;
+    self
+  }
+
+  /// Sets the prefix of search queries.
+  pub fn query_prefix(mut self, p: impl Into<String>) -> Self {
+    self.query_prefix = p.into();
+    self
+  }
+
+  /// Sets the prefix of documents.
+  pub fn document_prefix(mut self, p: impl Into<String>) -> Self {
+    self.document_prefix = p.into();
+    self
+  }
+
+  /// How to run the model.
+  pub fn settings(&self) -> muninn_embed::ModelSettings {
+    muninn_embed::ModelSettings::new(self.pooling)
+      .normalize(self.normalize)
+      .max_tokens(self.max_tokens)
+      .query_prefix(self.query_prefix.clone())
+      .document_prefix(self.document_prefix.clone())
+  }
+
+  /// The text of `doc` this model embeds: its [`Embedding::fields`]
+  /// (empty: `text_fields`) joined by line breaks, with the document
+  /// prefix in front. `None` if the document has none of the fields.
+  pub(crate) fn document_text(
+    &self,
+    doc: &crate::Document,
+    text_fields: &[String],
+  ) -> Option<String> {
+    let fields = if self.fields.is_empty() {
+      text_fields
+    } else {
+      &self.fields
+    };
+    let mut out = self.document_prefix.clone();
+    let mut any = false;
+    for f in fields {
+      if let Some(t) = doc.text.get(f) {
+        if any {
+          out.push('\n');
+        }
+        out.push_str(t);
+        any = true;
+      }
+    }
+    any.then_some(out)
+  }
+
+  /// The JSON form, every setting spelled out:
+  ///
+  /// ```json
+  /// {"model": "bge-small-en-v1.5", "weights_sha256": "3c9f...",
+  ///  "fields": ["body"], "pooling": "cls", "normalize": true,
+  ///  "max_tokens": 512,
+  ///  "query_prefix": "Represent this sentence for searching relevant passages: ",
+  ///  "document_prefix": ""}
+  /// ```
+  pub fn to_json(&self) -> Value {
+    json!({
+      "model": self.model,
+      "weights_sha256": self.weights_sha256,
+      "fields": self.fields,
+      "pooling": self.pooling.name(),
+      "normalize": self.normalize,
+      "max_tokens": self.max_tokens,
+      "query_prefix": self.query_prefix,
+      "document_prefix": self.document_prefix,
+    })
+  }
+
+  /// Parses the JSON form of [`Embedding::to_json`]. Only `model` is
+  /// needed for a known model: every other key takes the model's value
+  /// (`fields`: all text fields). Another model needs `pooling` (`cls`
+  /// or `mean`); `normalize` defaults to true, `max_tokens` to 512, the
+  /// prefixes to none, `weights_sha256` to the hash of the file when the
+  /// collection is created. `text_fields` are the schema's, the default
+  /// of `fields`. Unknown keys are refused.
+  pub fn from_json(v: &Value, text_fields: &[String]) -> Result<Embedding> {
+    Embedding::parse(v, text_fields)
+  }
+
+  fn parse(v: &Value, text_fields: &[String]) -> Result<Embedding> {
+    let at = "schema.embedding";
+    let o = object(v, at)?;
+    known(
+      o,
+      at,
+      &[
+        "model",
+        "weights_sha256",
+        "fields",
+        "pooling",
+        "normalize",
+        "max_tokens",
+        "query_prefix",
+        "document_prefix",
+      ],
+    )?;
+    let model = string(o.get("model"), "schema.embedding.model")?;
+    let pooling = match o.get("pooling") {
+      None | Some(Value::Null) => None,
+      p => {
+        let p = string(p, "schema.embedding.pooling")?;
+        Some(Pooling::parse(p).ok_or_else(|| {
+          Error::invalid(format!(
+            "schema.embedding.pooling {p:?} is not one of cls, mean"
+          ))
+        })?)
+      }
+    };
+    let mut e = match (muninn_embed::known_model(model), pooling) {
+      (Some(_), _) => {
+        let mut e = Embedding::known(model)?;
+        if let Some(p) = pooling {
+          e.pooling = p;
+        }
+        e
+      }
+      (None, Some(p)) => Embedding::custom(model, p),
+      (None, None) => {
+        check_model_name(model)?;
+        return Err(Error::invalid(format!(
+          "schema.embedding: {model:?} is not a known model ({}); for \
+           another model, give its pooling (\"cls\" or \"mean\", see its \
+           model card)",
+          known_names()
+        )));
+      }
+    };
+    let text = |k: &str| -> Result<Option<String>> {
+      match o.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        v => Ok(Some(string(v, &format!("{at}.{k}"))?.to_string())),
+      }
+    };
+    if let Some(h) = text("weights_sha256")? {
+      e.weights_sha256 = h;
+    }
+    if let Some(p) = text("query_prefix")? {
+      e.query_prefix = p;
+    }
+    if let Some(p) = text("document_prefix")? {
+      e.document_prefix = p;
+    }
+    match o.get("normalize") {
+      None | Some(Value::Null) => {}
+      Some(b) => {
+        e.normalize = b.as_bool().ok_or_else(|| {
+          Error::invalid(format!("{at}.normalize must be true or false"))
+        })?;
+      }
+    }
+    match o.get("max_tokens") {
+      None | Some(Value::Null) => {}
+      n => e.max_tokens = usize_of(n, "schema.embedding.max_tokens")?,
+    }
+    e.fields = match o.get("fields") {
+      None | Some(Value::Null) => text_fields.to_vec(),
+      Some(Value::Array(a)) => a
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+          f.as_str().map(String::from).ok_or_else(|| {
+            Error::invalid(format!("{at}.fields[{i}] must be a string"))
+          })
+        })
+        .collect::<Result<Vec<_>>>()?,
+      Some(_) => {
+        return Err(Error::invalid(format!(
+          "{at}.fields must be an array of strings"
+        )));
+      }
+    };
+    Ok(e)
+  }
+}
+
+fn known_names() -> String {
+  muninn_embed::known_models()
+    .iter()
+    .map(|m| m.name)
+    .collect::<Vec<_>>()
+    .join(", ")
 }
 
 /// The vector field of a schema.

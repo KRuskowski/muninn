@@ -17,6 +17,7 @@
 mod collection;
 mod convert;
 mod database;
+mod embed;
 mod errors;
 
 use pyo3::prelude::*;
@@ -30,6 +31,10 @@ fn muninn_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
   m.add_class::<collection::Scan>()?;
   m.add_function(wrap_pyfunction!(collection::fuse, m)?)?;
   m.add_function(wrap_pyfunction!(collection::hybrid_candidates, m)?)?;
+  m.add_class::<embed::Embedder>()?;
+  m.add_function(wrap_pyfunction!(embed::known_models_list, m)?)?;
+  m.add_function(wrap_pyfunction!(embed::default_models_dir, m)?)?;
+  m.add_function(wrap_pyfunction!(embed::write_tiny_model, m)?)?;
   m.add("__version__", env!("CARGO_PKG_VERSION"))?;
   Ok(())
 }

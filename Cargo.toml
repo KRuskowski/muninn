@@ -17,6 +17,9 @@ muninn-vector = { path = "crates/muninn-vector", version = "1.2.0" }
 muninn-text = { path = "crates/muninn-text", version = "1.2.0" }
 muninn-store = { path = "crates/muninn-store", version = "1.2.0" }
 muninn-filter = { path = "crates/muninn-filter", version = "1.2.0" }
+# Without its `runtime` feature: only the table of known models. Crates
+# that run models enable it (muninn-db's `embed` feature).
+muninn-embed = { path = "crates/muninn-embed", version = "1.2.0", default-features = false }
 # Published as `muninn-db` (the name `muninn` is taken on crates.io); the
 # library is still imported as `muninn`.
 muninn = { path = "crates/muninn", version = "1.2.0", package = "muninn-db" }

@@ -36,6 +36,7 @@ The other crates are the building blocks `muninn-db` is made of. `muninn-db` re-
 | [`muninn-text`](https://crates.io/crates/muninn-text) | full-text search: analysis, inverted index, BM25 |
 | [`muninn-filter`](https://crates.io/crates/muninn-filter) | the payload filter language and payload indexes |
 | [`muninn-store`](https://crates.io/crates/muninn-store) | durable storage: write-ahead log, memory-mapped files, id map, manifest |
+| [`muninn-embed`](https://crates.io/crates/muninn-embed) | text embedding models (BERT family) that turn text into vectors |
 
 All muninn crates share one version number; use the same version of each.
 

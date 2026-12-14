@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Union
 
 if TYPE_CHECKING:
@@ -68,6 +69,12 @@ class Options:
       much memory must be free; if not, opening raises
       `ResourceLimitError` naming the size needed. Only
       caching changes: writes go to disk exactly as without it.
+    models_dir: Where collections with an embedding model find it, one
+      directory per model (default: the MUNINN_MODELS environment
+      variable, else muninn/models in the user's data directory; see
+      `muninn_db.models_dir()`).
+    embed_threads: Threads that compute embeddings (default 0: half the
+      processors, at most 8). Results do not depend on it.
   """
 
   durability: Optional[str] = None
@@ -86,6 +93,8 @@ class Options:
   beside_writer: Optional[bool] = None
   preload: Optional[bool] = None
   lock_memory: Optional[bool] = None
+  models_dir: Optional[Union[str, "os.PathLike[str]"]] = None
+  embed_threads: Optional[int] = None
 
   def to_dict(self) -> Dict[str, Any]:
     """The options that are set."""

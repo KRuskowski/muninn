@@ -436,6 +436,11 @@ fn the_newest_golden_directory_covers_every_layout() {
     );
   }
   has("tomb", "with deletes", &|f| n(f, "deleted") > 0);
+  has(
+    "manifest",
+    "with an embedding model (schema format 2)",
+    &|f| n(f, "schema_format") == 2,
+  );
   has("wal", "with records", &|f| n(f, "records") > 0);
   has("wal", "with combined write records (format 2)", &|f| {
     f["facts"]["record_formats"]
