@@ -730,8 +730,9 @@ impl TlsClientArgs {
 #[command(group(clap::ArgGroup::new("source").required(true)
   .args(["data", "url"])))]
 pub struct McpArgs {
-  /// Data directory to open directly; it must exist. No server may have
-  /// it open for writing; with --read-only, other readers may.
+  /// Data directory to open directly; it must exist. Without --read-only
+  /// it is opened for writing, so no other program may be writing it;
+  /// with --read-only, writers and other readers may have it open too.
   #[arg(long, value_name = "DIR")]
   pub data: Option<PathBuf>,
   /// Address of a running server to forward to instead, e.g.

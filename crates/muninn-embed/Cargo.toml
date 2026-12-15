@@ -1,6 +1,6 @@
 [package]
 name = "muninn-embed"
-description = "Text embedding models (BERT family) for the muninn database, in pure Rust."
+description = "Text embedding models (BERT family, ONNX Runtime) for the muninn database."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
