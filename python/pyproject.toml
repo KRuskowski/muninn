@@ -42,6 +42,11 @@ manifest-path = "../crates/muninn-python/Cargo.toml"
 module-name = "muninn_db._muninn"
 python-source = "."
 strip = true
+# The ONNX Runtime library the embedding models run on, staged into
+# muninn_db/onnxruntime/ by scripts/fetch-onnxruntime.py before the wheel
+# is built (git ignores it). Wheels built without it look for an
+# installed `onnxruntime` package or ORT_DYLIB_PATH instead.
+include = [{ path = "muninn_db/onnxruntime/*", format = "wheel" }]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

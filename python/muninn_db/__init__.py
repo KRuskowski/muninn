@@ -54,9 +54,20 @@ from .errors import (
   UnavailableError,
   UnsupportedError,
 )
-from .models import Embedder, embed, fetch_model, known_models, models_dir
+from . import _runtime
+from ._muninn import _set_onnxruntime_path
+from .models import (
+  Embedder,
+  embed,
+  fetch_model,
+  known_models,
+  models_dir,
+  onnxruntime_version,
+)
 from .options import Options, Rrf, Weighted
 from .schema import Analyzer, Embedding, Flat, Hnsw, Schema, VectorField
+
+_runtime.setup(_set_onnxruntime_path)
 
 __all__ = [
   "AlreadyExistsError",
@@ -93,4 +104,5 @@ __all__ = [
   "hybrid_candidates",
   "known_models",
   "models_dir",
+  "onnxruntime_version",
 ]

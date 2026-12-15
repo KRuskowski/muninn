@@ -3,10 +3,10 @@
 //! Models are downloaded only when asked (`model fetch`), from the
 //! Hugging Face revision pinned in muninn's table of known models
 //! (`muninn_embed::known_models`), over HTTPS with the system's CA
-//! certificates. Every file is checked against its published size and
-//! SHA-256 before it is put in place (written under a temporary name,
-//! then renamed), so a model directory never holds a file that does not
-//! match.
+//! certificates. Each file is streamed to disk under a temporary name
+//! while its SHA-256 is computed, checked against the published size and
+//! hash, and only then renamed into place, so a model directory never
+//! holds a file that does not match.
 
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use muninn::embed::{
   Embedder, KnownModel, ModelFile, ModelSettings, Pooling, known_model,
-  known_models, sha256_file, sha256_hex,
+  known_models, sha256_file,
 };
 use serde_json::{Value, json};
 
@@ -70,7 +70,11 @@ pub(crate) fn list(a: &ModelListArgs) -> CliResult {
           "license": m.license,
           "source": format!("https://huggingface.co/{}", m.repo),
           "revision": m.revision,
-          "weights_sha256": m.weights().sha256,
+          "sha256": {
+            "model": m.hashes().model,
+            "tokenizer": m.hashes().tokenizer,
+            "config": m.hashes().config,
+          },
           "present": present(m, &dir.join(m.name)),
         })
       })
@@ -105,18 +109,20 @@ pub(crate) fn list(a: &ModelListArgs) -> CliResult {
   Ok(())
 }
 
-/// `GET url`, following redirects; the body of the final 200 answer.
+/// `GET url`, following redirects, streaming the final 200 answer's
+/// body into `sink`.
 fn download(
   client: &HttpClient,
   url: &str,
-) -> std::result::Result<Vec<u8>, String> {
+  sink: &mut dyn Write,
+) -> std::result::Result<(), String> {
   let mut url = url.to_string();
   for _ in 0..=MAX_REDIRECTS {
     let r = client
-      .request("GET", &url, &[("Accept", "*/*")], None)
+      .request_to("GET", &url, &[("Accept", "*/*")], None, Some(&mut *sink))
       .map_err(|e| e.to_string())?;
     match r.status {
-      200 => return Ok(r.body),
+      200 => return Ok(()),
       301 | 302 | 303 | 307 | 308 => {
         let loc = r
           .header("location")
@@ -160,35 +166,81 @@ fn fetch_file(
     eprintln!("{}: downloading {} ({})", m.name, f.name, mib(f.size));
   }
   let url = m.url(f);
-  let body = download(client, &url)?;
-  if body.len() as u64 != f.size {
-    return Err(
-      format!(
-        "{url}: got {} bytes, expected {}; nothing was kept",
-        body.len(),
-        f.size
-      )
-      .into(),
-    );
-  }
-  let got = sha256_hex(&body);
-  if got != f.sha256 {
-    return Err(
-      format!(
-        "{url}: SHA-256 is {got}, expected {}; nothing was kept",
-        f.sha256
-      )
-      .into(),
-    );
-  }
   let tmp = dir.join(format!(".{}.part", f.name));
-  {
-    let mut out = std::fs::File::create(&tmp)?;
-    out.write_all(&body)?;
-    out.sync_all()?;
+  let result = (|| -> CliResult {
+    let mut out = Hashing::new(std::fs::File::create(&tmp)?);
+    download(client, &url, &mut out)?;
+    let (file, size, got) = out.finish()?;
+    file.sync_all()?;
+    drop(file);
+    if size != f.size {
+      return Err(
+        format!(
+          "{url}: got {size} bytes, expected {}; nothing was kept",
+          f.size
+        )
+        .into(),
+      );
+    }
+    if got != f.sha256 {
+      return Err(
+        format!(
+          "{url}: SHA-256 is {got}, expected {}; nothing was kept",
+          f.sha256
+        )
+        .into(),
+      );
+    }
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+  })();
+  if result.is_err() {
+    let _ = std::fs::remove_file(&tmp);
   }
-  std::fs::rename(&tmp, &path)?;
-  Ok(())
+  result
+}
+
+/// A writer that computes the SHA-256 and size of what it writes.
+struct Hashing<W: Write> {
+  inner: W,
+  hasher: ring::digest::Context,
+  size: u64,
+}
+
+impl<W: Write> Hashing<W> {
+  fn new(inner: W) -> Self {
+    Hashing {
+      inner,
+      hasher: ring::digest::Context::new(&ring::digest::SHA256),
+      size: 0,
+    }
+  }
+
+  /// The writer, the bytes written and their SHA-256 (lowercase hex).
+  fn finish(mut self) -> std::io::Result<(W, u64, String)> {
+    self.inner.flush()?;
+    let hex = self
+      .hasher
+      .finish()
+      .as_ref()
+      .iter()
+      .map(|b| format!("{b:02x}"))
+      .collect();
+    Ok((self.inner, self.size, hex))
+  }
+}
+
+impl<W: Write> Write for Hashing<W> {
+  fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+    let n = self.inner.write(buf)?;
+    self.hasher.update(&buf[..n]);
+    self.size += n as u64;
+    Ok(n)
+  }
+
+  fn flush(&mut self) -> std::io::Result<()> {
+    self.inner.flush()
+  }
 }
 
 /// `muninn model fetch`.
@@ -206,18 +258,14 @@ pub(crate) fn fetch(a: &ModelFetchArgs) -> CliResult {
   for f in m.files {
     fetch_file(&client, m, f, &dir, a.quiet)?;
   }
-  if let Ok(md) = std::fs::metadata(dir.join(muninn::embed::WEIGHTS_FILE)) {
-    // Make sure the files load (a model muninn can run).
-    Embedder::open_known(dir.parent().unwrap_or(&dir), m.name, 1)?;
-    if !a.quiet {
-      eprintln!(
-        "{}: ready in {} ({}, weights SHA-256 {})",
-        m.name,
-        dir.display(),
-        mib(md.len()),
-        m.weights().sha256
-      );
-    }
+  if !a.quiet {
+    eprintln!(
+      "{}: ready in {} ({}, model SHA-256 {})",
+      m.name,
+      dir.display(),
+      mib(m.size()),
+      m.hashes().model
+    );
   }
   Ok(())
 }
@@ -239,6 +287,10 @@ pub(crate) fn embed(a: &EmbedArgs) -> CliResult {
           s
         }
         None => ModelSettings::new(pooling),
+      };
+      let settings = match a.max_tokens {
+        Some(n) => settings.max_tokens(n),
+        None => settings,
       };
       Embedder::open(&models.join(&a.model), &settings, a.models.embed_threads)?
     }
@@ -277,7 +329,11 @@ pub(crate) fn embed(a: &EmbedArgs) -> CliResult {
   let out = json!({
     "model": a.model,
     "dim": e.dim(),
-    "weights_sha256": e.weights_sha256(),
+    "sha256": {
+      "model": e.hashes().model,
+      "tokenizer": e.hashes().tokenizer,
+      "config": e.hashes().config,
+    },
     "vectors": vectors,
   });
   let mut stdout = std::io::stdout().lock();

@@ -13,26 +13,27 @@ readme = "README.md"
 
 [features]
 default = ["runtime"]
-# Running models (Embedder). Without it the crate holds only the table of
-# known models and their settings, which muninn-db always uses to read
-# schemas.
-runtime = ["dep:gemm", "dep:muninn-simd", "dep:rayon", "dep:sha2", "dep:tokenizers"]
+# Running models (Embedder) on ONNX Runtime. Without it the crate holds
+# only the table of known models and their settings, which muninn-db
+# always uses to read schemas.
+runtime = ["dep:libloading", "dep:ort", "dep:sha2", "dep:tokenizers"]
 
 [dependencies]
 muninn-core.workspace = true
-muninn-simd = { workspace = true, optional = true }
-# Matrix products of the encoder: pure Rust, runtime-dispatched SIMD
-# kernels (the crate candle uses on CPUs). x86-v4 adds its AVX-512
-# kernels; without it AVX-512 processors run the AVX2 ones. No rayon:
-# muninn-embed parallelises across tiles itself, on its own pool.
-gemm = { version = "0.19", optional = true, default-features = false, features = [
+# ONNX Runtime, loaded at run time (`load-dynamic`): nothing is linked or
+# downloaded at build time. muninn's packages ship Microsoft's release
+# library (version and SHA-256 pinned in scripts/onnxruntime.pins); other
+# programs point ORT_DYLIB_PATH at one. An exact version: ort 2.0 is
+# still a release candidate, whose minor steps may break its API.
+ort = { version = "=2.0.0-rc.13", optional = true, default-features = false, features = [
   "std",
-  "x86-v4",
+  "load-dynamic",
 ] }
-# One pool per embedder, so its thread count is the embedder's (already
-# used by the engine).
-rayon = { version = "1.10", optional = true }
-# config.json and the safetensors header (already used by the engine).
+# Checks a candidate ONNX Runtime library (that it loads, exports the C
+# API and is new enough) before ort is given it: ort's loader cannot be
+# retried after a failure. The version ort itself uses.
+libloading = { version = "0.9", optional = true }
+# config.json (already used by the engine).
 serde_json = "1"
 # SHA-256 of model files: pure Rust (with SHA-NI where the processor has
 # it), no C toolchain.

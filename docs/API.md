@@ -134,15 +134,15 @@ A schema needs a vector field, at least one text field, or both.
 
 | key | meaning | default |
 |---|---|---|
-| `embedding.model` | a known model (`bge-small-en-v1.5`, `bge-base-en-v1.5`, `all-MiniLM-L6-v2`; `muninn model list`) or the name of a directory under the models directory holding another BERT-family model (`config.json`, `tokenizer.json`, `model.safetensors`) | required |
+| `embedding.model` | a known model (`bge-small-en-v1.5`, `bge-small-en-v1.5-int8`, `bge-base-en-v1.5`, `all-MiniLM-L6-v2`; `muninn model list`) or the name of a directory under the models directory holding another BERT-family model exported to ONNX (`model.onnx`, `tokenizer.json`, `config.json`) | required |
 | `embedding.fields` | text fields whose text is embedded, joined by line breaks | all text fields |
 | `embedding.pooling` | `cls` or `mean` | the known model's; required for other models |
 | `embedding.normalize` | scale vectors to length 1 | the known model's, else `true` |
 | `embedding.max_tokens` | tokens per text; longer texts are cut | the known model's, else 512 |
 | `embedding.query_prefix`, `embedding.document_prefix` | put in front of queries and documents before embedding | the known model's, else none |
-| `embedding.weights_sha256` | SHA-256 of `model.safetensors` | the known model's; for other models read from the file when the collection is created (it must be there then) |
+| `embedding.sha256` | `{"model": ..., "tokenizer": ..., "config": ...}`: SHA-256 of `model.onnx`, `tokenizer.json` and `config.json` | the known model's; for other models read from the files when the collection is created (they must be there then) |
 
-With a known model, `vector` may be left out (cosine, HNSW, the model's dimension) or given without `dim`; a `dim` that differs from the model's is refused. The collection records the weights' SHA-256 and refuses to embed with any other file (`503 unavailable`, naming both hashes), so all its vectors come from one model. While the model is missing from the models directory, the collection serves everything else; writing a document without a vector and searching with `mode` `semantic` or `hybrid` answer `503 unavailable`, saying how to fetch it. Collections with an embedding model cannot be opened by muninn versions before 1.3. Responds `201 Created` with the collection description (below). `409 already_exists` if the name is taken.
+With a known model, `vector` may be left out (cosine, HNSW, the model's dimension) or given without `dim`; a `dim` that differs from the model's is refused. The collection records the three files' SHA-256 and refuses to embed with any other files (`503 unavailable`, naming the file and both hashes), so all its vectors come from one model. While the model is missing from the models directory, the collection serves everything else; writing a document without a vector and searching with `mode` `semantic` or `hybrid` answer `503 unavailable`, saying how to fetch it. Collections with an embedding model cannot be opened by muninn versions before 1.3. Responds `201 Created` with the collection description (below). `409 already_exists` if the name is taken.
 
 ### List: `GET /v1/collections`
 

@@ -35,7 +35,8 @@ serde_json = "1"
 # Collections that embed text themselves: documents without a vector get
 # one from their text, and searches take plain text (Query::semantic,
 # Query::hybrid_text). Brings the model runtime (muninn-embed's
-# `runtime`: the tokenizers crate and gemm, pure Rust). Off by default;
+# `runtime`: the tokenizers crate and ort, which loads ONNX Runtime at
+# run time; nothing is linked or downloaded at build time). Off by default;
 # the muninn server, its Docker image and the Python package have it on.
 embed = ["muninn-embed/runtime"]
 

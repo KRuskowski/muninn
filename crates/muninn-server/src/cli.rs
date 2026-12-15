@@ -630,6 +630,9 @@ pub struct EmbedArgs {
   /// Pooling of a model muninn does not know: cls or mean.
   #[arg(long, value_name = "POOLING")]
   pub pooling: Option<String>,
+  /// Tokens per text of a model muninn does not know (default 512).
+  #[arg(long, value_name = "N")]
+  pub max_tokens: Option<usize>,
   /// The texts; without any, one text per line of standard input.
   pub texts: Vec<String>,
 }

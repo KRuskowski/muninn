@@ -77,7 +77,7 @@ A change that would break `/v1` clients needs a new prefix (`/v2`), served next 
 
 ## Command line
 
-The `muninn` command's subcommands, options, environment variables (`MUNINN_API_KEY`, `MUNINN_AUTH_CONFIG`, `MUNINN_ISA`, `MUNINN_MODELS`) and exit codes (0 for success, 1 for errors, 2 for usage errors, 130 when `serve` is stopped by a third Ctrl-C) keep working within 1.x; new options may appear. JSON printed by `muninn search` and `muninn stats` follows the HTTP API's rules (fields may be added). Progress and log messages are for people and may change. The access file (`--auth-config`, see `docs/access.example.toml`) keeps its meaning within 1.x: later versions may add settings, and a file that loads keeps granting the same permissions. The fields of the audit log lines (target `muninn::audit`) may grow but keep their names.
+The `muninn` command's subcommands, options, environment variables (`MUNINN_API_KEY`, `MUNINN_AUTH_CONFIG`, `MUNINN_ISA`, `MUNINN_MODELS`, `ORT_DYLIB_PATH`) and exit codes (0 for success, 1 for errors, 2 for usage errors, 130 when `serve` is stopped by a third Ctrl-C) keep working within 1.x; new options may appear. JSON printed by `muninn search` and `muninn stats` follows the HTTP API's rules (fields may be added). Progress and log messages are for people and may change. The access file (`--auth-config`, see `docs/access.example.toml`) keeps its meaning within 1.x: later versions may add settings, and a file that loads keeps granting the same permissions. The fields of the audit log lines (target `muninn::audit`) may grow but keep their names.
 
 ## Data files
 
@@ -97,7 +97,7 @@ Data written by 1.1 that 1.0 cannot open: a collection whose write-ahead log sti
 
 Data written by 1.3 that earlier versions cannot open: a collection with an embedding model (its schema has format 2). Every earlier release refuses that collection as written by a newer muninn and leaves it unchanged; collections without a model keep schema format 1 and open as before.
 
-What 1.x does not promise about embeddings: the last bits of computed vectors may differ between processors (other SIMD instructions) and between releases (faster kernels), as with stored cosine vectors; their agreement with the reference implementation (cosine at least 0.999 on muninn's test texts) is kept. The table of known models may grow, and a known model's pinned files never change within 1.x.
+What 1.x does not promise about embeddings: the last bits of computed vectors may differ between processors, thread counts and ONNX Runtime versions (a release may ship a newer ONNX Runtime and says so in the changelog), as with stored cosine vectors; their agreement with the reference implementations (cosine at least 0.999 on muninn's test texts) is kept. The table of known models may grow, and a known model's pinned files never change within 1.x.
 
 ### Guards
 
@@ -130,5 +130,7 @@ Supported, built and tested in CI:
 
 - Linux on x86-64 and on ARM64 (AArch64),
 - Windows on x86-64.
+
+Embedding models run on ONNX Runtime, which the release archives, the Docker image and the wheels ship for each of these platforms (Microsoft's release library, one pinned version, `scripts/onnxruntime.pins`); on Windows the archive and the wheel also carry the Visual C++ runtime files it needs. The `muninn-db` crate loads it at run time and links nothing: programs using its `embed` feature provide ONNX Runtime 1.17 or newer themselves (beside the program, or `ORT_DYLIB_PATH`).
 
 muninn chooses the fastest instructions the processor offers at run time (AVX-512 or AVX2 on x86-64, NEON on ARM64) and falls back to portable code on any other x86-64 or ARM64 processor; `MUNINN_ISA` limits the choice. Big-endian processors are not supported: muninn does not compile for them, because its files are read in place as little-endian data. macOS is not a supported platform: it may build and work, but it is not tested and problems specific to it are not treated as bugs.

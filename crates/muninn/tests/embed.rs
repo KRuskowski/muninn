@@ -22,6 +22,7 @@ fn schema(model: &str) -> Schema {
     .text_fields(["title", "body"])
     .embedding(
       Embedding::custom(model, Pooling::Mean)
+        .max_tokens(64)
         .fields(["title", "body"])
         .query_prefix("q: ")
         .document_prefix("d: "),
@@ -31,12 +32,12 @@ fn schema(model: &str) -> Schema {
 #[cfg(feature = "embed")]
 mod on {
   use super::*;
-  use muninn::embed::testing::{TinyConfig, write_model};
+  use muninn::embed::testing::write_tiny_model;
   use muninn::embed::{Embedder, ModelSettings};
 
   fn models(dir: &TestDir) -> std::path::PathBuf {
     let m = dir.path().join("models");
-    write_model(&m.join("tiny"), &TinyConfig::default(), 11).unwrap();
+    write_tiny_model(&m.join("tiny")).unwrap();
     m
   }
 
@@ -45,8 +46,12 @@ mod on {
   }
 
   fn tiny(models: &Path) -> Embedder {
-    Embedder::open(&models.join("tiny"), &ModelSettings::new(Pooling::Mean), 1)
-      .unwrap()
+    Embedder::open(
+      &models.join("tiny"),
+      &ModelSettings::new(Pooling::Mean).max_tokens(64),
+      1,
+    )
+    .unwrap()
   }
 
   #[test]
@@ -55,12 +60,14 @@ mod on {
     let m = models(&dir);
     let db = Database::open(dir.path().join("db"), opts(&m)).unwrap();
     let c = db.create_collection("notes", schema("tiny")).unwrap();
-    // The hash of the weights was read from the model at creation.
+    // The hashes of the files were read from the model at creation.
     let e = c.schema().embedding.clone().unwrap();
-    assert_eq!(
-      e.weights_sha256,
-      muninn::embed::sha256_file(&m.join("tiny/model.safetensors")).unwrap()
-    );
+    for (file, h) in e.sha256.files() {
+      assert_eq!(
+        h,
+        muninn::embed::sha256_file(&m.join("tiny").join(file)).unwrap()
+      );
+    }
     assert_eq!(e.fields, ["title", "body"]);
     let given = vec![0.5f32; 32];
     c.upsert(&[
@@ -161,7 +168,8 @@ mod on {
       .unwrap();
   }
 
-  /// Other weights under the model's name are refused, never used.
+  /// Other files under the model's name (any of the three) are
+  /// refused, never used.
   #[test]
   fn a_different_model_is_refused() {
     let dir = TestDir::new("embed-mismatch");
@@ -171,24 +179,32 @@ mod on {
       let db = Database::open(&db_dir, opts(&m)).unwrap();
       db.create_collection("notes", schema("tiny")).unwrap();
     }
-    // Same name, other weights.
-    write_model(&m.join("tiny"), &TinyConfig::default(), 12).unwrap();
-    let db = Database::open(&db_dir, opts(&m)).unwrap();
-    let c = db.collection("notes").unwrap();
-    let err = c
-      .upsert(&[Document::new(1u64).text("body", "cat")])
-      .unwrap_err();
-    match &err {
-      Error::Unavailable(msg) => assert!(msg.contains("refusing"), "{msg}"),
-      e => panic!("{e}"),
+    for file in ["model.onnx", "tokenizer.json", "config.json"] {
+      // Same name, one file changed.
+      write_tiny_model(&m.join("tiny")).unwrap();
+      let mut bytes = std::fs::read(m.join("tiny").join(file)).unwrap();
+      bytes.push(b'\n');
+      std::fs::write(m.join("tiny").join(file), bytes).unwrap();
+      let db = Database::open(&db_dir, opts(&m)).unwrap();
+      let c = db.collection("notes").unwrap();
+      let err = c
+        .upsert(&[Document::new(1u64).text("body", "cat")])
+        .unwrap_err();
+      match &err {
+        Error::Unavailable(msg) => {
+          assert!(msg.contains("refusing") && msg.contains(file), "{msg}")
+        }
+        e => panic!("{file}: {e}"),
+      }
+      assert!(c.get(&1u64.into()).unwrap().is_none());
+      assert!(c.search(&Query::semantic("cat")).is_err());
     }
-    assert!(c.get(&1u64.into()).unwrap().is_none());
-    assert!(c.search(&Query::semantic("cat")).is_err());
+    write_tiny_model(&m.join("tiny")).unwrap();
     // A model whose vectors have another dimension.
     let db2 = Database::open(dir.path().join("db2"), opts(&m)).unwrap();
     let s = Schema::vector(VectorField::flat(8, Metric::Cosine))
       .text_fields(["body"])
-      .embedding(Embedding::custom("tiny", Pooling::Cls));
+      .embedding(Embedding::custom("tiny", Pooling::Cls).max_tokens(64));
     let c2 = db2.create_collection("small", s).unwrap();
     let err = c2
       .upsert(&[Document::new(1u64).text("body", "x")])
@@ -303,7 +319,8 @@ fn schema_json_with_and_without_embedding() {
       "embedding": {"model": "mine", "pooling": "mean", "fields": ["c"]}}),
     serde_json::json!({"vector": {"dim": 384, "metric": "cosine"},
       "text_fields": ["b"], "embedding": {"model": "bge-small-en-v1.5",
-      "weights_sha256": "0".repeat(64)}}),
+      "sha256": {"model": "0".repeat(64), "tokenizer": "0".repeat(64),
+                 "config": "0".repeat(64)}}}),
     serde_json::json!({"text_fields": ["b"],
       "embedding": {"model": "mine", "pooling": "mean"}}),
     serde_json::json!({"vector": {"dim": 8, "metric": "cosine"},
@@ -342,12 +359,16 @@ fn without_the_feature_collections_work_with_vectors() {
   let db = Database::open(dir.path(), Options::default()).unwrap();
   // A custom model's hash cannot be read: it must be given.
   let err = db.create_collection("x", schema("tiny")).unwrap_err();
-  assert!(err.to_string().contains("weights_sha256"), "{err}");
+  assert!(err.to_string().contains("sha256"), "{err}");
   let s = Schema::vector(VectorField::flat(32, Metric::Cosine))
     .text_fields(["title", "body"])
-    .embedding(
-      Embedding::custom("tiny", Pooling::Mean).weights_sha256("ab".repeat(32)),
-    );
+    .embedding(Embedding::custom("tiny", Pooling::Mean).sha256(
+      muninn::ModelHashes::new(
+        "ab".repeat(32),
+        "cd".repeat(32),
+        "ef".repeat(32),
+      ),
+    ));
   let c = db.create_collection("x", s).unwrap();
   c.upsert(&[Document::new(1u64)
     .vector(vec![1.0; 32])

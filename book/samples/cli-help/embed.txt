@@ -11,4 +11,5 @@ Options:
       --model <MODEL>      The model: a known model's name, or a directory under the models directory (then --pooling is needed)
       --query              Embed the texts as search queries (with the model's query prefix); by default they are embedded as documents
       --pooling <POOLING>  Pooling of a model muninn does not know: cls or mean
+      --max-tokens <N>     Tokens per text of a model muninn does not know (default 512)
   -h, --help               Print help

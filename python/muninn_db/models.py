@@ -11,7 +11,8 @@ download one, and turning text into vectors without a collection.
 
 muninn never downloads anything by itself: `fetch_model` (or the
 command `muninn model fetch`) does, from the Hugging Face revision muninn
-pins, and checks every file against its published SHA-256.
+pins, and checks every file against its published SHA-256. The models
+run on ONNX Runtime, which the wheels ship (`onnxruntime_version()`).
 """
 
 from __future__ import annotations
@@ -26,11 +27,16 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
-from ._muninn import Embedder, default_models_dir, known_models_list
+from ._muninn import (
+  Embedder,
+  default_models_dir,
+  known_models_list,
+  onnxruntime_version,
+)
 from .errors import InvalidArgumentError, NotFoundError
 
 __all__ = ["Embedder", "embed", "fetch_model", "known_models",
-           "models_dir"]
+           "models_dir", "onnxruntime_version"]
 
 PathLike = Union[str, "os.PathLike[str]"]
 
@@ -90,6 +96,8 @@ def fetch_model(name: str, models_dir: Optional[PathLike] = None, *,
     size = 0
     req = urllib.request.Request(
         f["url"], headers={"User-Agent": "muninn-db"})
+    # Streamed to disk while hashed; renamed into place only if it
+    # matches.
     with urllib.request.urlopen(req, timeout=60) as r, \
         open(part, "wb") as out:
       for chunk in iter(lambda: r.read(1 << 20), b""):

@@ -38,8 +38,8 @@ use muninn::text::{TextIndex, TextSearcher};
 use muninn::vector::{FlatIndex, HnswIndex, VectorIndex};
 use muninn::{
   AnalyzerConfig, Database, Document, Durability, Embedding, FieldSpec, Filter,
-  Fusion, Id, IdFilter, IndexKind, Metric, Options, Pooling, Quantization,
-  Query, Result, Schema, SearchHit, VectorField,
+  Fusion, Id, IdFilter, IndexKind, Metric, ModelHashes, Options, Pooling,
+  Quantization, Query, Result, Schema, SearchHit, VectorField,
 };
 use serde_json::{Value, json};
 
@@ -324,9 +324,11 @@ fn specs() -> Vec<Spec> {
         .text_fields(["body"])
         .embedding(
           Embedding::custom("golden-model", Pooling::Mean)
-            .weights_sha256(
-              "5ca1ab1e0ddba11c0ffee5ca1ab1e0ddba11c0ffee5ca1ab1e0ddba11c0ffee0",
-            )
+            .sha256(ModelHashes::new(
+              "5ca1ab1e".repeat(8),
+              "70ce1e55".repeat(8),
+              "c0ff1ce0".repeat(8),
+            ))
             .fields(["body"])
             .max_tokens(256)
             .query_prefix("query: ")

@@ -13,7 +13,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::Request;
 use common::{TestDir, app_with, assert_error, call};
-use muninn::embed::testing::{TinyConfig, write_model};
+use muninn::embed::testing::write_tiny_model;
 use muninn::{Database, Options};
 use muninn_server::{AppState, McpMode, ServerConfig};
 use serde_json::{Value, json};
@@ -21,7 +21,7 @@ use tower::ServiceExt;
 
 fn models(dir: &TestDir) -> std::path::PathBuf {
   let m = dir.path().join("models");
-  write_model(&m.join("tiny"), &TinyConfig::default(), 5).unwrap();
+  write_tiny_model(&m.join("tiny")).unwrap();
   m
 }
 
@@ -33,7 +33,7 @@ const SCHEMA: &str = r#"{
   "vector": {"dim": 32, "metric": "cosine", "index": "flat"},
   "text_fields": ["title", "body"],
   "embedding": {"model": "tiny", "pooling": "mean", "fields": ["body"],
-                "query_prefix": "q: "}
+                "max_tokens": 64, "query_prefix": "q: "}
 }"#;
 
 async fn filled(dir: &TestDir) -> Router {
@@ -67,7 +67,9 @@ async fn http_api_embeds_documents_and_queries() {
   assert_eq!(e["model"], "tiny");
   assert_eq!(e["pooling"], "mean");
   assert_eq!(e["fields"], json!(["body"]));
-  assert_eq!(e["weights_sha256"].as_str().unwrap().len(), 64);
+  for f in ["model", "tokenizer", "config"] {
+    assert_eq!(e["sha256"][f].as_str().unwrap().len(), 64, "{e}");
+  }
   // Documents got vectors.
   let (_, d) = call(
     &app,
@@ -328,6 +330,8 @@ fn command_line_embeds_and_searches() {
     "tiny",
     "--pooling",
     "mean",
+    "--max-tokens",
+    "64",
     "cat",
     "the dog",
   ]);
@@ -393,4 +397,52 @@ fn command_line_embeds_and_searches() {
   // muninn model fetch refuses names it does not know.
   let o = muninn(&["model", "fetch", "--models", ms, "no-such-model"]);
   assert!(!o.status.success());
+}
+
+/// Without ONNX Runtime, embedding fails with an error that says what is
+/// missing and how to provide it; everything else works.
+#[test]
+fn a_missing_onnxruntime_is_explained() {
+  let dir = TestDir::new("srv-embed-no-ort");
+  let m = models(&dir);
+  let o = Command::new(env!("CARGO_BIN_EXE_muninn"))
+    .args(["embed", "--models", m.to_str().unwrap(), "--model", "tiny"])
+    .args(["--pooling", "cls", "--max-tokens", "64", "cat"])
+    .env(
+      "ORT_DYLIB_PATH",
+      dir.path().join("no-such-libonnxruntime.so"),
+    )
+    .output()
+    .unwrap();
+  assert!(!o.status.success());
+  let err = String::from_utf8_lossy(&o.stderr);
+  assert!(
+    err.contains("ONNX Runtime") && err.contains("ORT_DYLIB_PATH"),
+    "{err}"
+  );
+  // Without ORT_DYLIB_PATH several places are tried in turn; a failed
+  // one must not break the next (it would panic in ort). The system may
+  // have ONNX Runtime installed, so either outcome is fine, a crash not.
+  let o = Command::new(env!("CARGO_BIN_EXE_muninn"))
+    .args(["embed", "--models", m.to_str().unwrap(), "--model", "tiny"])
+    .args(["--pooling", "cls", "--max-tokens", "64", "cat"])
+    .env_remove("ORT_DYLIB_PATH")
+    .output()
+    .unwrap();
+  let err = String::from_utf8_lossy(&o.stderr);
+  assert!(
+    matches!(o.status.code(), Some(0 | 1)),
+    "{:?}: {err}",
+    o.status
+  );
+  assert!(!err.contains("panicked"), "{err}");
+  let o = Command::new(env!("CARGO_BIN_EXE_muninn"))
+    .args(["model", "list", "--models", m.to_str().unwrap()])
+    .env(
+      "ORT_DYLIB_PATH",
+      dir.path().join("no-such-libonnxruntime.so"),
+    )
+    .output()
+    .unwrap();
+  assert!(o.status.success());
 }

@@ -132,28 +132,31 @@ Each run directory contains:
 
 ## Embeddings (muninn-embed)
 
-How fast muninn turns text into vectors, compared with ONNX Runtime through [fastembed](https://github.com/qdrant/fastembed) 0.9.1 on the same machine and the same texts. Rerun it with:
+How fast muninn turns text into vectors, next to [fastembed](https://github.com/qdrant/fastembed) 0.9.1 on the same machine and the same texts. Both run the model on ONNX Runtime 1.32.0 (muninn: Microsoft's release library, through the `ort` crate; fastembed: the `onnxruntime` Python package), so this measures what muninn adds around it. Rerun it with:
 
 ```sh
 python scripts/embed-bench-texts.py texts.json            # 256 short (~40 tokens), 256 long (~390)
 muninn model fetch bge-small-en-v1.5 --models models
+muninn model fetch bge-small-en-v1.5-int8 --models models
+export ORT_DYLIB_PATH=$(python scripts/fetch-onnxruntime.py fetch ort)
 cargo run --release -p muninn-embed --example embed_bench -- models/bge-small-en-v1.5 texts.json 1 2 4 8
+cargo run --release -p muninn-embed --example embed_bench -- models/bge-small-en-v1.5-int8 texts.json 1 2 4 8
 pip install fastembed==0.9.1
-python scripts/embed-bench-fastembed.py texts.json          # fastembed's model: int8 ONNX
-python scripts/embed-bench-fastembed.py texts.json --fp32   # BAAI's float32 ONNX export
+python scripts/embed-bench-fastembed.py texts.json          # fastembed's model: int8
+python scripts/embed-bench-fastembed.py texts.json --fp32   # BAAI's float32 export
 ```
 
-Both embed the short texts and 128 long ones in batches of 32 (best of three runs), and time 50 single queries ("how do agents search notes by meaning?" with the BGE query prefix, about 22 tokens; median). fastembed's `BAAI/bge-small-en-v1.5` is the quantised (int8) export `Qdrant/bge-small-en-v1.5-onnx-Q`; `--fp32` runs BAAI's float32 export, the same weights muninn runs.
+Both embed the short texts and 128 long ones in batches of 32 (best of three runs) and time 50 single queries ("how do agents search notes by meaning?" with the BGE query prefix in front, about 22 tokens; median). fastembed's `BAAI/bge-small-en-v1.5` is the int8 export `Qdrant/bge-small-en-v1.5-onnx-Q`, muninn's `bge-small-en-v1.5-int8`; `--fp32` registers BAAI's float32 export (`onnx/model.onnx`), muninn's `bge-small-en-v1.5`.
 
-Results for `bge-small-en-v1.5` on the shared development workstation (Intel Xeon w5-2455X, 12 cores / 24 threads, AVX-512, 62 GiB RAM; load average 5 to 8 from other work during the runs, so the numbers are indicative), 2026-12-14, ONNX Runtime 1.32.0:
+Results on the shared development workstation (Intel Xeon w5-2455X, 12 cores / 24 threads, AVX-512, 62 GiB RAM; load average 2.5 to 9 from other work during the runs, so the numbers are indicative), 2026-12-15. Short and long texts in documents per second, queries in milliseconds:
 
-| threads | muninn short | ONNX fp32 short | ONNX int8 short | muninn long | ONNX fp32 long | ONNX int8 long | muninn query | ONNX fp32 query | ONNX int8 query |
-|---|---|---|---|---|---|---|---|---|---|
-| 1 | 99.9 docs/s | 79.5 | 63.6 | 7.7 docs/s | 5.9 | 5.3 | 11.6 ms | 7.4 ms | 8.1 ms |
-| 2 | 194.9 | 158.3 | 125.4 | 15.5 | 11.1 | 9.6 | 7.8 | 4.8 | 4.9 |
-| 4 | 299.1 | 277.8 | 231.6 | 29.0 | 19.9 | 16.2 | 6.5 | 3.3 | 3.2 |
-| 8 | 424.3 | 489.0 | 389.2 | 51.9 | 29.5 | 23.9 | 5.6 | 2.7 | 2.6 |
+| threads | muninn fp32 short / long / query | fastembed fp32 | muninn int8 | fastembed int8 |
+|---|---|---|---|---|
+| 1 | 80.1 / 5.9 / 9.50 ms | 80.2 / 5.8 / 10.02 ms | 63.5 / 5.2 / 10.16 ms | 63.8 / 5.2 / 10.94 ms |
+| 2 | 154.6 / 10.8 / 5.39 ms | 153.4 / 10.7 / 6.23 ms | 124.1 / 9.3 / 6.08 ms | 123.7 / 9.6 / 6.70 ms |
+| 4 | 278.2 / 18.8 / 3.85 ms | 272.0 / 19.1 / 4.50 ms | 234.0 / 16.0 / 3.89 ms | 226.9 / 16.6 / 4.49 ms |
+| 8 | 474.3 / 28.0 / 3.58 ms | 466.2 / 25.7 / 3.67 ms | 403.6 / 23.8 / 3.06 ms | 397.1 / 24.4 / 3.39 ms |
 
-- **Throughput** (what an import needs): muninn is faster than ONNX Runtime except for short texts on 8 threads (13% below float32 ONNX), and 1.3 to 1.8 times as fast on long texts. It spends no work on padding (texts are not padded to the longest of a batch) and computes only the first token in the last layer when the model pools that token.
-- **Single-query latency** is 1.6 (one thread) to 2 (eight threads) times ONNX Runtime's. Nearly all of it (10.8 of 11.5 ms on one thread) is the matrix products of the `gemm` crate, which are less efficient than ONNX Runtime's for a matrix of about 22 rows, and whose 85 MB of weights per query do not fit the processor's caches. Ways to close the gap (a kernel for few rows, weights packed once at load, 16-bit weights) are open work. For an agent's or a user's query, 6 to 12 ms is small next to everything else that happens.
-- The `candle` crate's BERT (the first candidate for running the model) reached 32 short / 1.7 long docs/s and 23 ms per query on one thread here, and could not be held to a thread count of the embedder's choosing (it starts a pool of spinning threads per process, sized by environment variables).
+- muninn runs the models as fast as fastembed (within the noise of a shared machine): the time is ONNX Runtime's. Single queries are a little faster in muninn (no Python around the call).
+- On this processor the int8 model is not faster than the float32 one; it is half the size on disk and in memory. On processors without fast float32 units it may be.
+- Earlier, muninn ran the model on its own BERT implementation (matrix products from the `gemm` crate, SIMD kernels of its own): 99.9 short / 7.7 long docs/s and 11.6 ms per query on one thread, 424 / 52 docs/s and 5.6 ms on eight, faster than ONNX Runtime on long texts, slower on short ones with many threads and on single queries. It was dropped for ONNX Runtime, which runs any BERT-family export (quantised ones too, such as the int8 model fastembed uses, whose vectors existing indexes hold) and is maintained by others. The `candle` crate's BERT, tried first, reached 32 short / 1.7 long docs/s and 23 ms per query on one thread here. (Those runs timed fastembed's single queries without the query prefix, about 11 tokens instead of 22; the table above times the same text on both sides.)

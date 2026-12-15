@@ -476,7 +476,7 @@ impl Database {
     self.check_writable()?;
     check_name(name)?;
     schema.validate()?;
-    crate::embedder::resolve_weights(&mut schema, &self.opts)?;
+    crate::embedder::resolve_hashes(&mut schema, &self.opts)?;
     let mut map = self.map()?;
     if map.contains_key(name) {
       return Err(Error::AlreadyExists(format!("collection {name:?}")));

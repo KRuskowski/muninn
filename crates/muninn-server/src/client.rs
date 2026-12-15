@@ -234,6 +234,21 @@ impl HttpClient {
     headers: &[(&str, &str)],
     body: Option<(&str, &[u8])>,
   ) -> Result<Response, ClientError> {
+    self.request_to(method, url, headers, body, None)
+  }
+
+  /// Like [`HttpClient::request`], but the body of a 2xx response is
+  /// written to `sink` as it arrives (the returned body is empty), so a
+  /// large download never sits in memory. Other responses are read as
+  /// usual.
+  pub(crate) fn request_to(
+    &self,
+    method: &str,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: Option<(&str, &[u8])>,
+    sink: Option<&mut dyn Write>,
+  ) -> Result<Response, ClientError> {
     let u = Url::parse(url)?;
     let start = Instant::now();
     let deadline = self.timeout.map(|t| start + t);
@@ -288,7 +303,7 @@ impl HttpClient {
       s.write_all(head.as_bytes()).map_err(fail)?;
       s.write_all(body).map_err(fail)?;
       s.flush().map_err(fail)?;
-      let r = read_response(&mut s, self.max_response_bytes)
+      let r = read_response_to(&mut s, self.max_response_bytes, sink)
         .map_err(|e| e.with_url(&u, self.timeout))?;
       // Only written: waiting for the server's answer to it could block.
       s.conn.send_close_notify();
@@ -298,7 +313,7 @@ impl HttpClient {
       io.deadline = deadline;
       io.write_all(head.as_bytes()).map_err(fail)?;
       io.write_all(body).map_err(fail)?;
-      read_response(&mut io, self.max_response_bytes)
+      read_response_to(&mut io, self.max_response_bytes, sink)
         .map_err(|e| e.with_url(&u, self.timeout))
     }
   }
@@ -716,9 +731,20 @@ enum Framing {
 /// Reads one response from `r`: the head, then the body by its
 /// `Content-Length`, chunked, or up to the end of the stream. At most
 /// `max_body` body bytes.
+#[cfg(test)]
 fn read_response(
   r: &mut impl Read,
   max_body: usize,
+) -> Result<Response, ReadError> {
+  read_response_to(r, max_body, None)
+}
+
+/// [`read_response`], writing the body of a 2xx response to `sink` (if
+/// given) as it arrives instead of returning it.
+fn read_response_to(
+  r: &mut impl Read,
+  max_body: usize,
+  mut sink: Option<&mut dyn Write>,
 ) -> Result<Response, ReadError> {
   let mut buf: Vec<u8> = Vec::new();
   let mut chunk = vec![0u8; 64 << 10];
@@ -803,8 +829,48 @@ fn read_response(
   } else {
     Framing::Close
   };
-  let body = match framing {
-    Framing::Length(n) => {
+  if !(200..300).contains(&status) {
+    sink = None;
+  }
+  let put = |sink: &mut dyn Write, b: &[u8]| -> Result<(), ReadError> {
+    sink.write_all(b).map_err(ReadError::Io)
+  };
+  let body = match (framing, sink) {
+    (Framing::Length(n), Some(w)) => {
+      body.truncate(n);
+      let mut done = body.len();
+      put(w, &body)?;
+      body.clear();
+      while done < n {
+        if eof {
+          return Err(ReadError::Malformed(format!(
+            "the connection closed after {done} of {n} body bytes"
+          )));
+        }
+        fill(&mut body, &mut eof)?;
+        let take = body.len().min(n - done);
+        put(w, &body[..take])?;
+        done += take;
+        body.clear();
+      }
+      Vec::new()
+    }
+    (Framing::Close, Some(w)) => {
+      let mut done = body.len();
+      put(w, &body)?;
+      body.clear();
+      while !eof {
+        fill(&mut body, &mut eof)?;
+        done += body.len();
+        if done > max_body {
+          return Err(ReadError::TooLarge(max_body));
+        }
+        put(w, &body)?;
+        body.clear();
+      }
+      Vec::new()
+    }
+    (Framing::Length(n), None) => {
       while body.len() < n {
         if eof {
           return Err(ReadError::Malformed(format!(
@@ -817,7 +883,7 @@ fn read_response(
       body.truncate(n);
       body
     }
-    Framing::Close => {
+    (Framing::Close, None) => {
       while !eof {
         if body.len() > max_body {
           return Err(ReadError::TooLarge(max_body));
@@ -829,7 +895,7 @@ fn read_response(
       }
       body
     }
-    Framing::Chunked => {
+    (Framing::Chunked, w) => {
       // The framing may add a little to the body: an eighth and 64 KiB.
       let max_wire = max_body
         .saturating_add(max_body / 8)
@@ -841,7 +907,15 @@ fn read_response(
           return Err(ReadError::TooLarge(max_body));
         }
         if let Some(out) = d.feed(&mut body, max_body)? {
-          break out;
+          // Chunked bodies are decoded whole (bounded by max_body), then
+          // written.
+          break match w {
+            Some(w) => {
+              put(w, &out)?;
+              Vec::new()
+            }
+            None => out,
+          };
         }
         if eof {
           return Err(ReadError::Malformed("truncated chunked body".into()));
@@ -947,6 +1021,35 @@ mod tests {
 
   fn parse(resp: &[u8], max: usize) -> Result<Response, ReadError> {
     read_response(&mut &resp[..], max)
+  }
+
+  /// A 2xx body goes to the sink as it arrives, in every framing; other
+  /// responses keep theirs.
+  #[test]
+  fn bodies_stream_to_a_sink() {
+    let cases: [&[u8]; 3] = [
+      b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello",
+      b"HTTP/1.1 200 OK\r\n\r\nhello",
+      b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n\
+        3\r\nhel\r\n2\r\nlo\r\n0\r\n\r\n",
+    ];
+    for c in cases {
+      let mut sink = Vec::new();
+      let r = read_response_to(&mut &c[..], 100, Some(&mut sink)).unwrap();
+      assert_eq!((r.status, r.body.len()), (200, 0));
+      assert_eq!(sink, b"hello");
+    }
+    let mut sink = Vec::new();
+    let resp = b"HTTP/1.1 302 Found\r\nContent-Length: 3\r\n\r\nabc";
+    let r = read_response_to(&mut &resp[..], 100, Some(&mut sink)).unwrap();
+    assert_eq!(
+      (r.status, r.body.as_slice(), sink.len()),
+      (302, &b"abc"[..], 0)
+    );
+    let short = b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhello";
+    assert!(read_response_to(&mut &short[..], 100, Some(&mut sink)).is_err());
+    let big = b"HTTP/1.1 200 OK\r\n\r\nhello";
+    assert!(read_response_to(&mut &big[..], 3, Some(&mut Vec::new())).is_err());
   }
 
   #[test]

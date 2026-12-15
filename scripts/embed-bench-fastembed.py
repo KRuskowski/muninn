@@ -19,12 +19,16 @@ import time
 
 from fastembed import TextEmbedding
 
+PREFIX = "Represent this sentence for searching relevant passages: "
+
 def main():
   ap = argparse.ArgumentParser()
   ap.add_argument("texts")
   ap.add_argument("--fp32", action="store_true")
   ap.add_argument("--threads", type=int, nargs="+", default=[1, 2, 4, 8])
   ap.add_argument("--cache", default=None, help="fastembed cache directory")
+  ap.add_argument("--query-only", action="store_true",
+                  help="time single queries only")
   args = ap.parse_args()
   d = json.load(open(args.texts))
   name = "BAAI/bge-small-en-v1.5"
@@ -37,7 +41,7 @@ def main():
       model_file="onnx/model.onnx")
   for threads in args.threads:
     m = TextEmbedding(name, threads=threads, cache_dir=args.cache)
-    for kind in ("short", "long"):
+    for kind in () if args.query_only else ("short", "long"):
       texts = d[kind] if kind == "short" else d[kind][:128]
       list(m.embed(texts[:32], batch_size=32))
       best = 0
@@ -47,13 +51,16 @@ def main():
         best = max(best, len(texts) / (time.perf_counter() - t))
       print(f"fastembed {name} threads={threads} {kind} {best:.1f} docs/s",
             flush=True)
-    q = "how do agents search notes by meaning?"
+    # fastembed's query_embed adds no prefix for this model: the BGE
+    # query prefix is put in front here, as muninn's embed_query does, so
+    # both run the same tokens.
+    q = PREFIX + "how do agents search notes by meaning?"
     for _ in range(5):
-      list(m.query_embed([q]))
+      list(m.embed([q]))
     ts = []
     for _ in range(50):
       t = time.perf_counter()
-      list(m.query_embed([q]))
+      list(m.embed([q]))
       ts.append(time.perf_counter() - t)
     ts.sort()
     print(f"fastembed {name} threads={threads} query p50 "

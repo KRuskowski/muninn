@@ -2863,7 +2863,11 @@
           "normalize": true,
           "pooling": "mean",
           "query_prefix": "query: ",
-          "weights_sha256": "5ca1ab1e0ddba11c0ffee5ca1ab1e0ddba11c0ffee5ca1ab1e0ddba11c0ffee0"
+          "sha256": {
+            "config": "c0ff1ce0c0ff1ce0c0ff1ce0c0ff1ce0c0ff1ce0c0ff1ce0c0ff1ce0c0ff1ce0",
+            "model": "5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e",
+            "tokenizer": "70ce1e5570ce1e5570ce1e5570ce1e5570ce1e5570ce1e5570ce1e5570ce1e55"
+          }
         },
         "filterable": [],
         "format": 2,

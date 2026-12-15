@@ -36,6 +36,15 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      # ONNX Runtime for the embedding tests (the tiny model in
+      # crates/muninn-embed/tests/data/tiny, no network beyond this):
+      # Microsoft's release, pinned and checked (scripts/onnxruntime.pins).
+      - name: ONNX Runtime
+        shell: bash
+        run: |
+          py=$(command -v python3 || command -v python)
+          lib=$("$py" scripts/fetch-onnxruntime.py fetch "$RUNNER_TEMP/onnxruntime")
+          echo "ORT_DYLIB_PATH=$lib" >>"$GITHUB_ENV"
       - run: cargo fmt --all -- --check
       # `-D warnings` also makes the workspace's `missing_docs` lint fatal.
       # The API docs build with `-D warnings` in docs.yml.
@@ -131,8 +140,10 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
+      # The ONNX Runtime library the wheel ships, as the release wheels do.
       - name: Build the wheel
         run: |
+          scripts/stage-onnxruntime.sh python/muninn_db/onnxruntime
           python -m pip install "maturin>=1.9.4,<2"
           cd python && python -m maturin build --release --out ../dist
       - name: Install the wheel

@@ -117,10 +117,11 @@ class Embedding:
   `mode="hybrid"`).
 
   The model is a directory named `model` under the models directory
-  (the database option `models_dir`, else `muninn_db.models_dir()`).
+  (the database option `models_dir`, else `muninn_db.models_dir()`)
+  holding model.onnx, tokenizer.json and config.json.
   `muninn_db.fetch_model(name)` downloads a known model there. The
-  collection records the SHA-256 of the weights and never embeds with
-  other files.
+  collection records the SHA-256 of the three files and never embeds
+  with other files.
 
   Attributes:
     model: A known model's name (see `muninn_db.known_models()`), or the
@@ -134,8 +135,10 @@ class Embedding:
       model's, or 512).
     query_prefix: Put in front of search queries (default: the model's).
     document_prefix: Put in front of documents (default: the model's).
-    weights_sha256: The expected SHA-256 of `model.safetensors` (default:
-      the known model's, or read from the file at creation).
+    sha256: The expected SHA-256 of the model's files, as a dict with the
+      keys "model" (model.onnx), "tokenizer" (tokenizer.json) and
+      "config" (config.json) (default: the known model's, or read from
+      the files at creation).
   """
 
   model: str
@@ -145,7 +148,7 @@ class Embedding:
   max_tokens: Optional[int] = None
   query_prefix: Optional[str] = None
   document_prefix: Optional[str] = None
-  weights_sha256: Optional[str] = None
+  sha256: Optional[Mapping[str, str]] = None
 
   def to_dict(self) -> Dict[str, Any]:
     """The settings that are set, as the HTTP API's schema has them."""
@@ -153,6 +156,8 @@ class Embedding:
          if v is not None}
     if "fields" in d:
       d["fields"] = list(d["fields"])
+    if "sha256" in d:
+      d["sha256"] = dict(d["sha256"])
     return d
 
 _EMBEDDING_KEYS = tuple(f.name for f in dataclasses.fields(Embedding))

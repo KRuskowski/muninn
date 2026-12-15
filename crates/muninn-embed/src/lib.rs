@@ -1,70 +1,112 @@
 //! Text embeddings for the muninn database: turns text into vectors with
-//! a BERT-family encoder, in pure Rust, inside your process.
+//! a BERT-family encoder exported to ONNX, run by ONNX Runtime inside
+//! your process.
 //!
-//! A model is a directory in the Hugging Face layout: `config.json`,
-//! `tokenizer.json` and `model.safetensors`. [`known_models`] lists the
-//! models muninn knows by name, with their download addresses and
-//! SHA-256 hashes; `muninn model fetch <name>` downloads one into the
-//! models directory ([`models_dir`]). muninn never downloads anything on
-//! its own.
+//! A model is a directory with three files: `model.onnx`,
+//! `tokenizer.json` and `config.json` (the Hugging Face layout, with the
+//! ONNX export as `model.onnx`). [`known_models`] lists the models muninn
+//! knows by name, with their download addresses and the SHA-256 of every
+//! file; `muninn model fetch <name>` downloads one into the models
+//! directory ([`models_dir`]). muninn never downloads anything on its
+//! own.
 //!
 //! ```no_run
 //! use muninn_embed::{Embedder, known_model};
 //!
 //! # fn main() -> muninn_core::Result<()> {
-//! let model = known_model("bge-small-en-v1.5").unwrap();
-//! let dir = muninn_embed::models_dir().unwrap().join(model.name);
-//! let e = Embedder::open(&dir, &model.settings(), 0)?;
+//! let models = muninn_embed::models_dir().unwrap();
+//! let e = Embedder::open_known(&models, "bge-small-en-v1.5", 0)?;
 //! let docs = e.embed_documents(&["muninn is a vector database"])?;
 //! let query = e.embed_query("which database stores vectors?")?;
 //! assert_eq!(docs[0].len(), 384);
-//! # let _ = query;
+//! # let _ = (query, known_model("bge-small-en-v1.5"));
 //! # Ok(())
 //! # }
 //! ```
 //!
-//! # How it runs
+//! # ONNX Runtime
+//!
+//! The `runtime` feature (on by default) runs models on [ONNX
+//! Runtime](https://onnxruntime.ai) through the `ort` crate, loading
+//! the library when the first model is opened: nothing is linked or
+//! downloaded at build time. muninn's own packages (the `muninn`
+//! program, its Docker image, the Python package) ship Microsoft's
+//! release library beside them. Other programs need ONNX Runtime 1.17 or
+//! newer: it is found at `ORT_DYLIB_PATH`, at a path given to
+//! [`set_onnxruntime_path`], next to the program, or by the system's
+//! library search; without it opening a model fails with
+//! `Error::Unavailable` saying where it looked.
 //!
 //! Texts are tokenised by the `tokenizers` crate (built without C
-//! dependencies) and encoded in groups without padding: a group's tokens
-//! are stacked for the linear layers, and attention runs per text. Matrix
-//! products come from the `gemm` crate, element-wise steps from SIMD
-//! kernels. One call runs in parallel on the embedder's own thread pool. The
-//! work is split the same way whatever the number of threads, so a call
-//! returns the same vectors, bit for bit, with any thread count. A text
-//! embedded alone or together with others may differ in the last bits,
-//! and so may processors with different SIMD units.
+//! dependencies), grouped into batches padded to their longest text,
+//! and run with the model's attention mask, so padding does not change
+//! a text's vector. Vectors are normalised the way numpy does it, so a
+//! model gives the same vectors as fastembed with the same ONNX Runtime.
 
 #![warn(missing_docs)]
 
-#[cfg(feature = "runtime")]
-mod bert;
-#[cfg(feature = "runtime")]
-mod kernels;
 mod models;
 #[cfg(feature = "runtime")]
 mod runtime;
-#[cfg(feature = "runtime")]
-mod safetensors;
 
 use std::path::PathBuf;
 
 pub use models::{KnownModel, ModelFile, known_model, known_models};
 #[cfg(feature = "runtime")]
-pub use runtime::{Embedder, default_threads, sha256_file, sha256_hex};
-/// Tiny random models for tests. Not part of the stable API.
-#[cfg(feature = "runtime")]
+pub use runtime::{
+  Embedder, ORT_DYLIB_PATH, default_threads, onnxruntime_version,
+  set_onnxruntime_path, sha256_file, sha256_hex,
+};
+/// The tiny test model and its reference. Not part of the stable API.
 #[doc(hidden)]
 pub mod testing;
 
-/// The encoder's configuration file in a model directory.
+/// The model's configuration (Hugging Face `config.json`) in a model
+/// directory.
 pub const CONFIG_FILE: &str = "config.json";
 /// The tokenizer file in a model directory.
 pub const TOKENIZER_FILE: &str = "tokenizer.json";
-/// The weights file in a model directory.
-pub const WEIGHTS_FILE: &str = "model.safetensors";
+/// The ONNX model in a model directory.
+pub const MODEL_FILE: &str = "model.onnx";
 /// The files a model directory must hold, sorted.
-pub const MODEL_FILES: [&str; 3] = [CONFIG_FILE, WEIGHTS_FILE, TOKENIZER_FILE];
+pub const MODEL_FILES: [&str; 3] = [CONFIG_FILE, MODEL_FILE, TOKENIZER_FILE];
+
+/// The SHA-256 of a model's three files, lowercase hex. A collection
+/// stores them and refuses to embed with files that differ.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct ModelHashes {
+  /// Of `model.onnx`.
+  pub model: String,
+  /// Of `tokenizer.json`.
+  pub tokenizer: String,
+  /// Of `config.json`.
+  pub config: String,
+}
+
+impl ModelHashes {
+  /// The three hashes.
+  pub fn new(
+    model: impl Into<String>,
+    tokenizer: impl Into<String>,
+    config: impl Into<String>,
+  ) -> Self {
+    Self {
+      model: model.into(),
+      tokenizer: tokenizer.into(),
+      config: config.into(),
+    }
+  }
+
+  /// `(file name, hash)` of each file.
+  pub fn files(&self) -> [(&'static str, &str); 3] {
+    [
+      (MODEL_FILE, &self.model),
+      (TOKENIZER_FILE, &self.tokenizer),
+      (CONFIG_FILE, &self.config),
+    ]
+  }
+}
 
 /// The environment variable naming the models directory.
 pub const MODELS_ENV: &str = "MUNINN_MODELS";

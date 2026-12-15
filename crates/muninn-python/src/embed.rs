@@ -158,10 +158,16 @@ impl Embedder {
     self.inner.dim()
   }
 
-  /// SHA-256 of the weights file it loaded.
+  /// SHA-256 of the three files it loaded, as a dict with the keys
+  /// `model`, `tokenizer` and `config`.
   #[getter]
-  fn weights_sha256(&self) -> &str {
-    self.inner.weights_sha256()
+  fn sha256<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    let h = self.inner.hashes();
+    d.set_item("model", &h.model)?;
+    d.set_item("tokenizer", &h.tokenizer)?;
+    d.set_item("config", &h.config)?;
+    Ok(d)
   }
 
   /// The prefix put in front of queries by `embed_query`.
@@ -260,20 +266,17 @@ pub fn default_models_dir() -> Option<PathBuf> {
   muninn::embed::models_dir()
 }
 
-/// Writes a tiny random model (for tests) into `dir`. Not part of the
-/// API.
+/// Tells muninn where the ONNX Runtime library is (the package calls it
+/// with the library it ships); see `muninn_embed::set_onnxruntime_path`.
 #[pyfunction]
-#[pyo3(name = "_write_tiny_model")]
-pub fn write_tiny_model(
-  py: Python<'_>,
-  dir: PathBuf,
-  seed: u64,
-) -> PyResult<()> {
-  muninn::embed::testing::write_model(
-    &dir,
-    &muninn::embed::testing::TinyConfig::default(),
-    seed,
-  )
-  .map(|_| ())
-  .map_err(|e| to_py(py, Failure::Engine(e.into())))
+#[pyo3(name = "_set_onnxruntime_path")]
+pub fn set_onnxruntime_path(path: PathBuf) {
+  muninn::embed::set_onnxruntime_path(path);
+}
+
+/// The ONNX Runtime library's version and build, loading it if needed.
+#[pyfunction]
+pub fn onnxruntime_version(py: Python<'_>) -> PyResult<String> {
+  muninn::embed::onnxruntime_version()
+    .map_err(|e| to_py(py, Failure::Engine(e)))
 }

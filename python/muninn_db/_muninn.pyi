@@ -103,8 +103,8 @@ class Embedder:
   def dim(self) -> int:
     """Dimensions of the vectors."""
   @property
-  def weights_sha256(self) -> str:
-    """SHA-256 of the weights file it loaded."""
+  def sha256(self) -> Dict[str, str]:
+    """SHA-256 of the files it loaded: "model", "tokenizer", "config"."""
   @property
   def query_prefix(self) -> str: ...
   @property
@@ -123,6 +123,12 @@ def known_models_list() -> List[Dict[str, Any]]:
 
 def default_models_dir() -> Optional[str]:
   """The default models directory (see `muninn_db.models_dir`)."""
+
+def onnxruntime_version() -> str:
+  """The ONNX Runtime library's version and build, loading it if
+  needed; raises UnavailableError when it cannot be loaded."""
+
+def _set_onnxruntime_path(path: str) -> None: ...
 
 class Collection:
   """A collection of documents, searchable by vector, text or both."""

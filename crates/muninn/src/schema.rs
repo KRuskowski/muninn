@@ -1,7 +1,7 @@
 //! Collection schemas and their stored (JSON) form.
 
 use muninn_core::{Error, Metric, Result};
-use muninn_embed::Pooling;
+use muninn_embed::{ModelHashes, Pooling};
 use muninn_text::{AnalyzerConfig, StemmerChoice};
 use muninn_vector::Quantization;
 use serde_json::{Value, json};
@@ -201,10 +201,25 @@ impl Schema {
         e.max_tokens
       ));
     }
-    if !(e.weights_sha256.is_empty() || is_sha256(&e.weights_sha256)) {
+    let given = e
+      .sha256
+      .files()
+      .iter()
+      .filter(|(_, h)| !h.is_empty())
+      .count();
+    if given != 0 && given != 3 {
       return bad(
-        "weights_sha256 must be 64 lowercase hexadecimal digits".into(),
+        "sha256 needs the hashes of all three files (model, tokenizer, \
+         config) or none"
+          .into(),
       );
+    }
+    for (file, h) in e.sha256.files() {
+      if !(h.is_empty() || is_sha256(h)) {
+        return bad(format!(
+          "sha256 of {file} must be 64 lowercase hexadecimal digits"
+        ));
+      }
     }
     if let Some(m) = muninn_embed::known_model(&e.model) {
       if m.dim != v.dim {
@@ -213,13 +228,12 @@ impl Schema {
           m.name, m.dim, v.dim
         ));
       }
-      if !e.weights_sha256.is_empty() && e.weights_sha256 != m.weights().sha256
-      {
+      if given != 0 && e.sha256 != m.hashes() {
         return bad(format!(
-          "weights_sha256 {} is not that of {} ({})",
-          e.weights_sha256,
+          "sha256 {:?} are not the hashes of {}'s files ({:?})",
+          e.sha256,
           m.name,
-          m.weights().sha256
+          m.hashes()
         ));
       }
       if e.max_tokens > m.max_tokens.max(512) {
@@ -427,11 +441,9 @@ impl Schema {
     if s
       .embedding
       .as_ref()
-      .is_some_and(|e| e.weights_sha256.is_empty())
+      .is_some_and(|e| e.sha256.model.is_empty())
     {
-      return Err(Error::corrupt(
-        "stored schema: embedding without weights_sha256",
-      ));
+      return Err(Error::corrupt("stored schema: embedding without sha256"));
     }
     Ok(s)
   }
@@ -664,10 +676,12 @@ fn check_model_name(name: &str) -> Result<()> {
 /// alone ([`crate::Query::semantic`], [`crate::Query::hybrid_text`]).
 ///
 /// The model is a directory named [`Embedding::model`] under the models
-/// directory ([`crate::Options::models_dir`]), in the Hugging Face layout
-/// (`config.json`, `tokenizer.json`, `model.safetensors`). A collection
-/// records the SHA-256 of the weights it was created with and refuses to
-/// embed with any other file, so its vectors always come from one model.
+/// directory ([`crate::Options::models_dir`]) holding the model exported
+/// to ONNX (`model.onnx`), its `tokenizer.json` and `config.json`. A
+/// collection records the SHA-256 of the three files it was created with
+/// and refuses to embed with any other files, so its vectors always come
+/// from one model. The model runs on ONNX Runtime (see
+/// [`crate::embed`]).
 /// Vectors given with a document are stored as they are.
 ///
 /// Embedding needs the `embed` feature of this crate (the `muninn`
@@ -689,10 +703,11 @@ pub struct Embedding {
   /// The model's name: a known model ([`crate::embed::known_models`]) or
   /// the name of a directory under the models directory.
   pub model: String,
-  /// SHA-256 of the model's `model.safetensors`, lowercase hex. Known
-  /// models bring theirs; for other models it is empty until the
-  /// collection is created, which reads it from the file.
-  pub weights_sha256: String,
+  /// SHA-256 of the model's three files (`model.onnx`,
+  /// `tokenizer.json`, `config.json`), lowercase hex. Known models bring
+  /// theirs; for other models they are empty until the collection is
+  /// created, which reads them from the files.
+  pub sha256: ModelHashes,
   /// The text fields whose text is embedded, joined by a line break in
   /// this order (fields a document leaves out are skipped). Empty means
   /// all text fields of the schema (the stored schema lists them).
@@ -724,7 +739,7 @@ impl Embedding {
     })?;
     Ok(Embedding {
       model: m.name.to_string(),
-      weights_sha256: m.weights().sha256.to_string(),
+      sha256: m.hashes(),
       fields: Vec::new(),
       pooling: m.pooling,
       normalize: m.normalize,
@@ -736,12 +751,12 @@ impl Embedding {
 
   /// Any other BERT-family model, in directory `name` under the models
   /// directory, pooled with `pooling`: vectors normalised, 512 tokens, no
-  /// prefixes, unless set. The weights' hash is read from the model when
+  /// prefixes, unless set. The files' hashes are read from the model when
   /// the collection is created.
   pub fn custom(name: impl Into<String>, pooling: Pooling) -> Embedding {
     Embedding {
       model: name.into(),
-      weights_sha256: String::new(),
+      sha256: ModelHashes::default(),
       fields: Vec::new(),
       pooling,
       normalize: true,
@@ -760,9 +775,9 @@ impl Embedding {
     self
   }
 
-  /// Sets the expected SHA-256 of `model.safetensors`.
-  pub fn weights_sha256(mut self, hex: impl Into<String>) -> Self {
-    self.weights_sha256 = hex.into();
+  /// Sets the expected SHA-256 of the model's three files.
+  pub fn sha256(mut self, hashes: ModelHashes) -> Self {
+    self.sha256 = hashes;
     self
   }
 
@@ -829,7 +844,9 @@ impl Embedding {
   /// The JSON form, every setting spelled out:
   ///
   /// ```json
-  /// {"model": "bge-small-en-v1.5", "weights_sha256": "3c9f...",
+  /// {"model": "bge-small-en-v1.5",
+  ///  "sha256": {"model": "828e...", "tokenizer": "d241...",
+  ///             "config": "094f..."},
   ///  "fields": ["body"], "pooling": "cls", "normalize": true,
   ///  "max_tokens": 512,
   ///  "query_prefix": "Represent this sentence for searching relevant passages: ",
@@ -838,7 +855,11 @@ impl Embedding {
   pub fn to_json(&self) -> Value {
     json!({
       "model": self.model,
-      "weights_sha256": self.weights_sha256,
+      "sha256": {
+        "model": self.sha256.model,
+        "tokenizer": self.sha256.tokenizer,
+        "config": self.sha256.config,
+      },
       "fields": self.fields,
       "pooling": self.pooling.name(),
       "normalize": self.normalize,
@@ -852,8 +873,9 @@ impl Embedding {
   /// needed for a known model: every other key takes the model's value
   /// (`fields`: all text fields). Another model needs `pooling` (`cls`
   /// or `mean`); `normalize` defaults to true, `max_tokens` to 512, the
-  /// prefixes to none, `weights_sha256` to the hash of the file when the
-  /// collection is created. `text_fields` are the schema's, the default
+  /// prefixes to none, `sha256` (an object with the hashes of `model`,
+  /// `tokenizer` and `config`) to those of the files when the collection
+  /// is created. `text_fields` are the schema's, the default
   /// of `fields`. Unknown keys are refused.
   pub fn from_json(v: &Value, text_fields: &[String]) -> Result<Embedding> {
     Embedding::parse(v, text_fields)
@@ -867,7 +889,7 @@ impl Embedding {
       at,
       &[
         "model",
-        "weights_sha256",
+        "sha256",
         "fields",
         "pooling",
         "normalize",
@@ -913,8 +935,18 @@ impl Embedding {
         v => Ok(Some(string(v, &format!("{at}.{k}"))?.to_string())),
       }
     };
-    if let Some(h) = text("weights_sha256")? {
-      e.weights_sha256 = h;
+    match o.get("sha256") {
+      None | Some(Value::Null) => {}
+      Some(h) => {
+        let at = "schema.embedding.sha256";
+        let ho = object(h, at)?;
+        known(ho, at, &["model", "tokenizer", "config"])?;
+        let get = |k: &str| -> Result<String> {
+          Ok(string(ho.get(k), &format!("{at}.{k}"))?.to_string())
+        };
+        e.sha256 =
+          ModelHashes::new(get("model")?, get("tokenizer")?, get("config")?);
+      }
     }
     if let Some(p) = text("query_prefix")? {
       e.query_prefix = p;

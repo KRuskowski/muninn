@@ -165,6 +165,6 @@ pub use types::{
 };
 
 pub use muninn_core::{Error, Metric, Result};
-pub use muninn_embed::Pooling;
+pub use muninn_embed::{ModelHashes, Pooling};
 pub use muninn_text::{AnalyzerConfig, StemmerChoice};
 pub use muninn_vector::Quantization;

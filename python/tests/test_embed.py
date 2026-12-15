@@ -3,6 +3,8 @@ search by meaning, `Embedder`, and the table of known models. Uses a tiny
 random model (nothing is downloaded)."""
 
 import os
+import pathlib
+import shutil
 
 import numpy as np
 import pytest
@@ -17,12 +19,15 @@ from muninn_db import (
   UnavailableError,
   VectorField,
 )
-from muninn_db._muninn import _write_tiny_model
+TINY = (pathlib.Path(__file__).resolve().parents[2]
+        / "crates/muninn-embed/tests/data/tiny")
 
 @pytest.fixture
 def models(tmp_path):
   m = tmp_path / "models"
-  _write_tiny_model(m / "tiny", 3)
+  (m / "tiny").mkdir(parents=True)
+  for f in ("model.onnx", "tokenizer.json", "config.json"):
+    shutil.copy(TINY / f, m / "tiny" / f)
   return m
 
 @pytest.fixture
@@ -33,7 +38,7 @@ def notes(tmp_path, models):
     vector=VectorField(32, index="flat"),
     text_fields=["title", "body"],
     embedding=Embedding("tiny", pooling="mean", fields=["body"],
-                        query_prefix="q: "),
+                        max_tokens=64, query_prefix="q: "),
   ))
   c.upsert([
     {"id": 1, "text": {"title": "x", "body": "the cat"}},
@@ -51,8 +56,10 @@ def test_known_models():
   assert bge["dim"] == 384 and bge["pooling"] == "cls"
   assert bge["query_prefix"].startswith("Represent this sentence")
   assert {f["name"] for f in bge["files"]} == {
-    "config.json", "tokenizer.json", "model.safetensors"}
+    "config.json", "tokenizer.json", "model.onnx"}
   assert all(len(f["sha256"]) == 64 for f in bge["files"])
+  names = [m["name"] for m in muninn_db.known_models()]
+  assert "bge-small-en-v1.5-int8" in names
 
 def test_models_dir_follows_the_environment(monkeypatch, tmp_path):
   monkeypatch.setenv("MUNINN_MODELS", str(tmp_path))
@@ -61,9 +68,12 @@ def test_models_dir_follows_the_environment(monkeypatch, tmp_path):
 def test_embedder(models):
   with pytest.raises(InvalidArgumentError, match="pooling"):
     Embedder("tiny", models_dir=models)
-  e = Embedder("tiny", models_dir=models, pooling="mean",
+  assert "ORT" in muninn_db.onnxruntime_version()
+  e = Embedder("tiny", models_dir=models, pooling="mean", max_tokens=64,
                query_prefix="q: ")
-  assert e.dim == 32 and len(e.weights_sha256) == 64
+  assert e.dim == 32
+  assert sorted(e.sha256) == ["config", "model", "tokenizer"]
+  assert all(len(h) == 64 for h in e.sha256.values())
   v = e.embed(["the cat", "a dog"])
   assert v.shape == (2, 32) and v.dtype == np.float32
   assert np.allclose(np.linalg.norm(v, axis=1), 1, atol=1e-5)
@@ -82,8 +92,8 @@ def test_collection_embeds_documents(notes, models):
   s = notes.schema
   assert s.embedding.model == "tiny"
   assert s.embedding.fields == ("body",)
-  assert len(s.embedding.weights_sha256) == 64
-  e = Embedder("tiny", models_dir=models, pooling="mean")
+  assert sorted(s.embedding.sha256) == ["config", "model", "tokenizer"]
+  e = Embedder("tiny", models_dir=models, pooling="mean", max_tokens=64)
   got = notes.get(2)["vector"]
   want = e.embed(["a fast vector database"])[0]
   assert float(np.dot(got, want)) > 0.99999
@@ -151,3 +161,21 @@ def test_embed_with_a_known_model():
                       models_dir=d, query=True)
   assert q.shape == (384,)
   assert float(np.dot(q, v[0])) > 0.5
+
+def test_other_files_are_refused(tmp_path, models):
+  db = muninn_db.Database.open(tmp_path / "db2", durability="none",
+                               models_dir=models)
+  c = db.create_collection("n", {
+    "vector": {"dim": 32}, "text_fields": ["body"],
+    "embedding": {"model": "tiny", "pooling": "cls", "max_tokens": 64}})
+  db.close()
+  for f in ("model.onnx", "tokenizer.json", "config.json"):
+    with open(models / "tiny" / f, "ab") as out:
+      out.write(b" ")
+    db = muninn_db.Database.open(tmp_path / "db2", durability="none",
+                                 models_dir=models)
+    with pytest.raises(UnavailableError, match="refusing"):
+      db.collection("n").upsert([{"id": 1, "text": {"body": "x"}}])
+    db.close()
+    shutil.copy(TINY / f, models / "tiny" / f)
+  del c

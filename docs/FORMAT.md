@@ -359,7 +359,9 @@ Format 2 (from 1.3) is format 1 plus the key `embedding`, and is written only by
 
 ```json
 "embedding": { "model": "bge-small-en-v1.5",
-               "weights_sha256": "3c9f31665447c8911517620762200d2245a2518d6e7208acc78cd9db317e21ad",
+               "sha256": { "model": "828e1496d7fabb79cfa4dcd84fa38625c0d3d21da474a00f08db0f559940cf35",
+                           "tokenizer": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+                           "config": "094f8e891b932f2000c92cfc663bac4c62069f5d8af5b5278c4306aef3084750" },
                "fields": ["body"], "pooling": "cls", "normalize": true,
                "max_tokens": 512,
                "query_prefix": "Represent this sentence for searching relevant passages: ",
@@ -367,7 +369,7 @@ Format 2 (from 1.3) is format 1 plus the key `embedding`, and is written only by
 ```
 
 - `model`: 1 to 255 bytes without `/`, `\`, `:` or NUL, not `.` or `..` (a directory name under the models directory).
-- `weights_sha256`: 64 lowercase hex digits, the SHA-256 of the model's `model.safetensors`; required in a stored schema. For a known model it must equal the published hash.
+- `sha256`: the SHA-256 (64 lowercase hex digits each) of the model directory's `model.onnx` (`model`), `tokenizer.json` (`tokenizer`) and `config.json` (`config`); required in a stored schema. For a known model they must equal the published hashes.
 - `fields`: text fields of the schema, unique, non-empty (written out in full; the default when creating is all text fields). Their texts are joined with `\n`, `document_prefix` in front.
 - `pooling`: `cls` or `mean`. `max_tokens`: 2..=8192 (and at most what a known model reads). Prefixes at most 4096 bytes.
 - The schema needs a vector field and at least one text field; for a known model `vector.dim` must equal the model's dimension.

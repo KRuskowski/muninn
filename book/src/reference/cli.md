@@ -130,4 +130,4 @@ Downloads over HTTPS from Hugging Face, at the revision muninn pins, trusting th
 {{#include ../../samples/cli-help/embed.txt}}
 ```
 
-Prints one line of JSON: `{"dim": N, "model": "...", "vectors": [[...], ...], "weights_sha256": "..."}`, one vector per text, in order. See [Embeddings](../concepts/embeddings.md#embedding-without-a-collection).
+Prints one line of JSON: `{"dim": N, "model": "...", "sha256": {"config": "...", "model": "...", "tokenizer": "..."}, "vectors": [[...], ...]}`, one vector per text, in order. See [Embeddings](../concepts/embeddings.md#embedding-without-a-collection).

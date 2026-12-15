@@ -1,11 +1,21 @@
-//! The encoder against a plain `f64` implementation of BERT, on tiny
-//! random models: every layer, both poolings, the activations, groups of
-//! texts, truncation, thread counts. Runs without downloading anything.
+//! The embedder on the tiny test model (`tests/data/tiny`, written by
+//! `scripts/tiny-onnx-model.py`) against the PyTorch reference recorded
+//! with it: token ids, both poolings, truncation, batches, threads, and
+//! the refusal of files other than the expected ones. Needs no network;
+//! needs ONNX Runtime (`ORT_DYLIB_PATH`, see
+//! `scripts/fetch-onnxruntime.py`).
 
 use std::path::PathBuf;
 
-use muninn_embed::testing::{Tensors, TinyConfig, write_model};
-use muninn_embed::{Embedder, ModelSettings, Pooling};
+use muninn_core::Error;
+use muninn_embed::testing::{TINY_DIM, tiny_model_dir, write_tiny_model};
+use muninn_embed::{Embedder, ModelHashes, ModelSettings, Pooling};
+use serde_json::Value;
+
+fn reference() -> Value {
+  let p = tiny_model_dir().join("reference.json");
+  serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
+}
 
 fn temp(name: &str) -> PathBuf {
   let d = std::env::temp_dir()
@@ -14,266 +24,123 @@ fn temp(name: &str) -> PathBuf {
   d
 }
 
-fn t<'a>(w: &'a Tensors, name: &str) -> &'a [f32] {
-  &w[name].1
+fn texts(r: &Value) -> Vec<String> {
+  r["texts"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|t| t.as_str().unwrap().to_string())
+    .collect()
 }
 
-/// `x[rows, n_in] * W^T + b`, W being `[n_out, n_in]`.
-fn linear(x: &[f64], rows: usize, w: &[f32], b: &[f32]) -> Vec<f64> {
-  let n_out = b.len();
-  let n_in = w.len() / n_out;
-  let mut y = vec![0f64; rows * n_out];
-  for r in 0..rows {
-    for o in 0..n_out {
-      let mut s = f64::from(b[o]);
-      for i in 0..n_in {
-        s += x[r * n_in + i] * f64::from(w[o * n_in + i]);
-      }
-      y[r * n_out + o] = s;
-    }
-  }
-  y
+fn floats(v: &Value) -> Vec<f32> {
+  v.as_array()
+    .unwrap()
+    .iter()
+    .map(|x| x.as_f64().unwrap() as f32)
+    .collect()
 }
 
-fn norm(x: &mut [f64], g: &[f32], b: &[f32]) {
-  let h = g.len();
-  for row in x.chunks_mut(h) {
-    let m = row.iter().sum::<f64>() / h as f64;
-    let v = row.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / h as f64;
-    for (i, x) in row.iter_mut().enumerate() {
-      *x = (*x - m) / (v + 1e-12).sqrt() * f64::from(g[i]) + f64::from(b[i]);
-    }
-  }
+fn settings(pool: Pooling) -> ModelSettings {
+  ModelSettings::new(pool).max_tokens(64)
 }
 
-fn erf(x: f64) -> f64 {
-  // Abramowitz-Stegun would not do here; a series is exact enough.
-  if x.abs() > 6.0 {
-    return x.signum();
-  }
-  let mut sum = x;
-  let mut term = x;
-  let mut n = 0.0;
-  while term.abs() > 1e-18 {
-    n += 1.0;
-    term *= -x * x / n;
-    sum += term / (2.0 * n + 1.0);
-  }
-  2.0 / std::f64::consts::PI.sqrt() * sum
-}
-
-/// BERT, written out plainly in `f64`.
-fn reference(
-  w: &Tensors,
-  cfg: &TinyConfig,
-  ids: &[u32],
-  pool: Pooling,
-) -> Vec<f64> {
-  let h = cfg.hidden;
-  let n = ids.len();
-  let mut x = vec![0f64; n * h];
-  for (p, &id) in ids.iter().enumerate() {
-    for j in 0..h {
-      x[p * h + j] =
-        f64::from(
-          t(w, "embeddings.word_embeddings.weight")[id as usize * h + j],
-        ) + f64::from(t(w, "embeddings.position_embeddings.weight")[p * h + j])
-          + f64::from(t(w, "embeddings.token_type_embeddings.weight")[j]);
+fn check(pool: Pooling, key: &str, threads: usize) -> Vec<Vec<f32>> {
+  let r = reference();
+  let texts = texts(&r);
+  let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+  let e = Embedder::open(&tiny_model_dir(), &settings(pool), threads).unwrap();
+  assert_eq!(e.dim(), TINY_DIM);
+  let got = e.embed(&refs).unwrap();
+  for (i, t) in refs.iter().enumerate() {
+    let ids: Vec<u32> = r["token_ids"][i]
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|x| x.as_u64().unwrap() as u32)
+      .collect();
+    assert_eq!(e.token_ids(t).unwrap(), ids, "token ids of {t:?}");
+    let want = floats(&r[key][i]);
+    for (g, w) in got[i].iter().zip(&want) {
+      assert!((g - w).abs() < 1e-5, "{key} {t:?}: {g} vs {w}");
     }
   }
-  norm(
-    &mut x,
-    t(w, "embeddings.LayerNorm.weight"),
-    t(w, "embeddings.LayerNorm.bias"),
-  );
-  let d = h / cfg.heads;
-  for l in 0..cfg.layers {
-    let p = |s: &str| format!("encoder.layer.{l}.{s}");
-    let lin = |x: &[f64], rows, name: &str| {
-      linear(
-        x,
-        rows,
-        t(w, &p(&format!("{name}.weight"))),
-        t(w, &p(&format!("{name}.bias"))),
-      )
-    };
-    let q = lin(&x, n, "attention.self.query");
-    let k = lin(&x, n, "attention.self.key");
-    let v = lin(&x, n, "attention.self.value");
-    let mut ctx = vec![0f64; n * h];
-    for head in 0..cfg.heads {
-      for i in 0..n {
-        let mut s: Vec<f64> = (0..n)
-          .map(|j| {
-            (0..d)
-              .map(|c| q[i * h + head * d + c] * k[j * h + head * d + c])
-              .sum::<f64>()
-              / (d as f64).sqrt()
-          })
-          .collect();
-        let m = s.iter().cloned().fold(f64::MIN, f64::max);
-        s.iter_mut().for_each(|v| *v = (*v - m).exp());
-        let z: f64 = s.iter().sum();
-        for c in 0..d {
-          ctx[i * h + head * d + c] =
-            (0..n).map(|j| s[j] / z * v[j * h + head * d + c]).sum();
-        }
-      }
-    }
-    let mut a = lin(&ctx, n, "attention.output.dense");
-    a.iter_mut().zip(&x).for_each(|(a, x)| *a += x);
-    norm(
-      &mut a,
-      t(w, &p("attention.output.LayerNorm.weight")),
-      t(w, &p("attention.output.LayerNorm.bias")),
-    );
-    let mut f = lin(&a, n, "intermediate.dense");
-    for v in f.iter_mut() {
-      *v = match cfg.act {
-        "relu" => v.max(0.0),
-        "gelu_new" => {
-          0.5
-            * *v
-            * (1.0
-              + ((2.0 / std::f64::consts::PI).sqrt()
-                * (*v + 0.044715 * v.powi(3)))
-              .tanh())
-        }
-        _ => 0.5 * *v * (1.0 + erf(*v / 2f64.sqrt())),
-      };
-    }
-    let mut y = lin(&f, n, "output.dense");
-    y.iter_mut().zip(&a).for_each(|(y, a)| *y += a);
-    norm(
-      &mut y,
-      t(w, &p("output.LayerNorm.weight")),
-      t(w, &p("output.LayerNorm.bias")),
-    );
-    x = y;
-  }
-  let mut out = match pool {
-    Pooling::Cls => x[..h].to_vec(),
-    _ => (0..h)
-      .map(|j| (0..n).map(|i| x[i * h + j]).sum::<f64>() / n as f64)
-      .collect(),
-  };
-  let len = out.iter().map(|v| v * v).sum::<f64>().sqrt();
-  out.iter_mut().for_each(|v| *v /= len);
-  out
-}
-
-const TEXTS: [&str; 9] = [
-  "",
-  "the cat",
-  "a fast vector database for rust and python",
-  "Meaning, not keywords! Search notes; the agent asks?",
-  "zzzz qqqq xylophone",
-  "the dog the cat the dog the cat the dog the cat the dog the cat the \
-   dog the cat the dog the cat the dog the cat the dog the cat the dog \
-   the cat the dog the cat",
-  "1234567890",
-  "ünïcödé çafé 向量",
-  "x",
-];
-
-fn check(cfg: TinyConfig, pool: Pooling, max_tokens: usize) {
-  let dir = temp(&format!("{}-{:?}-{max_tokens}", cfg.act, pool));
-  let w = write_model(&dir, &cfg, 7).unwrap();
-  let settings = ModelSettings::new(pool).max_tokens(max_tokens);
-  let e = Embedder::open(&dir, &settings, 3).unwrap();
-  assert_eq!(e.dim(), cfg.hidden);
-  let got = e.embed(&TEXTS).unwrap();
-  for (text, v) in TEXTS.iter().zip(&got) {
-    let ids = e.token_ids(text).unwrap();
-    assert!(ids.len() <= max_tokens);
-    assert_eq!(ids[0], 2, "starts with [CLS]");
-    assert_eq!(*ids.last().unwrap(), 3, "ends with [SEP]");
-    let want = reference(&w, &cfg, &ids, pool);
-    for (g, w) in v.iter().zip(&want) {
-      assert!(
-        (f64::from(*g) - w).abs() < 2e-5,
-        "{:?} {pool:?} {text:?}: {g} vs {w}",
-        cfg.act
-      );
-    }
-  }
-  // Same numbers with one thread, and from a second call.
-  let one = Embedder::open(&dir, &settings, 1).unwrap();
-  assert_eq!(one.embed(&TEXTS).unwrap(), got);
-  assert_eq!(e.embed(&TEXTS).unwrap(), got);
-  std::fs::remove_dir_all(&dir).unwrap();
+  got
 }
 
 #[test]
 fn cls_pooling_matches_the_reference() {
-  check(TinyConfig::default(), Pooling::Cls, 64);
+  check(Pooling::Cls, "cls", 2);
 }
 
 #[test]
 fn mean_pooling_matches_the_reference() {
-  check(TinyConfig::default(), Pooling::Mean, 64);
+  check(Pooling::Mean, "mean", 2);
 }
 
+/// The same vectors, bit for bit, with any number of threads.
 #[test]
-fn truncated_texts_match_the_reference() {
-  check(TinyConfig::default(), Pooling::Mean, 12);
-  check(TinyConfig::default(), Pooling::Cls, 5);
-}
-
-#[test]
-fn activations_match_the_reference() {
-  for act in ["gelu_new", "relu"] {
-    check(
-      TinyConfig {
-        act,
-        ..TinyConfig::default()
-      },
-      Pooling::Cls,
-      64,
-    );
+fn thread_count_does_not_change_vectors() {
+  let one = check(Pooling::Mean, "mean", 1);
+  for t in [2, 3, 8] {
+    assert_eq!(check(Pooling::Mean, "mean", t), one, "{t} threads");
   }
 }
 
-/// Many texts: several groups of stacked texts, longest first, results
-/// in input order.
+/// A text embedded alone or padded in a batch with longer ones gets
+/// (nearly) the same vector: padding is masked out.
 #[test]
-fn many_texts_keep_their_order() {
-  let cfg = TinyConfig {
-    hidden: 16,
-    heads: 2,
-    intermediate: 32,
-    layers: 1,
-    max_positions: 512,
-    act: "gelu",
-  };
-  let dir = temp("many");
-  let w = write_model(&dir, &cfg, 3).unwrap();
-  let e = Embedder::open(&dir, &ModelSettings::new(Pooling::Mean), 4).unwrap();
-  let texts: Vec<String> = (0..300)
-    .map(|i| "the cat a dog ".repeat(i % 37 + 1) + &i.to_string())
-    .collect();
+fn padding_does_not_change_vectors() {
+  let r = reference();
+  let texts = texts(&r);
   let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
-  let got = e.embed(&refs).unwrap();
-  assert_eq!(got.len(), 300);
-  for i in [0, 1, 36, 37, 150, 299] {
-    let want =
-      reference(&w, &cfg, &e.token_ids(refs[i]).unwrap(), Pooling::Mean);
-    for (g, w) in got[i].iter().zip(&want) {
-      assert!((f64::from(*g) - w).abs() < 2e-5, "text {i}");
-    }
+  let e =
+    Embedder::open(&tiny_model_dir(), &settings(Pooling::Cls), 2).unwrap();
+  let batch = e.embed(&refs).unwrap();
+  for (i, t) in refs.iter().enumerate() {
+    let alone = &e.embed(&[t]).unwrap()[0];
+    let cos: f32 = alone.iter().zip(&batch[i]).map(|(a, b)| a * b).sum();
+    assert!(cos > 0.999_999, "{t:?}: cosine {cos}");
   }
   assert!(e.embed(&[]).unwrap().is_empty());
-  std::fs::remove_dir_all(&dir).unwrap();
+  // Many texts: several runs, results in input order.
+  let many: Vec<String> =
+    (0..100).map(|i| "the cat ".repeat(i % 20 + 1)).collect();
+  let m: Vec<&str> = many.iter().map(String::as_str).collect();
+  let all = e.embed(&m).unwrap();
+  for i in [0, 19, 20, 99] {
+    let alone = &e.embed(&[m[i]]).unwrap()[0];
+    let cos: f32 = alone.iter().zip(&all[i]).map(|(a, b)| a * b).sum();
+    assert!(cos > 0.999_999, "text {i}");
+  }
+}
+
+#[test]
+fn texts_are_cut_at_max_tokens() {
+  let e = Embedder::open(
+    &tiny_model_dir(),
+    &ModelSettings::new(Pooling::Cls).max_tokens(5),
+    1,
+  )
+  .unwrap();
+  let ids = e.token_ids("the cat the dog the cat").unwrap();
+  assert_eq!(ids.len(), 5);
+  assert_eq!((ids[0], ids[4]), (2, 3), "[CLS] ... [SEP]");
+  let err = Embedder::open(
+    &tiny_model_dir(),
+    &settings(Pooling::Cls).max_tokens(65),
+    1,
+  )
+  .unwrap_err();
+  assert!(err.to_string().contains("max_tokens"), "{err}");
 }
 
 #[test]
 fn prefixes_are_put_in_front() {
-  let dir = temp("prefix");
-  write_model(&dir, &TinyConfig::default(), 1).unwrap();
-  let s = ModelSettings::new(Pooling::Cls)
+  let s = settings(Pooling::Cls)
     .query_prefix("search: ")
     .document_prefix("note: ");
-  let e = Embedder::open(&dir, &s, 2).unwrap();
+  let e = Embedder::open(&tiny_model_dir(), &s, 1).unwrap();
   assert_eq!(
     e.embed_query("cat").unwrap(),
     e.embed(&["search: cat"]).unwrap()[0]
@@ -282,49 +149,66 @@ fn prefixes_are_put_in_front() {
     e.embed_documents(&["cat"]).unwrap(),
     e.embed(&["note: cat"]).unwrap()
   );
-  std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Each of the three files is checked against its expected hash before
+/// it is used; a mismatch is `Unavailable` and names the file.
 #[test]
-fn bad_models_are_refused() {
-  let dir = temp("bad");
-  write_model(&dir, &TinyConfig::default(), 1).unwrap();
-  let s = ModelSettings::new(Pooling::Cls);
-  // More tokens than the model has positions.
-  let err = Embedder::open(&dir, &s.clone().max_tokens(513), 1).unwrap_err();
-  assert!(err.to_string().contains("max_tokens"), "{err}");
-  // Missing file.
+fn other_files_are_refused() {
+  let dir = temp("hashes");
+  write_tiny_model(&dir).unwrap();
+  let s = settings(Pooling::Cls);
+  let e = Embedder::open(&dir, &s, 1).unwrap();
+  let want = e.hashes().clone();
+  assert_eq!(
+    want.model,
+    muninn_embed::sha256_file(&dir.join("model.onnx")).unwrap()
+  );
+  Embedder::open_verified(&dir, &s, 1, &want).unwrap();
+  for file in ["model.onnx", "tokenizer.json", "config.json"] {
+    write_tiny_model(&dir).unwrap();
+    let mut bytes = std::fs::read(dir.join(file)).unwrap();
+    bytes.push(b' ');
+    std::fs::write(dir.join(file), bytes).unwrap();
+    match Embedder::open_verified(&dir, &s, 1, &want).unwrap_err() {
+      Error::Unavailable(m) => {
+        assert!(m.contains(file) && m.contains("refusing"), "{m}")
+      }
+      e => panic!("{file}: {e}"),
+    }
+  }
+  // Missing files.
+  write_tiny_model(&dir).unwrap();
   std::fs::remove_file(dir.join("tokenizer.json")).unwrap();
-  let err = Embedder::open(&dir, &s, 1).unwrap_err();
-  assert!(matches!(err, muninn_core::Error::NotFound(_)), "{err}");
-  // Not a BERT encoder.
-  write_model(&dir, &TinyConfig::default(), 1).unwrap();
-  let cfg = std::fs::read_to_string(dir.join("config.json")).unwrap();
-  std::fs::write(
-    dir.join("config.json"),
-    cfg.replace("\"bert\"", "\"llama\""),
-  )
-  .unwrap();
-  let err = Embedder::open(&dir, &s, 1).unwrap_err();
-  assert!(err.to_string().contains("llama"), "{err}");
-  // Damaged weights.
-  write_model(&dir, &TinyConfig::default(), 1).unwrap();
-  let w = std::fs::read(dir.join("model.safetensors")).unwrap();
-  std::fs::write(dir.join("model.safetensors"), &w[..w.len() / 2]).unwrap();
-  assert!(Embedder::open(&dir, &s, 1).is_err());
+  assert!(matches!(
+    Embedder::open(&dir, &s, 1),
+    Err(Error::NotFound(_))
+  ));
+  // Not an ONNX model.
+  write_tiny_model(&dir).unwrap();
+  std::fs::write(dir.join("model.onnx"), b"not a model").unwrap();
+  assert!(matches!(
+    Embedder::open(&dir, &s, 1),
+    Err(Error::InvalidArgument(_))
+  ));
+  let none = ModelHashes::default();
+  assert!(Embedder::open_verified(&tiny_model_dir(), &s, 1, &none).is_err());
   std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
-fn weights_hash_is_the_files() {
-  let dir = temp("hash");
-  write_model(&dir, &TinyConfig::default(), 1).unwrap();
-  let e = Embedder::open(&dir, &ModelSettings::new(Pooling::Cls), 1).unwrap();
-  let want = muninn_embed::sha256_file(&dir.join("model.safetensors")).unwrap();
-  assert_eq!(e.weights_sha256(), want);
+fn hashes_are_the_files() {
   assert_eq!(
     muninn_embed::sha256_hex(b"abc"),
     "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
   );
-  std::fs::remove_dir_all(&dir).unwrap();
+  let e =
+    Embedder::open(&tiny_model_dir(), &settings(Pooling::Cls), 1).unwrap();
+  for (file, h) in e.hashes().files() {
+    assert_eq!(
+      h,
+      muninn_embed::sha256_file(&tiny_model_dir().join(file)).unwrap()
+    );
+  }
+  assert!(muninn_embed::onnxruntime_version().unwrap().contains("ORT"));
 }

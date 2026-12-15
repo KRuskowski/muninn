@@ -3,7 +3,7 @@
 //! A collection loads its model on first use, not at open: opening stays
 //! fast, and a collection whose model is missing still opens and serves
 //! everything that needs no embedding. Loading checks the SHA-256 of the
-//! weights against the schema and refuses any other file. Loaded models
+//! three files against the schema and refuses any other files. Loaded models
 //! are shared by every collection (of any database in the process) that
 //! uses the same files with the same settings and thread count, and
 //! freed when the last of them is closed. A failed load is not
@@ -138,7 +138,7 @@ fn embed(
 /// Loaded models by what makes them interchangeable.
 #[cfg(feature = "embed")]
 type Registry = std::collections::HashMap<
-  (std::path::PathBuf, String, String, usize),
+  (std::path::PathBuf, muninn_embed::ModelHashes, String, usize),
   std::sync::Weak<muninn_embed::Embedder>,
 >;
 
@@ -160,7 +160,7 @@ fn load(
   };
   let key = (
     dir.clone(),
-    e.weights_sha256.clone(),
+    e.sha256.clone(),
     format!(
       "{:?}/{}/{}",
       settings.pooling, settings.normalize, settings.max_tokens
@@ -174,7 +174,7 @@ fn load(
   if let Some(m) = reg.get(&key).and_then(std::sync::Weak::upgrade) {
     return Ok(m);
   }
-  if !dir.join(muninn_embed::WEIGHTS_FILE).exists() {
+  if !dir.join(muninn_embed::MODEL_FILE).exists() {
     let fetch = if muninn_embed::known_model(&e.model).is_some() {
       format!("download it with `muninn model fetch {}`", e.model)
     } else {
@@ -191,19 +191,17 @@ fn load(
       dir.display()
     )));
   }
-  let m = muninn_embed::Embedder::open(&dir, &settings, threads)?;
-  if m.weights_sha256() != e.weights_sha256 {
-    return Err(Error::Unavailable(format!(
-      "collection {name:?} was created with model {} whose weights have \
-       SHA-256 {}, but {} has SHA-256 {}: refusing to embed with a \
-       different model (restore the original files, or re-create the \
-       collection for the new ones)",
-      e.model,
-      e.weights_sha256,
-      dir.join(muninn_embed::WEIGHTS_FILE).display(),
-      m.weights_sha256()
-    )));
-  }
+  let m =
+    muninn_embed::Embedder::open_verified(&dir, &settings, threads, &e.sha256)
+      .map_err(|err| match err {
+        Error::Unavailable(m) => Error::Unavailable(format!(
+          "collection {name:?} was created with other files of model {}: {m} \
+       (restore the original files, or re-create the collection for the \
+       new ones)",
+          e.model
+        )),
+        err => err,
+      })?;
   if m.dim() != dim {
     return Err(Error::Unavailable(format!(
       "model {} in {} makes vectors of {} dimensions, collection {name:?} \
@@ -218,41 +216,49 @@ fn load(
   Ok(m)
 }
 
-/// The weights' SHA-256 of an embedding model that does not have one
-/// yet (a custom model), read from its file in the models directory.
-pub(crate) fn resolve_weights(
+/// The SHA-256 of the files of an embedding model that does not have
+/// them yet (a custom model), read from the models directory.
+pub(crate) fn resolve_hashes(
   schema: &mut Schema,
   opts: &Options,
 ) -> Result<()> {
   let Some(e) = schema.embedding.as_mut() else {
     return Ok(());
   };
-  if !e.weights_sha256.is_empty() {
+  if !e.sha256.model.is_empty() {
     return Ok(());
   }
   #[cfg(feature = "embed")]
   {
-    let path = opts
-      .resolved_models_dir()?
-      .join(&e.model)
-      .join(muninn_embed::WEIGHTS_FILE);
-    if !path.exists() {
-      return Err(Error::invalid(format!(
-        "embedding: model {} must be in the models directory when the \
-         collection is created ({} is missing), so that the collection \
-         can record which weights it uses; or give weights_sha256",
-        e.model,
-        path.display()
-      )));
+    let dir = opts.resolved_models_dir()?.join(&e.model);
+    let mut hashes = Vec::with_capacity(3);
+    for file in [
+      muninn_embed::MODEL_FILE,
+      muninn_embed::TOKENIZER_FILE,
+      muninn_embed::CONFIG_FILE,
+    ] {
+      let path = dir.join(file);
+      if !path.exists() {
+        return Err(Error::invalid(format!(
+          "embedding: model {} must be in the models directory when the \
+           collection is created ({} is missing), so that the collection \
+           can record which files it uses; or give their sha256",
+          e.model,
+          path.display()
+        )));
+      }
+      hashes.push(muninn_embed::sha256_file(&path)?);
     }
-    e.weights_sha256 = muninn_embed::sha256_file(&path)?;
+    let [model, tokenizer, config] = <[String; 3]>::try_from(hashes)
+      .map_err(|_| Error::invalid("three hashes"))?;
+    e.sha256 = muninn_embed::ModelHashes::new(model, tokenizer, config);
     Ok(())
   }
   #[cfg(not(feature = "embed"))]
   {
     let _ = opts;
     Err(Error::invalid(format!(
-      "embedding: give weights_sha256 for model {} (this build of muninn \
+      "embedding: give the sha256 of model {}'s files (this build of muninn \
        cannot read models: the `embed` feature is off)",
       e.model
     )))

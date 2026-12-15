@@ -1,6 +1,9 @@
-//! muninn's token ids and vectors against the reference implementation
-//! (Hugging Face `transformers` and `sentence-transformers`), recorded
-//! in `tests/data/reference.json` by `scripts/embed-reference.py`.
+//! muninn's token ids and vectors against the reference implementations:
+//! the float32 models against Hugging Face `transformers` and
+//! `sentence-transformers` (`tests/data/reference.json`, from
+//! `scripts/embed-reference.py`), the int8 model against fastembed 0.9.1
+//! (`tests/data/reference-fastembed.json`, from
+//! `scripts/embed-reference-fastembed.py`).
 //!
 //! These tests need the real model weights. They run when
 //! `MUNINN_TEST_MODELS` names a directory holding the models (for
@@ -76,7 +79,7 @@ fn cosine(a: &[f32], b: &[f32]) -> f64 {
 
 /// Each known model present: open it, with every file checked.
 fn present(dir: &std::path::Path, name: &str) -> Option<Embedder> {
-  if !dir.join(name).join(muninn_embed::WEIGHTS_FILE).exists() {
+  if !dir.join(name).join(muninn_embed::MODEL_FILE).exists() {
     eprintln!("skipped {name}: not in {}", dir.display());
     return None;
   }
@@ -171,4 +174,43 @@ fn vectors_do_not_depend_on_threads_or_batch() {
   assert_eq!(q, d[0]);
   // The same call on the same embedder again.
   assert_eq!(four.embed(&texts).unwrap(), all4);
+}
+
+/// The int8 model gives fastembed's vectors: the same ONNX Runtime
+/// version, tokenisation, padding and numpy's normalisation.
+#[test]
+fn int8_vectors_match_fastembed() {
+  let Some(dir) = models() else { return };
+  let name = "bge-small-en-v1.5-int8";
+  let Some(e) = present(&dir, name) else { return };
+  let r = reference();
+  let texts: Vec<&str> = r["texts"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|t| t.as_str().unwrap())
+    .collect();
+  let path = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/data/reference-fastembed.json"
+  );
+  let fe: Value =
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+  assert_eq!(fe["model"], name);
+  let got = e.embed(&texts).unwrap();
+  let mut min = f64::MAX;
+  let mut identical = 0;
+  for (i, v) in got.iter().enumerate() {
+    let want = f32s(fe["vectors"][i].as_str().unwrap());
+    let c = cosine(v, &want);
+    assert!(c >= 0.999, "text {i} ({:?}): cosine {c}", texts[i]);
+    min = min.min(c);
+    identical += usize::from(*v == want);
+  }
+  eprintln!(
+    "{name} vs fastembed {}: min cosine {min:.9}, {identical} of {} \
+     bit-identical",
+    fe["versions"]["fastembed"],
+    texts.len()
+  );
 }

@@ -6,7 +6,7 @@ muninn is an embedded vector database and full-text search engine: it runs insid
 pip install muninn-vectordb
 ```
 
-From the 1.0.0 release on, wheels are published for Linux (x86-64 and ARM64) and Windows (x86-64), for Python 3.9 and later. numpy (1.19 or later) is the only dependency.
+From the 1.0.0 release on, wheels are published for Linux (x86-64 and ARM64) and Windows (x86-64), for Python 3.9 and later. numpy (1.19 or later) is the only dependency; the wheels include ONNX Runtime for the embedding models.
 
 ## Quick start
 
@@ -236,7 +236,9 @@ notes.upsert([{"id": 1, "text": {"title": "Plans", "body": "The meeting moved to
 notes.search(text="when do we meet?", mode="hybrid", k=5)
 ```
 
-The collection records the SHA-256 of the model's weights and raises `UnavailableError` rather than embed with other files, or when the model is missing (searches by keyword and vector, and documents with vectors, still work). Another BERT-family model works too: put its directory (`config.json`, `tokenizer.json`, `model.safetensors`) in the models directory and give `Embedding("my-model", pooling="mean", ...)` the settings of its model card.
+The collection records the SHA-256 of the model's three files and raises `UnavailableError` rather than embed with other files, or when the model or ONNX Runtime is missing (searches by keyword and vector, and documents with vectors, still work). Another BERT-family model exported to ONNX works too: put its directory (`model.onnx`, `tokenizer.json`, `config.json`) in the models directory and give `Embedding("my-model", pooling="mean", ...)` the settings of its model card. `bge-small-en-v1.5-int8` gives exactly the vectors fastembed makes for `BAAI/bge-small-en-v1.5`.
+
+The models run on ONNX Runtime, which the wheels ship (Microsoft's release, about 35 MB installed). A package built from source uses the library of the `onnxruntime` Python package if that is installed, else the file named by `ORT_DYLIB_PATH`.
 
 Without a collection:
 
@@ -245,7 +247,8 @@ v = muninn_db.embed(["first text", "second"], model="bge-small-en-v1.5")   # (2,
 q = muninn_db.embed("a question", model="bge-small-en-v1.5", query=True)  # (384,), query prefix added
 e = muninn_db.Embedder("bge-small-en-v1.5", threads=2)
 e.embed_documents(texts); e.embed_query(text); e.embed(texts)   # embed: no prefix
-e.dim, e.weights_sha256
+e.dim, e.sha256                          # {"model": ..., "tokenizer": ..., "config": ...}
+muninn_db.onnxruntime_version()          # the ONNX Runtime the models run on
 ```
 
 ## Maintenance
