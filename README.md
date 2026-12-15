@@ -4,6 +4,8 @@ A local, embedded vector database and full-text search engine written in Rust, b
 
 muninn stores documents that carry a vector, text fields and a JSON payload, and finds them by vector similarity, by keyword relevance (BM25), or by both at once (hybrid search), with filters on payload fields. It runs inside your program, or as a small HTTP server next to it. Every write goes to a write-ahead log first, and you choose how strictly writes are protected.
 
+It can also turn text into vectors itself: give a collection an embedding model (for example `bge-small-en-v1.5`, downloaded once with `muninn model fetch`), and documents need only their text, while searches take a plain question and find documents by meaning. The model runs inside muninn, on the CPU; nothing else has to run beside it. See [Embeddings](https://kruskowski.github.io/muninn/concepts/embeddings.html).
+
 **User guide: <https://kruskowski.github.io/muninn/>**: installation, getting started in Rust, over HTTP, on the command line and in Python, concepts, tuning, operations and reference.
 
 Supported platforms: Linux (x86-64, ARM64) and Windows (x86-64).

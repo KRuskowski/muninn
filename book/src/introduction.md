@@ -22,6 +22,7 @@ muninn is a single-node database for one machine's disk. It does not replicate, 
 - **Vector search** with cosine, dot-product or Euclidean similarity: an approximate HNSW index for large collections, exact search for small ones, and optional compression to one byte or one bit per dimension.
 - **Full-text search** ranked by BM25, the standard of Elasticsearch and Lucene, with optional accent folding, English stop words and stemming.
 - **Hybrid search** that combines both in one query, by rank (reciprocal-rank fusion) or by a weighted blend of scores.
+- **Search by meaning with plain text**: with an [embedding model](concepts/embeddings.md) such as `bge-small-en-v1.5`, muninn turns documents and questions into vectors itself, inside the database, with no separate service.
 - **Filters** on payload fields: exact values, lists of values, number ranges, presence, nested fields, combined with and, or and not.
 - **Durability**: every write goes to a write-ahead log first. You choose whether a write is confirmed once it is on disk, or a few milliseconds before, or when the operating system has it. Every batch of writes is all-or-nothing.
 - **Three ways in**: a Rust library (`muninn-db` on crates.io), an HTTP/JSON server and command-line tool (`muninn`), and Python bindings (`muninn-vectordb` on PyPI).

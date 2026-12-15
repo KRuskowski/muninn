@@ -37,9 +37,9 @@ use muninn::store::{
 use muninn::text::{TextIndex, TextSearcher};
 use muninn::vector::{FlatIndex, HnswIndex, VectorIndex};
 use muninn::{
-  AnalyzerConfig, Database, Document, Durability, FieldSpec, Filter, Fusion,
-  Id, IdFilter, IndexKind, Metric, Options, Quantization, Query, Result,
-  Schema, SearchHit, VectorField,
+  AnalyzerConfig, Database, Document, Durability, Embedding, FieldSpec, Filter,
+  Fusion, Id, IdFilter, IndexKind, Metric, ModelHashes, Options, Pooling,
+  Quantization, Query, Result, Schema, SearchHit, VectorField,
 };
 use serde_json::{Value, json};
 
@@ -315,6 +315,29 @@ fn specs() -> Vec<Spec> {
       dim: 8,
       vectors: Vectors::Heavy,
       steps: vec![Upsert(0..100), Flush],
+    },
+    // A collection that embeds text with a model (schema format 2). Its
+    // documents carry their vectors, so no model is needed to write it.
+    Spec {
+      name: "embedded",
+      schema: Schema::vector(VectorField::flat(8, Metric::Cosine))
+        .text_fields(["body"])
+        .embedding(
+          Embedding::custom("golden-model", Pooling::Mean)
+            .sha256(ModelHashes::new(
+              "5ca1ab1e".repeat(8),
+              "70ce1e55".repeat(8),
+              "c0ff1ce0".repeat(8),
+            ))
+            .fields(["body"])
+            .max_tokens(256)
+            .query_prefix("query: ")
+            .document_prefix("passage: "),
+        ),
+      shape: Shape::VectorText,
+      dim: 8,
+      vectors: Vectors::Grid,
+      steps: vec![Upsert(0..60), Flush, Upsert(60..75), Delete(vec![4])],
     },
     Spec {
       name: "notes",

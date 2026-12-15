@@ -48,6 +48,10 @@ It prints:
 {{#include ../../../crates/muninn/examples/quickstart.rs:all}}
 ```
 
+## Search by meaning
+
+With the `embed` feature (`cargo add muninn-db --features embed`), a collection can turn text into vectors itself with an [embedding model](../concepts/embeddings.md): name it in the schema with `Embedding::known("bge-small-en-v1.5")?`, write documents with text only, and search with `Query::semantic(text)` (by meaning) or `Query::hybrid_text(text)` (meaning and keywords). Fetch the model once with `muninn model fetch bge-small-en-v1.5`. `muninn::embed::Embedder` turns text into vectors without a collection.
+
 ## Next steps
 
 - More examples, each a complete program in `crates/muninn/examples/`: `documents` (ids, replacing, fetching, deleting), `search` (queries and scores), `filters`, `text` (analyzers), `tuning` and `durability`. The [Concepts](../concepts/index.md) chapters walk through them.

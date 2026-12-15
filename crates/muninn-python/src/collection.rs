@@ -1055,11 +1055,12 @@ impl Collection {
   }
 
   /// Searches by `vector`, by `text`, or by both (hybrid); returns up to
-  /// `k` hits, best first.
+  /// `k` hits, best first. `mode` says how `text` alone is searched:
+  /// "keyword" (the default), "semantic" or "hybrid".
   #[pyo3(signature = (
-    vector=None, text=None, *, k=None, filter=None, ids=None, fusion=None,
-    fields=None, with_payload=false, ef=None, rerank=None, candidates=None,
-    boost=None
+    vector=None, text=None, *, mode=None, k=None, filter=None, ids=None,
+    fusion=None, fields=None, with_payload=false, ef=None, rerank=None,
+    candidates=None, boost=None
   ))]
   #[allow(clippy::too_many_arguments)]
   fn search<'py>(
@@ -1067,6 +1068,7 @@ impl Collection {
     py: Python<'py>,
     vector: Option<&Bound<'py, PyAny>>,
     text: Option<String>,
+    mode: Option<String>,
     k: Option<&Bound<'py, PyAny>>,
     filter: Option<&Bound<'py, PyAny>>,
     ids: Option<&Bound<'py, PyAny>>,
@@ -1082,12 +1084,37 @@ impl Collection {
       Some(v) => Some(to_vector(v)?),
       None => None,
     };
-    let q = match (vector, text) {
-      (Some(v), Some(t)) => Query::hybrid(v, t),
-      (Some(v), None) => Query::vector(v),
-      (None, Some(t)) => Query::text(t),
-      (None, None) => {
+    let q = match (vector, text, mode.as_deref()) {
+      (Some(v), Some(t), None | Some("hybrid")) => Query::hybrid(v, t),
+      (Some(v), None, None) => Query::vector(v),
+      (None, Some(t), None | Some("keyword")) => Query::text(t),
+      (None, Some(t), Some("semantic")) => Query::semantic(t),
+      (None, Some(t), Some("hybrid")) => Query::hybrid_text(t),
+      (None, None, _) => {
         return Err(invalid(py, "a search needs a vector, a text or both"));
+      }
+      (_, _, Some(m)) if !matches!(m, "keyword" | "semantic" | "hybrid") => {
+        return Err(invalid(
+          py,
+          format!(
+            "mode must be \"keyword\", \"semantic\" or \"hybrid\", got {m:?}"
+          ),
+        ));
+      }
+      (_, None, Some(_)) => {
+        return Err(invalid(py, "mode needs a text"));
+      }
+      (Some(_), Some(_), Some(m)) => {
+        return Err(invalid(
+          py,
+          format!(
+            "mode {m:?} searches the text alone: leave out the vector (a \
+             search with both is hybrid)"
+          ),
+        ));
+      }
+      (None, Some(_), Some(_)) => {
+        return Err(invalid(py, "unknown mode"));
       }
     };
     let o = QueryOpts::parse(

@@ -17,6 +17,17 @@
       hits = docs.search(np.array([0.1, 0.2, 0.3], dtype=np.float32),
                          text="database", k=10,
                          filter={"eq": {"lang": "en"}}, with_payload=True)
+
+A collection with an embedding model makes the vectors itself:
+
+    muninn_db.fetch_model("bge-small-en-v1.5")
+    with muninn_db.Database.open("data") as db:
+      notes = db.create_collection("notes", {
+        "text_fields": ["body"],
+        "embedding": {"model": "bge-small-en-v1.5"},
+      })
+      notes.upsert([{"id": 1, "text": {"body": "the meeting moved"}}])
+      hits = notes.search(text="when do we meet?", mode="hybrid")
 """
 
 from ._muninn import (
@@ -43,8 +54,20 @@ from .errors import (
   UnavailableError,
   UnsupportedError,
 )
+from . import _runtime
+from ._muninn import _set_onnxruntime_path
+from .models import (
+  Embedder,
+  embed,
+  fetch_model,
+  known_models,
+  models_dir,
+  onnxruntime_version,
+)
 from .options import Options, Rrf, Weighted
-from .schema import Analyzer, Flat, Hnsw, Schema, VectorField
+from .schema import Analyzer, Embedding, Flat, Hnsw, Schema, VectorField
+
+_runtime.setup(_set_onnxruntime_path)
 
 __all__ = [
   "AlreadyExistsError",
@@ -54,6 +77,8 @@ __all__ = [
   "Database",
   "DatabaseClosedError",
   "DatabaseLockedError",
+  "Embedder",
+  "Embedding",
   "Flat",
   "ForkedProcessError",
   "Hit",
@@ -73,6 +98,11 @@ __all__ = [
   "VectorField",
   "Weighted",
   "__version__",
+  "embed",
+  "fetch_model",
   "fuse",
   "hybrid_candidates",
+  "known_models",
+  "models_dir",
+  "onnxruntime_version",
 ]

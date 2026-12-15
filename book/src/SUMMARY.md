@@ -16,6 +16,7 @@
   - [Text fields and analyzers](concepts/text.md)
   - [Payloads and filters](concepts/filters.md)
   - [Hybrid search and fusion](concepts/hybrid.md)
+  - [Embeddings: searching by meaning](concepts/embeddings.md)
   - [Quantization](concepts/quantization.md)
   - [Durability](concepts/durability.md)
   - [Segments, flushes and compaction](concepts/storage.md)

@@ -1,0 +1,12 @@
+Download a known model from Hugging Face into the models directory and check every file against its published SHA-256
+
+Usage: muninn model fetch [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  The model's name, as `muninn model list` shows it
+
+Options:
+      --models <DIR>       Directory holding the embedding models that collections use, one subdirectory per model (default: muninn/models in the user's data directory, e.g. ~/.local/share/muninn/models) [env: MUNINN_MODELS=]
+      --embed-threads <N>  Threads that compute embeddings (default: half the processors, at most 8) [default: 0]
+  -q, --quiet              No progress output
+  -h, --help               Print help

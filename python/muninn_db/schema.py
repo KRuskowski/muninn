@@ -1,15 +1,17 @@
 """Collection schemas.
 
 A schema fixes, when a collection is created, what its documents hold:
-an optional vector field, named text fields, and the payload fields that
-filters can use. Write it with the classes here or as a dict in the form
-the HTTP API uses (see docs/API.md):
+an optional vector field, named text fields, the payload fields that
+filters can use, and optionally the embedding model that turns the
+documents' text into their vectors. Write it with the classes here or
+as a dict in the form the HTTP API uses (see docs/API.md):
 
     Schema(
       vector=VectorField(384, metric="cosine"),
       text_fields=["title", "body"],
       analyzer="english",
       filterable={"lang": "keyword", "year": "integer"},
+      embedding=Embedding("bge-small-en-v1.5", fields=["body"]),
     )
 
     {
@@ -17,7 +19,11 @@ the HTTP API uses (see docs/API.md):
       "text_fields": ["title", "body"],
       "analyzer": "english",
       "filterable": {"lang": "keyword", "year": "integer"},
+      "embedding": {"model": "bge-small-en-v1.5", "fields": ["body"]},
     }
+
+With a known embedding model the vector field may be left out: it gets
+the model's dimension, cosine similarity and an HNSW index.
 """
 
 from __future__ import annotations
@@ -27,7 +33,7 @@ from typing import Any, Dict, Iterable, Mapping, Optional, Sequence, Union
 
 from .errors import InvalidArgumentError
 
-__all__ = ["Analyzer", "Flat", "Hnsw", "Schema", "VectorField"]
+__all__ = ["Analyzer", "Embedding", "Flat", "Hnsw", "Schema", "VectorField"]
 
 @dataclasses.dataclass(frozen=True)
 class Hnsw:
@@ -104,6 +110,59 @@ class Analyzer:
     return dataclasses.asdict(self)
 
 @dataclasses.dataclass(frozen=True)
+class Embedding:
+  """The embedding model of a collection: documents written without a
+  vector get one computed from their text, and searches can take text
+  alone (`Collection.search(text=..., mode="semantic")` or
+  `mode="hybrid"`).
+
+  The model is a directory named `model` under the models directory
+  (the database option `models_dir`, else `muninn_db.models_dir()`)
+  holding model.onnx, tokenizer.json and config.json.
+  `muninn_db.fetch_model(name)` downloads a known model there. The
+  collection records the SHA-256 of the three files and never embeds
+  with other files.
+
+  Attributes:
+    model: A known model's name (see `muninn_db.known_models()`), or the
+      name of a directory holding another BERT-family model in the
+      Hugging Face layout (then `pooling` is needed).
+    fields: The text fields embedded, joined by line breaks (default: all
+      text fields).
+    pooling: "cls" or "mean"; for known models it is their own.
+    normalize: Scale vectors to length 1 (default: the model's, or True).
+    max_tokens: Tokens per text; longer texts are cut (default: the
+      model's, or 512).
+    query_prefix: Put in front of search queries (default: the model's).
+    document_prefix: Put in front of documents (default: the model's).
+    sha256: The expected SHA-256 of the model's files, as a dict with the
+      keys "model" (model.onnx), "tokenizer" (tokenizer.json) and
+      "config" (config.json) (default: the known model's, or read from
+      the files at creation).
+  """
+
+  model: str
+  fields: Optional[Sequence[str]] = None
+  pooling: Optional[str] = None
+  normalize: Optional[bool] = None
+  max_tokens: Optional[int] = None
+  query_prefix: Optional[str] = None
+  document_prefix: Optional[str] = None
+  sha256: Optional[Mapping[str, str]] = None
+
+  def to_dict(self) -> Dict[str, Any]:
+    """The settings that are set, as the HTTP API's schema has them."""
+    d = {k: v for k, v in dataclasses.asdict(self).items()
+         if v is not None}
+    if "fields" in d:
+      d["fields"] = list(d["fields"])
+    if "sha256" in d:
+      d["sha256"] = dict(d["sha256"])
+    return d
+
+_EMBEDDING_KEYS = tuple(f.name for f in dataclasses.fields(Embedding))
+
+@dataclasses.dataclass(frozen=True)
 class Schema:
   """What a collection stores and how it is indexed. Fixed at creation.
 
@@ -116,12 +175,15 @@ class Schema:
     filterable: Payload fields usable in filters, as
       `{name: kind}` with kind "keyword", "integer", "float" or "bool".
       Dotted names ("meta.lang") reach into nested objects.
+    embedding: The model that makes the vectors from the text
+      (`Embedding`, or a dict of its settings), or None.
   """
 
   vector: Optional[VectorField] = None
   text_fields: Sequence[str] = ()
   analyzer: Union[Analyzer, str] = dataclasses.field(default_factory=Analyzer)
   filterable: Mapping[str, str] = dataclasses.field(default_factory=dict)
+  embedding: Optional[Union[Embedding, Mapping[str, Any]]] = None
 
   def to_dict(self) -> Dict[str, Any]:
     """The schema with every setting spelled out, as the HTTP API's
@@ -132,8 +194,8 @@ class Schema:
   def from_dict(cls, d: Mapping[str, Any]) -> Schema:
     """Reads a schema dict (the HTTP API's form, shorthands included)."""
     c = _canonical(d)
-    _known(c, "schema",
-           ("format", "vector", "text_fields", "analyzer", "filterable"))
+    _known(c, "schema", ("format", "vector", "text_fields", "analyzer",
+                         "filterable", "embedding"))
     v = c.get("vector")
     vector = None
     if v is not None:
@@ -155,8 +217,16 @@ class Schema:
     for i, f in enumerate(c.get("filterable") or []):
       _known(f, f"schema.filterable[{i}]", ("name", "kind"))
       filterable[f["name"]] = f["kind"]
+    embedding = None
+    e = c.get("embedding")
+    if e is not None:
+      _known(e, "schema.embedding", _EMBEDDING_KEYS)
+      embedding = Embedding(**e)
+      if embedding.fields is not None:
+        embedding = dataclasses.replace(embedding,
+                                        fields=tuple(embedding.fields))
     return cls(vector, tuple(c.get("text_fields") or ()), analyzer,
-               filterable)
+               filterable, embedding)
 
 def _known(d: Mapping[str, Any], at: str, keys: Iterable[str]) -> None:
   """Refuses keys of `d` (at path `at`) not in `keys`."""
@@ -182,9 +252,24 @@ def _canonical(d: Mapping[str, Any]) -> Dict[str, Any]:
         f"schema must be a muninn_db.Schema or a dict, got "
         f"{type(d).__name__}")
   out = dict(d)
+  e = out.get("embedding")
+  if isinstance(e, Embedding):
+    e = e.to_dict()
+  if isinstance(e, Mapping):
+    e = dict(e)
+    if isinstance(e.get("fields"), (tuple, list)):
+      e["fields"] = list(e["fields"])
+    out["embedding"] = e
+  known = _known_model(e.get("model") if isinstance(e, Mapping) else None)
   v = out.get("vector")
+  if v is None and known is not None:
+    # A known model fixes the vector field.
+    v = {"dim": known["dim"], "metric": "cosine"}
   if isinstance(v, VectorField):
     v = v.to_dict()
+  if isinstance(v, Mapping) and "dim" not in v and known is not None:
+    v = dict(v)
+    v["dim"] = known["dim"]
   if isinstance(v, Mapping):
     v = dict(v)
     v.setdefault("metric", "cosine")
@@ -217,16 +302,29 @@ def _canonical(d: Mapping[str, Any]) -> Dict[str, Any]:
     out["text_fields"] = list(t)
   return out
 
+def _known_model(name: Any) -> Optional[Dict[str, Any]]:
+  """The known model called `name`, if any."""
+  if not isinstance(name, str):
+    return None
+  from ._muninn import known_models_list
+  for m in known_models_list():
+    if m["name"] == name:
+      return m
+  return None
+
 def _schema_json(schema: Any) -> Dict[str, Any]:
   """A `Schema` or schema dict in the canonical form the engine reads.
 
   Called by the extension module.
   """
   if isinstance(schema, Schema):
-    schema = {
+    d: Dict[str, Any] = {
       "vector": schema.vector,
       "text_fields": list(schema.text_fields),
       "analyzer": schema.analyzer,
       "filterable": dict(schema.filterable),
     }
+    if schema.embedding is not None:
+      d["embedding"] = schema.embedding
+    schema = d
   return _canonical(schema)

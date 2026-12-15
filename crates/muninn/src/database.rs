@@ -463,14 +463,20 @@ impl Database {
 
   /// Creates a collection. Fails with `AlreadyExists` if the name is
   /// taken.
+  ///
+  /// A schema with an embedding model ([`crate::Embedding`]) records the
+  /// SHA-256 of the model's weights: a known model's published hash, or,
+  /// for another model, the hash of its file in the models directory,
+  /// which must then be there.
   pub fn create_collection(
     &self,
     name: &str,
-    schema: Schema,
+    mut schema: Schema,
   ) -> Result<Collection> {
     self.check_writable()?;
     check_name(name)?;
     schema.validate()?;
+    crate::embedder::resolve_hashes(&mut schema, &self.opts)?;
     let mut map = self.map()?;
     if map.contains_key(name) {
       return Err(Error::AlreadyExists(format!("collection {name:?}")));

@@ -189,10 +189,21 @@ jobs:
             echo "::error::exit code $rc after SIGTERM"
             exit 1
           fi
+      # The ONNX Runtime library ships beside the binary, which finds it
+      # there (with the Visual C++ runtime it needs on Windows).
       - name: Package
         run: |
           mkdir -p "dist/$ARCHIVE"
           cp "$BIN" LICENSE README.md CHANGELOG.md "dist/$ARCHIVE/"
+          scripts/stage-onnxruntime.sh "dist/$ARCHIVE"
+          # The packaged binary embeds with the packaged library (the
+          # tiny test model, no download).
+          exe=dist/$ARCHIVE/$(basename "$BIN")
+          env -u ORT_DYLIB_PATH "$exe" embed \
+            --models crates/muninn-embed/tests/data --model tiny \
+            --pooling cls --max-tokens 64 "packaged" >embed.json
+          grep -q '"dim":32' embed.json ||
+            { echo "::error::the packaged binary cannot embed"; exit 1; }
           cd dist
           if [ "$RUNNER_OS" = Windows ]; then
             7z a -tzip "$ARCHIVE.zip" "$ARCHIVE" >/dev/null
@@ -236,12 +247,15 @@ jobs:
           - name: manylinux x86_64
             os: ubuntu-24.04
             target: x86_64
+            ort: linux-x64
           - name: manylinux aarch64
             os: ubuntu-24.04-arm
             target: aarch64
+            ort: linux-aarch64
           - name: windows x64
             os: windows-2025
             target: x64
+            ort: win-x64
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -251,6 +265,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      # The ONNX Runtime library the wheel ships (pinned and checked).
+      - run: scripts/stage-onnxruntime.sh python/muninn_db/onnxruntime "${{ matrix.ort }}"
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           maturin-version: "1.16.0"
@@ -307,6 +323,10 @@ jobs:
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: |
           ls -l python/dist
+          # A package built from source ships no ONNX Runtime: the tests
+          # point ORT_DYLIB_PATH at the pinned one, as such users do.
+          ORT_DYLIB_PATH=$(python scripts/fetch-onnxruntime.py fetch "$RUNNER_TEMP/onnxruntime")
+          export ORT_DYLIB_PATH
           python -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/python" -m pip install python/dist/*.tar.gz \
             pytest

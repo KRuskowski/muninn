@@ -1,0 +1,10 @@
+# The ONNX Runtime library muninn's embedding models run on: Microsoft's
+# official release binaries, at one pinned version, verified by SHA-256
+# (the digests GitHub publishes for the release assets). Read by
+# scripts/fetch-onnxruntime.py and the Dockerfile; every build, package and CI
+# job that ships or tests the library takes it from here.
+#
+# platform       version  sha256 of the archive                                            archive URL
+linux-x64      1.32.0   bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503   https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-1.32.0.tgz
+linux-aarch64  1.32.0   81a46251dd90da4122f4b9ceb4433f836fbc79ee1eddffca7c09033af81a1939   https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-aarch64-1.32.0.tgz
+win-x64        1.32.0   aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127   https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip

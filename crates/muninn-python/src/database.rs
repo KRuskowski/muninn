@@ -159,6 +159,8 @@ const OPTION_NAMES: &[&str] = &[
   "wal_segment_size",
   "preload",
   "lock_memory",
+  "models_dir",
+  "embed_threads",
 ];
 
 /// Builds engine options from an `Options` object (anything with a
@@ -223,6 +225,14 @@ fn parse_options(
       "auto_compact" => o.auto_compact = v.extract().map_err(bad)?,
       "preload" => o.preload = v.extract().map_err(bad)?,
       "lock_memory" => o.lock_memory = v.extract().map_err(bad)?,
+      "models_dir" => {
+        o.models_dir = Some(v.extract::<std::path::PathBuf>().map_err(bad)?)
+      }
+      "embed_threads" => {
+        o.embed_threads =
+          usize::try_from(uint(&v, "option embed_threads", 0, 4096)?)
+            .unwrap_or(0)
+      }
       "merge_factor" => o.merge_factor = n(2)?,
       "compact_deleted_ratio" => {
         o.compact_deleted_ratio = v.extract().map_err(bad)?

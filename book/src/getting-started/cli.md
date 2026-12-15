@@ -66,6 +66,18 @@ By vector and keywords together, from a vector in a JSON file (`[0.85, 0.2, 0.05
 
 The output is the same JSON as the HTTP API's search response. `--filter` takes the [filter language](../concepts/filters.md), `--fusion` the hybrid [fusion](../concepts/hybrid.md), `--fields` limits the text fields searched, and `--ef` sets the [search effort](../tuning.md).
 
+## Search by meaning
+
+With a collection that has an [embedding model](../concepts/embeddings.md), `--mode semantic` or `--mode hybrid` searches the text by meaning; documents imported without vectors get them from their text. Fetch the model once:
+
+```sh
+muninn model fetch bge-small-en-v1.5
+muninn search --data data --collection notes --text "when do we meet?" --mode hybrid
+muninn embed --model bge-small-en-v1.5 --query "when do we meet?"
+```
+
+`muninn embed` prints the vectors of texts, for use elsewhere. These commands need the model, so the guide's tests do not run them.
+
 ## Inspect and compact
 
 `muninn stats` prints every collection's schema and statistics:

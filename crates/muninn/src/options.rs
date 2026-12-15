@@ -164,6 +164,20 @@ pub struct Options {
   /// a second while it runs, and once when it is done. Use it to log
   /// progress for large databases. Default none.
   pub preload_progress: Option<PreloadCallback>,
+  /// Where collections with an embedding model ([`crate::Embedding`])
+  /// find it: each model is a subdirectory named like the model. Default
+  /// `None`: the directory in the `MUNINN_MODELS` environment variable,
+  /// else `muninn/models` in the user's data directory (see
+  /// [`crate::embed::models_dir`]). Nothing is ever downloaded into it
+  /// by itself (`muninn model fetch` does that).
+  pub models_dir: Option<std::path::PathBuf>,
+  /// Threads that compute embeddings, shared by every collection using
+  /// one model with the same settings. Default 0: half the logical
+  /// processors, at least 1 and at most 8 (see
+  /// [`crate::embed::default_threads`]), so that embedding a large write
+  /// leaves room for searches and other programs. Results do not depend
+  /// on it.
+  pub embed_threads: usize,
   /// Fault injection for crash tests. Not part of the stable API.
   #[doc(hidden)]
   pub failpoint: Option<Failpoint>,
@@ -244,6 +258,8 @@ impl Default for Options {
       preload: false,
       lock_memory: false,
       preload_progress: None,
+      models_dir: None,
+      embed_threads: 0,
       failpoint: None,
       available_memory: None,
       backup_hold: None,
@@ -361,6 +377,34 @@ impl Options {
   ) -> Self {
     self.preload_progress = Some(PreloadCallback::new(f));
     self
+  }
+
+  /// Sets the models directory (see [`Options::models_dir`]).
+  pub fn models_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
+    self.models_dir = Some(dir.into());
+    self
+  }
+
+  /// Sets the embedding threads (see [`Options::embed_threads`]).
+  pub fn embed_threads(mut self, n: usize) -> Self {
+    self.embed_threads = n;
+    self
+  }
+
+  /// The models directory in effect.
+  #[cfg(feature = "embed")]
+  pub(crate) fn resolved_models_dir(
+    &self,
+  ) -> muninn_core::Result<std::path::PathBuf> {
+    self
+      .models_dir
+      .clone()
+      .or_else(muninn_embed::models_dir)
+      .ok_or_else(|| {
+        muninn_core::Error::invalid(
+          "no models directory: set MUNINN_MODELS or Options::models_dir",
+        )
+      })
   }
 
   /// Fault injection for crash tests. Not part of the stable API.

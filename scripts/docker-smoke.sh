@@ -8,8 +8,9 @@
 # checks: the reported version; that the API key and the Host check
 # are enforced (also on /metrics); that backups over HTTP are off by
 # default; that the non-root user can write to the
-# /data volume and the data survives a restart; and that `docker stop`
-# shuts the server down cleanly. PLATFORM (e.g. linux/arm64) runs a
+# /data volume and the data survives a restart; that `docker stop`
+# shuts the server down cleanly; and that the image can embed text with
+# the ONNX Runtime library it ships. PLATFORM (e.g. linux/arm64) runs a
 # foreign image under emulation (QEMU binfmt), which is slow but works.
 set -euo pipefail
 
@@ -113,4 +114,11 @@ code=$(docker inspect -f '{{.State.ExitCode}}' "$name")
 logs=$(docker logs "$name" 2>&1)
 grep -q 'database closed' <<<"$logs" ||
   fail "the server did not close the database on docker stop"
+# The image embeds text with the ONNX Runtime it ships (the tiny test
+# model from the repository, mounted read-only; nothing is downloaded).
+tiny=$(cd "$(dirname "$0")/.." && pwd)/crates/muninn-embed/tests/data
+out=$(docker run --rm "${platform[@]}" -v "$tiny:/tiny:ro" "$image" embed \
+  --models /tiny --model tiny --pooling cls --max-tokens 64 "hello") ||
+  fail "the image cannot embed: $out"
+[ "$(jq -r .dim <<<"$out")" = 32 ] || fail "embedding: $out"
 echo "docker-smoke: OK ($image${3:+, $3})"

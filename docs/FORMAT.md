@@ -20,7 +20,7 @@ Conventions used throughout:
 | WAL record payload | `crates/muninn/src/codec.rs` | format byte | (engine private) | 2 (only for combined writes; upserts and deletes alone stay 1) | 1 |
 | stored record (inside `.docs`) | `crates/muninn/src/codec.rs` | format byte | (engine private) | 1 | 1 |
 | manifest `MANIFEST-<gen>` | `crates/muninn-store/src/manifest.rs` | `"manifest"` | `muninn_store::MANIFEST_VERSION` | 1 | 1 |
-| schema JSON (inside manifest) | `crates/muninn/src/schema.rs` | `"format"` key | (engine private) | 1 | 1 |
+| schema JSON (inside manifest) | `crates/muninn/src/schema.rs` | `"format"` key | (engine private) | 2 (only with an embedding model; other schemas stay 1) | 1 |
 | tombstones `seg-<id>.<ver>.tomb` | `crates/muninn-store/src/tombstone.rs` | `"tomb"` | `muninn_store::TOMBSTONE_VERSION` | 1 | 1 |
 | id map `seg-<id>.ids` | `crates/muninn-store/src/idmap.rs` | `"idmap"` | `muninn_store::IDMAP_VERSION` | 1 | 1 |
 | stored records `seg-<id>.docs` | `crates/muninn-store/src/payload.rs` | `"payload"` | `muninn_store::PAYLOAD_VERSION` | 1 | 1 |
@@ -353,7 +353,30 @@ Commits write generation `max seen on disk + 1` atomically and then delete manif
 - `filterable[].kind` is `keyword`, `integer`, `float` or `bool`; names are 1 to 255 bytes, non-empty dot-separated keys, unique.
 - A schema needs a vector field or at least one text field.
 
-When read from a manifest (`Schema::from_stored`), `"format": 1` must be present; a higher format is `Error::Unsupported`. Other keys may be omitted and take defaults (`vector` none, empty arrays, default analyzer, `index` HNSW m=16/ef_construction=200, `quantization` none), but **unknown keys at any level are rejected**, and any other problem is reported as `Error::Corrupt`. A new schema setting therefore needs a new schema format, so that older versions refuse it with `Unsupported` rather than calling it damage.
+### Schema JSON (format 2)
+
+Format 2 (from 1.3) is format 1 plus the key `embedding`, and is written only by schemas that have one; a schema without it is written as format 1, so releases before 1.3 still read it. Format 1 with `embedding`, or format 2 without it, is refused.
+
+```json
+"embedding": { "model": "bge-small-en-v1.5",
+               "sha256": { "model": "828e1496d7fabb79cfa4dcd84fa38625c0d3d21da474a00f08db0f559940cf35",
+                           "tokenizer": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+                           "config": "094f8e891b932f2000c92cfc663bac4c62069f5d8af5b5278c4306aef3084750" },
+               "fields": ["body"], "pooling": "cls", "normalize": true,
+               "max_tokens": 512,
+               "query_prefix": "Represent this sentence for searching relevant passages: ",
+               "document_prefix": "" }
+```
+
+- `model`: 1 to 255 bytes without `/`, `\`, `:` or NUL, not `.` or `..` (a directory name under the models directory).
+- `sha256`: the SHA-256 (64 lowercase hex digits each) of the model directory's `model.onnx` (`model`), `tokenizer.json` (`tokenizer`) and `config.json` (`config`); required in a stored schema. For a known model they must equal the published hashes.
+- `fields`: text fields of the schema, unique, non-empty (written out in full; the default when creating is all text fields). Their texts are joined with `\n`, `document_prefix` in front.
+- `pooling`: `cls` or `mean`. `max_tokens`: 2..=8192 (and at most what a known model reads). Prefixes at most 4096 bytes.
+- The schema needs a vector field and at least one text field; for a known model `vector.dim` must equal the model's dimension.
+
+The embedding settings change no other file: vectors computed from text are logged and stored exactly like given ones.
+
+When read from a manifest (`Schema::from_stored`), `"format": 1` or `2` must be present; a higher format is `Error::Unsupported`. Other keys may be omitted and take defaults (`vector` none, empty arrays, default analyzer, `index` HNSW m=16/ef_construction=200, `quantization` none), but **unknown keys at any level are rejected**, and any other problem is reported as `Error::Corrupt`. A new schema setting therefore needs a new schema format, so that older versions refuse it with `Unsupported` rather than calling it damage.
 
 ## 5. Tombstones
 

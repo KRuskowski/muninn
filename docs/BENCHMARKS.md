@@ -129,3 +129,34 @@ Each run directory contains:
 - Numbers from a shared machine (other jobs running) are noisy and labelled as such; authoritative numbers come from a dedicated VM with nothing else running.
 - Always read QPS next to recall. A faster point with lower recall is not a faster engine; compare at equal recall (the "best QPS at a recall target" table).
 - Single-thread QPS and latency show per-query efficiency; all-thread QPS shows how well an engine scales across cores on the same machine.
+
+## Embeddings (muninn-embed)
+
+How fast muninn turns text into vectors, next to [fastembed](https://github.com/qdrant/fastembed) 0.9.1 on the same machine and the same texts. Both run the model on ONNX Runtime 1.32.0 (muninn: Microsoft's release library, through the `ort` crate; fastembed: the `onnxruntime` Python package), so this measures what muninn adds around it. Rerun it with:
+
+```sh
+python scripts/embed-bench-texts.py texts.json            # 256 short (~40 tokens), 256 long (~390)
+muninn model fetch bge-small-en-v1.5 --models models
+muninn model fetch bge-small-en-v1.5-int8 --models models
+export ORT_DYLIB_PATH=$(python scripts/fetch-onnxruntime.py fetch ort)
+cargo run --release -p muninn-embed --example embed_bench -- models/bge-small-en-v1.5 texts.json 1 2 4 8
+cargo run --release -p muninn-embed --example embed_bench -- models/bge-small-en-v1.5-int8 texts.json 1 2 4 8
+pip install fastembed==0.9.1
+python scripts/embed-bench-fastembed.py texts.json          # fastembed's model: int8
+python scripts/embed-bench-fastembed.py texts.json --fp32   # BAAI's float32 export
+```
+
+Both embed the short texts and 128 long ones in batches of 32 (best of three runs) and time 50 single queries ("how do agents search notes by meaning?" with the BGE query prefix in front, about 22 tokens; median). fastembed's `BAAI/bge-small-en-v1.5` is the int8 export `Qdrant/bge-small-en-v1.5-onnx-Q`, muninn's `bge-small-en-v1.5-int8`; `--fp32` registers BAAI's float32 export (`onnx/model.onnx`), muninn's `bge-small-en-v1.5`.
+
+Results on the shared development workstation (Intel Xeon w5-2455X, 12 cores / 24 threads, AVX-512, 62 GiB RAM; load average 2.5 to 9 from other work during the runs, so the numbers are indicative), 2026-12-15. Short and long texts in documents per second, queries in milliseconds:
+
+| threads | muninn fp32 short / long / query | fastembed fp32 | muninn int8 | fastembed int8 |
+|---|---|---|---|---|
+| 1 | 80.1 / 5.9 / 9.50 ms | 80.2 / 5.8 / 10.02 ms | 63.5 / 5.2 / 10.16 ms | 63.8 / 5.2 / 10.94 ms |
+| 2 | 154.6 / 10.8 / 5.39 ms | 153.4 / 10.7 / 6.23 ms | 124.1 / 9.3 / 6.08 ms | 123.7 / 9.6 / 6.70 ms |
+| 4 | 278.2 / 18.8 / 3.85 ms | 272.0 / 19.1 / 4.50 ms | 234.0 / 16.0 / 3.89 ms | 226.9 / 16.6 / 4.49 ms |
+| 8 | 474.3 / 28.0 / 3.58 ms | 466.2 / 25.7 / 3.67 ms | 403.6 / 23.8 / 3.06 ms | 397.1 / 24.4 / 3.39 ms |
+
+- muninn runs the models as fast as fastembed (within the noise of a shared machine): the time is ONNX Runtime's. Single queries are a little faster in muninn (no Python around the call).
+- On this processor the int8 model is not faster than the float32 one; it is half the size on disk and in memory. On processors without fast float32 units it may be.
+- Earlier, muninn ran the model on its own BERT implementation (matrix products from the `gemm` crate, SIMD kernels of its own): 99.9 short / 7.7 long docs/s and 11.6 ms per query on one thread, 424 / 52 docs/s and 5.6 ms on eight, faster than ONNX Runtime on long texts, slower on short ones with many threads and on single queries. It was dropped for ONNX Runtime, which runs any BERT-family export (quantised ones too, such as the int8 model fastembed uses, whose vectors existing indexes hold) and is maintained by others. The `candle` crate's BERT, tried first, reached 32 short / 1.7 long docs/s and 23 ms per query on one thread here. (Those runs timed fastembed's single queries without the query prefix, about 11 tokens instead of 22; the table above times the same text on both sides.)

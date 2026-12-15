@@ -68,6 +68,12 @@ pub enum Command {
   /// and edit a database: a Model Context Protocol server on standard
   /// input and output, over a data directory or a running server.
   Mcp(McpArgs),
+  /// List and download the embedding models collections can use to turn
+  /// text into vectors.
+  Model(ModelArgs),
+  /// Turn text into vectors with an embedding model and print them as
+  /// JSON.
+  Embed(EmbedArgs),
 }
 
 /// When writes are acknowledged.
@@ -105,6 +111,44 @@ pub struct DataArgs {
   /// waits goes ahead of readers that arrive after it.
   #[arg(long, value_name = "S", default_value_t = 0.0)]
   pub lock_timeout: f64,
+  /// Directory of the embedding models (see `muninn model`).
+  #[command(flatten)]
+  pub models: ModelsDirArgs,
+}
+
+/// Where embedding models are, and how many threads embed.
+#[derive(Clone, Debug, Default, Args)]
+pub struct ModelsDirArgs {
+  /// Directory holding the embedding models that collections use, one
+  /// subdirectory per model (default: muninn/models in the user's data
+  /// directory, e.g. ~/.local/share/muninn/models).
+  #[arg(long = "models", value_name = "DIR", env = "MUNINN_MODELS")]
+  pub dir: Option<PathBuf>,
+  /// Threads that compute embeddings (default: half the processors, at
+  /// most 8).
+  #[arg(long, value_name = "N", default_value_t = 0)]
+  pub embed_threads: usize,
+}
+
+impl ModelsDirArgs {
+  /// Applies these settings to `o`.
+  pub fn apply(&self, mut o: Options) -> Options {
+    if let Some(d) = &self.dir {
+      o = o.models_dir(d);
+    }
+    o.embed_threads(self.embed_threads)
+  }
+
+  /// The models directory in effect.
+  pub fn resolve(&self) -> std::result::Result<PathBuf, String> {
+    self
+      .dir
+      .clone()
+      .or_else(muninn::embed::models_dir)
+      .ok_or_else(|| {
+        "no models directory: pass --models or set MUNINN_MODELS".to_string()
+      })
+  }
 }
 
 impl DataArgs {
@@ -123,7 +167,7 @@ impl DataArgs {
     if self.lock_timeout.is_finite() && self.lock_timeout > 0.0 {
       o = o.lock_timeout(Duration::from_secs_f64(self.lock_timeout.min(1e9)));
     }
-    o.auto_compact(!self.no_auto_compact)
+    self.models.apply(o.auto_compact(!self.no_auto_compact))
   }
 
   /// Opens the database.
@@ -485,6 +529,11 @@ pub struct SearchArgs {
   /// Query text.
   #[arg(long)]
   pub text: Option<String>,
+  /// How --text is searched without --vector-file: keyword (BM25, the
+  /// default), semantic (by meaning) or hybrid (both); the last two need
+  /// a collection with an embedding model.
+  #[arg(long, value_enum)]
+  pub mode: Option<SearchMode>,
   /// JSON file holding the query vector: `[0.1, ...]` or
   /// `{"vector": [0.1, ...]}`.
   #[arg(long, value_name = "FILE")]
@@ -508,6 +557,84 @@ pub struct SearchArgs {
   /// Include each hit's payload.
   #[arg(long)]
   pub with_payload: bool,
+}
+
+/// How `muninn search --text` searches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum SearchMode {
+  /// The words of the text (BM25).
+  Keyword,
+  /// The meaning of the text (its embedding).
+  Semantic,
+  /// Both, fused.
+  Hybrid,
+}
+
+/// `muninn model`.
+#[derive(Clone, Debug, Args)]
+pub struct ModelArgs {
+  /// What to do.
+  #[command(subcommand)]
+  pub command: ModelCommand,
+}
+
+/// `muninn model` subcommands.
+#[derive(Clone, Debug, Subcommand)]
+pub enum ModelCommand {
+  /// List the models muninn knows by name, and whether each is in the
+  /// models directory.
+  List(ModelListArgs),
+  /// Download a known model from Hugging Face into the models directory
+  /// and check every file against its published SHA-256.
+  Fetch(ModelFetchArgs),
+}
+
+/// `muninn model list`.
+#[derive(Clone, Debug, Args)]
+pub struct ModelListArgs {
+  /// Models directory.
+  #[command(flatten)]
+  pub models: ModelsDirArgs,
+  /// Print JSON instead of a table.
+  #[arg(long)]
+  pub json: bool,
+}
+
+/// `muninn model fetch`.
+#[derive(Clone, Debug, Args)]
+pub struct ModelFetchArgs {
+  /// Models directory.
+  #[command(flatten)]
+  pub models: ModelsDirArgs,
+  /// No progress output.
+  #[arg(long, short)]
+  pub quiet: bool,
+  /// The model's name, as `muninn model list` shows it.
+  pub name: String,
+}
+
+/// `muninn embed`.
+#[derive(Clone, Debug, Args)]
+pub struct EmbedArgs {
+  /// Models directory and threads.
+  #[command(flatten)]
+  pub models: ModelsDirArgs,
+  /// The model: a known model's name, or a directory under the models
+  /// directory (then --pooling is needed).
+  #[arg(long)]
+  pub model: String,
+  /// Embed the texts as search queries (with the model's query prefix);
+  /// by default they are embedded as documents.
+  #[arg(long)]
+  pub query: bool,
+  /// Pooling of a model muninn does not know: cls or mean.
+  #[arg(long, value_name = "POOLING")]
+  pub pooling: Option<String>,
+  /// Tokens per text of a model muninn does not know (default 512).
+  #[arg(long, value_name = "N")]
+  pub max_tokens: Option<usize>,
+  /// The texts; without any, one text per line of standard input.
+  pub texts: Vec<String>,
 }
 
 /// `muninn compact`.
@@ -603,8 +730,9 @@ impl TlsClientArgs {
 #[command(group(clap::ArgGroup::new("source").required(true)
   .args(["data", "url"])))]
 pub struct McpArgs {
-  /// Data directory to open directly; it must exist. No server may have
-  /// it open for writing; with --read-only, other readers may.
+  /// Data directory to open directly; it must exist. Without --read-only
+  /// it is opened for writing, so no other program may be writing it;
+  /// with --read-only, writers and other readers may have it open too.
   #[arg(long, value_name = "DIR")]
   pub data: Option<PathBuf>,
   /// Address of a running server to forward to instead, e.g.
@@ -644,6 +772,10 @@ pub struct McpArgs {
   /// only protocol messages).
   #[arg(long, value_enum, default_value_t = LogLevel::Warn)]
   pub log_level: LogLevel,
+  /// Embedding models (with --data), for collections that search by
+  /// meaning.
+  #[command(flatten)]
+  pub models: ModelsDirArgs,
 }
 
 /// `muninn restore`.
@@ -767,6 +899,11 @@ pub fn main() -> ExitCode {
     Command::Check(a) => return check(a),
     Command::Auth(a) => auth(a),
     Command::Mcp(a) => mcp(a),
+    Command::Model(a) => match a.command {
+      ModelCommand::List(a) => crate::models::list(&a),
+      ModelCommand::Fetch(a) => crate::models::fetch(&a),
+    },
+    Command::Embed(a) => crate::models::embed(&a),
   };
   match r {
     Ok(()) => ExitCode::SUCCESS,
@@ -992,6 +1129,7 @@ pub fn mcp(a: McpArgs) -> CliResult {
     memtable_max_docs: None,
     no_auto_compact: false,
     lock_timeout: a.lock_timeout,
+    models: a.models.clone(),
   };
   let opened = if a.read_only {
     Database::open_read_only(
@@ -1284,6 +1422,14 @@ pub fn search(a: SearchArgs) -> CliResult {
   let req = SearchRequest {
     vector,
     text: a.text.clone(),
+    mode: a.mode.map(|m| {
+      match m {
+        SearchMode::Keyword => "keyword",
+        SearchMode::Semantic => "semantic",
+        SearchMode::Hybrid => "hybrid",
+      }
+      .to_string()
+    }),
     k: Some(a.k),
     ef: a.ef,
     filter: parse("filter", &a.filter)?,

@@ -22,12 +22,14 @@ These apply to every collection of a database. In Rust they are the fields of `m
 | `preload` (`.preload(true)`) | `muninn serve --preload` | `preload` | off | read every collection into RAM when the database opens; see [Keeping data in RAM](../operations/memory.md) |
 | `lock_memory` (`.lock_memory(true)`) | `muninn serve --lock-memory` | `lock_memory` | off | also lock it there, so it is never paged out; needs a raised memory-lock limit |
 | `preload_progress` (`.preload_progress(f)`) | (logged by the server) | | none | a function called with the progress of reading each collection in |
+| `models_dir` (`.models_dir(dir)`) | `--models DIR` (`MUNINN_MODELS`) | `models_dir` | `MUNINN_MODELS`, else `muninn/models` in the user's data directory | where collections find their [embedding models](../concepts/embeddings.md) |
+| `embed_threads` (`.embed_threads(n)`) | `--embed-threads N` | `embed_threads` | 0: half the processors, at most 8 | threads that compute embeddings; results do not depend on it |
 
 [Segments, flushes and compaction](../concepts/storage.md) explains what these control, and [Tuning](../tuning.md) when to change them.
 
 ## Collection settings
 
-Everything else is per collection and fixed in its [schema](../concepts/schema.md): dimensions, metric, index (`m`, `ef_construction`), quantization, text fields, analyzer and filterable fields.
+Everything else is per collection and fixed in its [schema](../concepts/schema.md): dimensions, metric, index (`m`, `ef_construction`), quantization, text fields, analyzer, filterable fields and the [embedding model](../concepts/embeddings.md) with its settings.
 
 ## Per-query settings
 
@@ -62,5 +64,7 @@ Everything else is per collection and fixed in its [schema](../concepts/schema.m
 | `MUNINN_MCP_READ_ONLY` | `muninn serve` | `1` or `true`: offer only the MCP tools that read; same as `--mcp-read-only` |
 | `MUNINN_MCP_PUBLIC_URL` | `muninn serve` | the URL agents use for `/mcp` behind a reverse proxy, published in the OAuth metadata; same as `--mcp-public-url` |
 | `SSL_CERT_FILE`, `SSL_CERT_DIR` | `muninn backup`, `muninn mcp` | when set, the CA certificates trusted for `https://` servers are read from this file or these directories instead of the system's store |
+| `MUNINN_MODELS` | everything that opens a database, `muninn model`, `muninn embed`, Python | the models directory, where collections find their embedding models; same as `--models`. Default: `muninn/models` in the user's data directory (`~/.local/share` on Linux, `%LOCALAPPDATA%` on Windows); `/models` in the Docker image. See [Embeddings](../concepts/embeddings.md) |
+| `ORT_DYLIB_PATH` | everything that embeds text, Python | the ONNX Runtime library file the embedding models run on (version 1.17 or newer), instead of the one muninn ships beside itself; see [Embeddings](../concepts/embeddings.md#onnx-runtime) |
 | `MUNINN_ISA` | everything | limits the processor instructions used for vector comparisons to `scalar`, `avx2`, `avx512` or `neon`, for troubleshooting and comparisons; by default the fastest available is used |
 | `RAYON_NUM_THREADS` | everything | threads used for searches and index builds; default one per CPU core |

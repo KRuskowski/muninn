@@ -4,6 +4,7 @@ import os
 import pathlib
 from typing import (
   Any,
+  Literal,
   Dict,
   Iterable,
   Iterator,
@@ -78,6 +79,57 @@ def fuse(
 def hybrid_candidates(k: int) -> int:
   """Candidates per side of a hybrid search for `k` results: max(4k, 40)."""
 
+class Embedder:
+  """A loaded embedding model; see `muninn_db.models`."""
+
+  def __init__(
+    self,
+    model: str,
+    *,
+    models_dir: Optional[Union[str, os.PathLike[str]]] = None,
+    threads: int = 0,
+    pooling: Optional[Literal["cls", "mean"]] = None,
+    normalize: Optional[bool] = None,
+    max_tokens: Optional[int] = None,
+    query_prefix: Optional[str] = None,
+    document_prefix: Optional[str] = None,
+  ) -> None:
+    """Loads `model`: a known model (checked against its published
+    hashes), or a directory under the models directory with `pooling`
+    and the other settings of its model card."""
+  @property
+  def model(self) -> str: ...
+  @property
+  def dim(self) -> int:
+    """Dimensions of the vectors."""
+  @property
+  def sha256(self) -> Dict[str, str]:
+    """SHA-256 of the files it loaded: "model", "tokenizer", "config"."""
+  @property
+  def query_prefix(self) -> str: ...
+  @property
+  def document_prefix(self) -> str: ...
+  def embed(self, texts: Union[str, Sequence[str]]) -> npt.NDArray[np.float32]:
+    """Vectors of `texts` exactly as given: a `(n, dim)` array."""
+  def embed_documents(
+    self, texts: Union[str, Sequence[str]]
+  ) -> npt.NDArray[np.float32]:
+    """Vectors of documents (with the document prefix): `(n, dim)`."""
+  def embed_query(self, text: str) -> npt.NDArray[np.float32]:
+    """The vector of a search query (with the query prefix): `(dim,)`."""
+
+def known_models_list() -> List[Dict[str, Any]]:
+  """The models muninn knows by name (see `muninn_db.known_models`)."""
+
+def default_models_dir() -> Optional[str]:
+  """The default models directory (see `muninn_db.models_dir`)."""
+
+def onnxruntime_version() -> str:
+  """The ONNX Runtime library's version and build, loading it if
+  needed; raises UnavailableError when it cannot be loaded."""
+
+def _set_onnxruntime_path(path: str) -> None: ...
+
 class Collection:
   """A collection of documents, searchable by vector, text or both."""
 
@@ -140,6 +192,7 @@ class Collection:
     vector: Optional[Vector] = None,
     text: Optional[str] = None,
     *,
+    mode: Optional[Literal["keyword", "semantic", "hybrid"]] = None,
     k: int = 10,
     filter: Optional[Mapping[str, Any]] = None,
     ids: Optional[Ids] = None,
@@ -152,7 +205,10 @@ class Collection:
     boost: Optional[Mapping[str, float]] = None,
   ) -> List[Hit]:
     """Vector, keyword or hybrid search; up to `k` hits, best first.
-    `boost` multiplies text fields' scores, e.g. `{"title": 4.0}`."""
+    `mode` says how `text` alone is searched: "keyword" (BM25, the
+    default), "semantic" (by meaning, with the collection's embedding
+    model) or "hybrid" (both, fused). `boost` multiplies text fields'
+    scores, e.g. `{"title": 4.0}`."""
   def search_batch(
     self,
     vectors: npt.ArrayLike,

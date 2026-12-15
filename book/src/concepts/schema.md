@@ -8,6 +8,7 @@ A schema says what a collection's documents contain and how they are indexed. It
 | text fields | the names of the fields searched by [keywords](text.md) | none |
 | analyzer | how text is split into words, for every text field | lowercase only |
 | filterable fields | the payload fields [filters](filters.md) can use, and the kind of value each holds | none |
+| embedding model | the model that turns the documents' text into their vectors, so documents need no vector and searches can take text alone ([Embeddings](embeddings.md)) | none |
 
 ## In JSON
 
@@ -32,6 +33,7 @@ The HTTP API (`PUT /v1/collections/{name}`), the command line (`--create-schema 
 | `text_fields` | names of the full-text fields | `[]` |
 | `analyzer` | `"default"`, `"english"`, or `{"fold_diacritics": bool, "english_stop_words": bool, "stemmer": "none" or "porter_english", "max_token_bytes": 255}` | `"default"` |
 | `filterable` | `{"field": kind}` or `[{"name": "field", "kind": kind}]`; kinds are `keyword`, `integer`, `float` and `bool`; dotted names reach into nested objects | none |
+| `embedding` | `{"model": "bge-small-en-v1.5", "fields": ["body"]}` and the other settings in [Embeddings](embeddings.md#creating-a-collection); with a known model, `vector` may be left out | none |
 
 Unknown keys are refused, so a misspelt setting is an error rather than silently ignored. The server answers with the schema with every setting spelled out (see [Getting started with the HTTP server](../getting-started/http.md#create-a-collection)); that answer can be sent back to create an identical collection.
 
