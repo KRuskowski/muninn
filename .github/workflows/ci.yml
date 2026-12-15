@@ -93,10 +93,22 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-semver-checks
+      # A crate added since the tag has no API there to compare with.
       - if: steps.base.outputs.tag != ''
-        run: >-
-          cargo +stable semver-checks --workspace --exclude muninn-bench
-          --baseline-rev "${{ steps.base.outputs.tag }}"
+        shell: bash
+        env:
+          TAG: ${{ steps.base.outputs.tag }}
+        run: |
+          exclude=(--exclude muninn-bench)
+          for m in crates/*/Cargo.toml; do
+            if ! git cat-file -e "$TAG:$m" 2>/dev/null; then
+              name=$(sed -n 's/^name = "\(.*\)"$/\1/p' "$m" | head -1)
+              echo "::notice::$name is new since $TAG: nothing to compare with"
+              exclude+=(--exclude "$name")
+            fi
+          done
+          cargo +stable semver-checks --workspace "${exclude[@]}" \
+            --baseline-rev "$TAG"
 
   # Python bindings (python/): build an abi3 wheel, install it and run
   # the pytest suite against the installed package, on the oldest and
