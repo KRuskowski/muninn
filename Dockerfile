@@ -55,7 +55,7 @@ WORKDIR /data
 WORKDIR /models
 
 # Pinned by digest (Dependabot updates it); tag cc-debian13:nonroot.
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 COPY --from=binary --chmod=0755 /out/muninn /usr/local/bin/muninn
 # muninn finds the library in ../lib beside its binary.
 COPY --from=binary /out/libonnxruntime.so /usr/local/lib/libonnxruntime.so
