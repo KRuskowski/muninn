@@ -17,7 +17,7 @@
 
 ARG BINARY=source
 
-FROM rust:1.100.1-bookworm AS source
+FROM rust:1.101.0-bookworm AS source
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
